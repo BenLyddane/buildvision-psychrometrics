@@ -171,3 +171,27 @@ def test_equation_calculator_api_and_documented_inputs(client):
         {'calculator_id': 'unlisted-formula', 'inputs': {'value': 2}},
     ]:
         assert client.post('/api/equations/calculate', json=payload).status_code == 422
+
+
+def test_equation_input_units_and_conversion_route(client):
+    body = {
+        'calculator_id': 'enthalpy-from-temperature-humidity',
+        'inputs': {'dry_bulb': 77, 'humidity_ratio': 10, 'pressure': 101325},
+        'input_units': {'dry_bulb': '°F', 'humidity_ratio': 'g/kg dry air', 'pressure': 'Pa'},
+    }
+    response = client.post('/api/equations/calculate', json=body)
+    assert response.status_code == 200
+    result = response.json()
+    assert result['results'][0]['value'] == pytest.approx(50.625)
+    assert result['normalized_inputs']['dry_bulb'] == pytest.approx(25)
+    converted = client.post('/api/equations/convert-inputs', json={
+        **body, 'target_units': {'dry_bulb': '°C', 'humidity_ratio': 'kg/kg dry air'},
+    })
+    assert converted.status_code == 200
+    data = converted.json()
+    assert data['inputs']['dry_bulb'] == pytest.approx(25)
+    assert data['inputs']['humidity_ratio'] == pytest.approx(.01)
+    assert data['input_units']['pressure'] == 'Pa'
+    assert data['constraints']['dry_bulb'] == {'min': -80, 'max': 80, 'unit': '°C'}
+    invalid = client.post('/api/equations/calculate', json={**body, 'input_units': {'dry_bulb': 'CFM'}})
+    assert invalid.status_code == 422

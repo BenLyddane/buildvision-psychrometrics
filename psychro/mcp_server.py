@@ -24,7 +24,9 @@ from psychro.engine import CalculationRequest, ChartOptions, MixingRequest, Proc
 from psychro.equation_calculators import (
     CALCULATORS as EQUATION_CALCULATORS,
     EquationCalculationRequest,
+    EquationInputConversionRequest,
     calculate_equation as evaluate_equation,
+    convert_equation_inputs as convert_inputs,
 )
 from psychro.service import MODELS, Mode, execute, render_png
 from psychro.exports import render_report, render_slides
@@ -32,7 +34,8 @@ from psychro.presets import list_presets as available_presets, get_preset
 from psychro.methodology import DEFINITIONS, EQUATIONS, METHODOLOGY
 
 INSTRUCTIONS = """BuildVision Psychrometrics provides deterministic calculations using PsychroLib 2.5.0.
-Tools default to SI, even though the website starts in Fahrenheit. Explicitly select units='IP' for Fahrenheit.
+State, process and mixing requests default to SI, even though the website starts in Fahrenheit.
+Explicitly select units='IP' in those requests for Fahrenheit.
 Use SI (C, kPa, meters, kg dry air/s) or IP (F, psi, feet, lb dry air/min). Relative humidity is 0-100 percent;
 humidity ratio is kg/kg or lb/lb, not g/kg or grains/lb. Provide dry bulb plus exactly one moisture property.
 Pressure is absolute and defaults to 101.325 kPa (14.696 psi); provide pressure OR elevation when known.
@@ -46,7 +49,10 @@ Use mix_air for two streams with a dry-air mass fraction. Inspect returned assum
 Use list_presets then get_preset for explicit example inputs in either unit system. Replace examples with project inputs.
 Use explain_parameter for chart reading help and get_equations for the equations, conventions and sources.
 Use calculate_equation for the executable calculators listed by get_equations. Supply exactly the documented input
-keys in each calculator's stated units; units are fixed per calculator, not selected by the website's unit toggle.
+keys. Each field lists its native unit and allowed units. Optional input_units maps field keys to supplied units;
+omitted units use that field's native unit. Mixed units within one request are supported. Temperature differences
+convert without an absolute-temperature offset. The formula and result units remain explicitly declared.
+Use convert_equation_inputs to change field units while preserving the physical values and to retrieve converted bounds.
 Show returned units, substitution and assumptions. Preserve method and approximate flags: fixed-coefficient HVAC
 shortcuts such as 1.085 × CFM × delta-T are approximations, not full psychrometric state calculations.
 The chart uses dry-bulb temperature and humidity ratio as linear coordinates at the specified pressure.
@@ -168,7 +174,7 @@ def parameter_tool(name: Parameter) -> dict[str, Any]:
 
 @mcp.tool(name="get_equations", annotations=READ_ONLY)
 def equations_tool(query: Annotated[str, Field(max_length=120)] = "", equation_id: Annotated[str | None, Field(max_length=80)] = None, category: Annotated[str | None, Field(max_length=80)] = None) -> dict[str, Any]:
-    """Return equations, process balances, unit conversions and sources. With no filters, return every equation and a catalog of IDs and categories. Equation records include their executable calculators when available, with calculator IDs, input keys, units and defaults. Filter by exact equation_id, exact category, or free-text query; combined filters intersect. Underscores in IDs are accepted as hyphens. Equations use SI unless labeled otherwise."""
+    """Return equations, process balances, unit conversions and sources. With no filters, return every equation and a catalog of IDs and categories. Equation records include their executable calculators, input keys, native unit, allowed units, defaults and bounds. Pass optional per-field input_units to calculate_equation for mixed-unit inputs. Filter by exact equation_id, exact category, or free-text query; combined filters intersect. Underscores in IDs are accepted as hyphens. Equations use SI unless labeled otherwise."""
     term = query.strip().casefold().replace("_", "-")
     identifier = equation_id.strip().casefold().replace("_", "-") if equation_id is not None else None
     group = category.strip().casefold() if category is not None else None
@@ -186,14 +192,31 @@ def equations_tool(query: Annotated[str, Field(max_length=120)] = "", equation_i
 def equation_calculation_tool(request: EquationCalculationRequest) -> dict[str, Any]:
     """Run an executable equation calculator from get_equations using its calculator_id and exact numeric input keys.
 
-    Read the calculator's input units first. Each calculator has fixed units, including explicitly labeled IP HVAC
-    shortcuts. Input values must be finite numbers; unknown or missing inputs and invalid physical states are rejected.
-    Returns result values and units, formula, numeric substitution, assumptions, sources, method and approximate flag.
+    Each input field declares its native unit and allowed units. Optional request.input_units maps input keys to
+    supplied units, independently per field; omitted keys use native units. For example, one request may combine
+    Fahrenheit temperature, Pa pressure and g/kg humidity ratio when those choices are listed by the calculator.
+    Temperature differences convert without a temperature offset. Formula and output units remain declared.
+    Input values must be finite numbers; unknown/missing inputs, incompatible units and invalid states are rejected.
+    Returns results with units, original and normalized inputs, formula, substitution, assumptions and sources.
     Preserve those flags: standard-air HVAC shortcuts (1.085 × CFM × delta-T, 4.5 × CFM × delta-h, and
     0.68 × CFM × delta-grains/lb) are approximations. Actual-state CFM loads use the supplied inlet conditions.
     For complete states, process charts and reports, use the state/process/mixing tools and export_calculation.
     """
     return evaluate_equation(request)
+
+
+@mcp.tool(name="convert_equation_inputs", annotations=READ_ONLY)
+def equation_input_conversion_tool(request: EquationInputConversionRequest) -> dict[str, Any]:
+    """Convert calculator input values and bounds between supported units without changing their physical meaning.
+
+    Discover calculator_id, exact input keys and allowed units with get_equations. Supply all input values and
+    optional input_units for their current units; omitted source units use each field's native unit. target_units
+    selects new units per field. Omitted target keys retain their current unit. Mixed units are supported.
+    Returns converted inputs, their unit map, normalized native values, and per-field min/max bounds in target units.
+    Temperature differences use scale only, not the absolute-temperature offset. This validates input ranges but
+    does not solve or validate a thermodynamic state; pass the converted values and units to calculate_equation.
+    """
+    return convert_inputs(**request.model_dump())
 
 
 ExportFormat = Literal["svg", "png", "pdf", "pptx", "json", "interactive"]
@@ -300,7 +323,7 @@ def capabilities() -> str:
             "scenario_presets": ["list_presets", "get_preset"],
             "historical_design_conditions": ["search_locations", "get_location_conditions"],
             "chart_help": ["explain_parameter"],
-            "equations": ["get_equations", "calculate_equation"],
+            "equations": ["get_equations", "calculate_equation", "convert_equation_inputs"],
             "chart_report_and_slide_exports": ["export_calculation"],
         },
         "units": {
@@ -310,7 +333,7 @@ def capabilities() -> str:
             "relative_humidity": "percent, 0-100",
             "humidity_ratio": "kg/kg or lb/lb dry air, not g/kg or grains/lb",
             "enthalpy_reference": "SI zero reference in both unit systems",
-            "equation_calculators": "Each calculator uses the fixed input units declared by get_equations",
+            "equation_calculators": "Each field accepts its declared allowed units via input_units; omitted units use the native unit. Mixed units are supported.",
         },
         "equation_calculators": [{key: item[key] for key in ("id", "equation_id", "unit_system", "method", "approximate")}
                                  for item in EQUATION_CALCULATORS],

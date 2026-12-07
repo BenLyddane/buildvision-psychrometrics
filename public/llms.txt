@@ -10,7 +10,7 @@ Public deterministic psychrometrics, powered by PsychroLib 2.5.0.
 
 Tools: calculate_state, calculate_process, simulate_process, mix_air,
 search_locations, get_location_conditions, list_presets, get_preset,
-explain_parameter, get_equations, calculate_equation, export_calculation.
+explain_parameter, get_equations, calculate_equation, convert_equation_inputs, export_calculation.
 
 Provide dry-bulb temperature plus exactly one moisture property. Relative
 humidity is percent (0-100). Humidity ratio is kg/kg or lb/lb dry air, not
@@ -33,3 +33,7 @@ Use get_equations to discover calculator IDs, fields, units, and assumptions.
 calculate_equation executes those fixed formulas and returns substitution and results.
 Fixed-coefficient HVAC shortcuts are marked approximate; preserve that distinction.
 The psychro://capabilities resource summarizes features, defaults, and supported limits.
+Equation inputs accept an optional input_units map with each field independently selected.
+Use only the allowed units returned in calculator field metadata. Omitted entries use native units.
+convert_equation_inputs preserves physical values and returns converted limits.
+Absolute temperatures and temperature differences use different offset rules.

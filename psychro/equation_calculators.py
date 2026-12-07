@@ -12,6 +12,7 @@ import psychrolib as psy
 from pydantic import BaseModel, ConfigDict, Field
 
 from .engine import ENGINE, calculate_process, calculate_state, mix_air, simulate_process
+from .glossary import DEFINITIONS
 
 PSY_SOURCE = {"label": "PsychroLib 2.5.0 equations and API", "url": "https://psychrometrics.github.io/psychrolib/api_docs.html"}
 TRANE_SOURCE = {"label": "Trane RT-PRC121F-EN, p. 36: air heat-capacity formulas (1.085 and 4.5)", "url": "https://elibrary.tranetechnologies.com/public/commercial-hvac/Literature/Product%20Catalog/RT-PRC121F-EN_01242026.pdf"}
@@ -28,22 +29,106 @@ class EquationCalculationRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False, strict=True)
     calculator_id: str = Field(min_length=1, max_length=80, pattern=r"^[a-z0-9-]+$")
     inputs: dict[str, float] = Field(min_length=1, max_length=16)
+    input_units: dict[str, str] = Field(default_factory=dict, max_length=16,
+                                      description="Selected unit for each supplied field. Omitted fields use the catalog's default unit.")
+
+
+class EquationInputConversionRequest(EquationCalculationRequest):
+    target_units: dict[str, str] = Field(default_factory=dict, max_length=16,
+                                       description="Fields to convert to another allowed unit. Other fields retain their selected units.")
+
+
+# Each pair means canonical_value = displayed_value * scale + offset.
+# Temperature differences intentionally have no absolute-temperature offset.
+_UNIT_FAMILIES = {
+    "temperature": {"°C": (1.0, 0.0), "°F": (5 / 9, -32 * 5 / 9), "K": (1.0, -273.15)},
+    "temperature_difference": {"°C": (1.0, 0.0), "°F": (5 / 9, 0.0), "K": (1.0, 0.0)},
+    "pressure": {"kPa": (1000.0, 0.0), "Pa": (1.0, 0.0), "psi": (6894.757293168, 0.0), "bar": (100000.0, 0.0)},
+    "humidity_ratio": {"kg/kg dry air": (1.0, 0.0), "lb/lb dry air": (1.0, 0.0), "g/kg dry air": (.001, 0.0), "grains/lb dry air": (1 / 7000, 0.0)},
+    "fraction": {"fraction": (1.0, 0.0), "%": (.01, 0.0)},
+    "volume_flow": {"m³/s": (1.0, 0.0), "L/s": (.001, 0.0), "m³/h": (1 / 3600, 0.0), "CFM": (1 / CFM_PER_M3_S, 0.0), "ft³/min": (1 / CFM_PER_M3_S, 0.0)},
+    "mass_flow": {"kg/s": (1.0, 0.0), "lb/min": (1 / LB_PER_KG / 60, 0.0), "kg/h": (1 / 3600, 0.0), "lb/h": (1 / LB_PER_KG / 3600, 0.0)},
+    "enthalpy": {"kJ/kg dry air": (1.0, 0.0), "J/kg dry air": (.001, 0.0), "Btu/lb dry air": (2.326, 0.0)},
+    "heat_rate": {"kW": (1.0, 0.0), "W": (.001, 0.0), "Btu/h": (1 / BTUH_PER_KW, 0.0), "refrigeration tons": (12000 / BTUH_PER_KW, 0.0)},
+    "length": {"m": (1.0, 0.0), "ft": (.3048, 0.0)},
+    "specific_volume": {"m³/kg dry air": (1.0, 0.0), "ft³/lb dry air": (1 / VOLUME_IP_FACTOR, 0.0)},
+    "density": {"kg/m³": (1.0, 0.0), "lb/ft³": (VOLUME_IP_FACTOR, 0.0)},
+}
+_PREFERRED_UNITS = {
+    "temperature": {"SI": "°C", "IP": "°F"},
+    "temperature_difference": {"SI": "°C", "IP": "°F"},
+    "pressure": {"SI": "kPa", "IP": "psi"},
+    "humidity_ratio": {"SI": "g/kg dry air", "IP": "grains/lb dry air"},
+    "fraction": {"SI": "%", "IP": "%"},
+    "volume_flow": {"SI": "m³/s", "IP": "CFM"},
+    "mass_flow": {"SI": "kg/s", "IP": "lb/min"},
+    "enthalpy": {"SI": "kJ/kg dry air", "IP": "Btu/lb dry air"},
+    "heat_rate": {"SI": "kW", "IP": "Btu/h"},
+    "length": {"SI": "m", "IP": "ft"},
+    "specific_volume": {"SI": "m³/kg dry air", "IP": "ft³/lb dry air"},
+    "density": {"SI": "kg/m³", "IP": "lb/ft³"},
+}
+
+
+def _unit_metadata(key: str, native_unit: str) -> dict:
+    quantity = "temperature_difference" if key == "delta_temperature" else next(
+        name for name, family in _UNIT_FAMILIES.items() if name != "temperature_difference" and native_unit in family)
+    family = _UNIT_FAMILIES[quantity]
+    native_scale, native_offset = family[native_unit]
+    conversions = {unit: {"scale": scale / native_scale, "offset": (offset - native_offset) / native_scale}
+                   for unit, (scale, offset) in family.items()}
+    return {"quantity": quantity, "units": [native_unit, *[unit for unit in family if unit != native_unit]],
+            "unit_conversions": conversions, "preferred_units": dict(_PREFERRED_UNITS[quantity]),
+            "preferred_unit_ip": _PREFERRED_UNITS[quantity]["IP"],
+            "unit_note": "Enthalpy units share the PsychroLib SI reference; conversion does not change the zero reference." if quantity == "enthalpy" else
+                         "Temperature interval: only the scale changes; no 32-degree or kelvin offset applies." if quantity == "temperature_difference" else ""}
+
+
+def _physical_help(key: str, quantity: str) -> tuple[str | None, str]:
+    if key == "vapor_pressure":
+        return None, "The share of the total air pressure contributed by water-vapor molecules. More water vapor gives a higher vapor pressure; at saturation it equals the saturation vapor pressure for that temperature."
+    if key == "efficiency":
+        return None, "The fraction of the available temperature drop achieved by the evaporative process. Zero means no evaporative cooling; 100% reaches the modeled constant-enthalpy saturation endpoint."
+    if key == "fraction_a":
+        return None, "The share of the combined dry-air mass supplied by stream A. Mixing uses mass shares because water and energy travel with mass; this is not a share of airflow volume."
+    if quantity == "volume_flow":
+        return None, "The volume of air mixture passing through a duct or piece of equipment per unit time. The same volume can contain different air masses at different temperatures or pressures, so volume flow alone does not determine a heat load."
+    if quantity == "length":
+        return None, "The vertical height of the location above mean sea level. Atmospheric pressure usually decreases with elevation; the pressure calculator estimates this using a standard-atmosphere model."
+    if quantity == "heat_rate":
+        return "total_load", "The rate at which energy is transferred to or from the air. Positive values add heat; negative values remove heat. A kilowatt is 1000 joules of energy transferred each second."
+    definition_key = {"temperature": "wet_bulb" if key == "wet_bulb" else "dry_bulb",
+                      "temperature_difference": "dry_bulb", "pressure": "pressure", "humidity_ratio": "humidity_ratio",
+                      "fraction": "relative_humidity", "mass_flow": "mass_flow", "enthalpy": "enthalpy",
+                      "specific_volume": "specific_volume", "density": "density"}[quantity]
+    explanation = DEFINITIONS[definition_key]["explanation"]
+    if quantity == "temperature_difference":
+        explanation += " Here ΔT is the change from entering to leaving air temperature. A temperature difference uses no absolute-temperature offset."
+    elif key in ("delta_grains", "humidity_increase"):
+        explanation += " This field is a change in that water-vapor mass ratio, not a change in relative humidity."
+    elif key == "delta_enthalpy":
+        explanation += " This field is leaving enthalpy minus entering enthalpy, with both values using the same zero reference."
+    return definition_key, explanation
 
 
 def _input(key, label, symbol, unit, default, minimum, maximum, description=""):
+    unit_metadata = _unit_metadata(key, unit)
+    help_key, explanation = _physical_help(key, unit_metadata["quantity"])
+    role = description or label
     return dict(key=key, label=label, symbol=symbol, unit=unit, default=default,
-                min=minimum, max=maximum, description=description or label)
+                min=minimum, max=maximum, description=explanation + " " + role,
+                explanation=explanation, role=role, help_key=help_key, **unit_metadata)
 
 
 def _temperature(key="dry_bulb", label="Dry-bulb temperature", default=25):
     symbol = {"dry_bulb": "T", "wet_bulb": "Twb", "target_temperature": "T₂", "entering_temperature": "T₁", "leaving_temperature": "T₂"}.get(key, key)
-    description = "Thermodynamic wet-bulb temperature, no greater than dry bulb." if key == "wet_bulb" else "Dry-bulb air temperature in degrees Celsius."
+    description = "Thermodynamic wet-bulb temperature, no greater than dry bulb." if key == "wet_bulb" else "Dry-bulb air temperature in the selected unit."
     return _input(key, label, symbol, "°C", default, -80, 80, description)
 
 
 def _rh(key="relative_humidity", label="Relative humidity", default=50):
     symbol = {"relative_humidity": "RH", "entering_rh": "RH₁", "leaving_rh": "RH₂"}.get(key, key)
-    return _input(key, label, symbol, "%", default, 0, 100, "Relative humidity as a percentage from 0 to 100, not a fraction.")
+    return _input(key, label, symbol, "%", default, 0, 100, "Water-vapor pressure divided by saturation pressure. Choose percent or fraction to match your value.")
 
 
 def _pressure():
@@ -52,7 +137,7 @@ def _pressure():
 
 def _w(key="humidity_ratio", label="Humidity ratio", default=.01):
     symbol = {"humidity_ratio": "W", "entering_humidity_ratio": "W₁", "leaving_humidity_ratio": "W₂"}.get(key, key)
-    return _input(key, label, symbol, "kg/kg dry air", default, 0, .5, "Water-vapor mass divided by dry-air mass. Divide g/kg by 1000 before entering.")
+    return _input(key, label, symbol, "kg/kg dry air", default, 0, .5, "Water-vapor mass divided by dry-air mass. Select a mass ratio, g/kg, or grains/lb to match your value.")
 
 
 def _mass():
@@ -223,7 +308,7 @@ def _state_loads(v):
 
 
 @_register("actual-cfm-heat-loads", "loads", "Heat loads from actual CFM and air states", [
-    _input("cfm", "Actual entering airflow", "V̇", "CFM", 1000, .000001, 1000000, "Volume flow measured at the entering air state, not standard CFM."),
+    _input("cfm", "Actual entering airflow", "V̇", "CFM", 1000, .000001, 1000000, "Volume flow measured at the entering air state, not standardized volume flow."),
     _input("entering_temperature", "Entering dry bulb", "T₁", "°F", 95, -112, 176), _rh("entering_rh", "Entering relative humidity", 55),
     _input("leaving_temperature", "Leaving dry bulb", "T₂", "°F", 55, -112, 176), _rh("leaving_rh", "Leaving relative humidity", 95),
     _input("pressure", "Absolute pressure", "P", "psi", 14.6959487755, 50000/6894.757293168, 120000/6894.757293168)],
@@ -248,9 +333,9 @@ def _moisture(v):
 
 @_register("adiabatic-air-mixing", "mixing", "Mix two air streams", [
     _input("entering_temperature", "Stream A dry bulb", "TA", "°C", 35, -80, 80, "Dry-bulb temperature of stream A before mixing."),
-    _input("entering_rh", "Stream A relative humidity", "RHA", "%", 55, 0, 100, "Relative humidity of stream A as a percentage."),
+    _input("entering_rh", "Stream A relative humidity", "RHA", "%", 55, 0, 100, "Relative humidity of stream A in the selected percent or fraction unit."),
     _input("leaving_temperature", "Stream B dry bulb", "TB", "°C", 24, -80, 80, "Dry-bulb temperature of stream B before mixing."),
-    _input("leaving_rh", "Stream B relative humidity", "RHB", "%", 45, 0, 100, "Relative humidity of stream B as a percentage."),
+    _input("leaving_rh", "Stream B relative humidity", "RHB", "%", 45, 0, 100, "Relative humidity of stream B in the selected percent or fraction unit."),
     _pressure(), _input("fraction_a", "Stream A dry-air fraction", "fA", "fraction", .25, .000001, .999999, "Fraction of total dry-air mass supplied by stream A, not a volume fraction.")],
            "Wmix = fA WA + (1−fA)WB; hmix = fA hA + (1−fA)hB", "Find the equilibrium air state from adiabatic mixing on a dry-air mass basis.", ["The inputs describe two separate streams at one pressure. Fractions are on a dry-air mass basis. Supersaturated mixtures are rejected."])
 def _mix(v):
@@ -333,7 +418,7 @@ def _hvac_total(v):
     return _heat_outputs(q, "Signed total heat"), f"Qtotal = (60 × 0.075) × {v['cfm']:g} × {v['delta_enthalpy']:g} = {q:.8g} Btu/h"
 
 
-@_register("hvac-latent-cfm", "hvac-latent", "Latent heat: 0.68 × CFM × Δgrains", [CFM_INPUT, _input("delta_grains", "Moisture difference", "Δgrains", "grains/lb dry air", 20, -3500, 3500, "Leaving minus entering humidity ratio in grains/lb, not percent RH.")],
+@_register("hvac-latent-cfm", "hvac-latent", "Latent heat: 0.68 × CFM × Δgrains", [CFM_INPUT, _input("delta_grains", "Moisture difference", "Δgrains", "grains/lb dry air", 20, -3500, 3500, "Leaving minus entering water-vapor mass ratio in the selected unit. This is not relative humidity.")],
            "Qlatent ≈ 0.68 × CFM × Δgrains", "Quick latent heat estimate from airflow and a moisture-content difference.",
            ["Uses fixed dry-air density 0.075 lb/ft³ and approximate latent heat 1060 Btu/lb water. Their coefficient is 0.075 × 60 × 1060 / 7000 = 0.6814286, rounded here to 0.68.", "Latent heat depends on the chosen thermodynamic model and temperature. This estimate does not equal the exact engine's total-minus-sensible decomposition.", SHORTCUT_SIGN, "This is an HVAC approximation derived from the declared density, latent heat, and unit conversions; it is not a PsychroLib state calculation."], unit_system="IP", method="approximation", sources=[])
 def _hvac_latent(v):
@@ -341,7 +426,7 @@ def _hvac_latent(v):
     return _heat_outputs(q, "Signed latent heat"), f"Qlatent ≈ 0.68 × {v['cfm']:g} × {v['delta_grains']:g} = {q:.8g} Btu/h"
 
 
-@_register("hvac-moisture-cfm", "hvac-moisture", "Moisture transfer from CFM and grains", [CFM_INPUT, _input("delta_grains", "Moisture difference", "Δgrains", "grains/lb dry air", -20, -3500, 3500, "Leaving minus entering humidity ratio. Negative means moisture removal.")],
+@_register("hvac-moisture-cfm", "hvac-moisture", "Moisture transfer from CFM and grains", [CFM_INPUT, _input("delta_grains", "Moisture difference", "Δgrains", "grains/lb dry air", -20, -3500, 3500, "Leaving minus entering humidity ratio in the selected unit. Negative means moisture removal.")],
            "ṁwater = 4.5 × CFM × Δgrains / 7000", "Estimate water-vapor addition or removal with the same fixed-density basis as the 4.5 total-load shortcut.",
            ["Assumes dry-air density 0.075 lb/ft³; 7000 grains = 1 lb. The coefficient follows from these declared assumptions and unit conversions. Use actual-state airflow calculations when density correction matters.", "Positive net rate means moisture added; negative means removed. This is a mass-balance approximation and does not size a condensate drain."], unit_system="IP", method="approximation", sources=[])
 def _hvac_moisture(v):
@@ -349,8 +434,7 @@ def _hvac_moisture(v):
     return [_out("net_moisture_lbh", "Net moisture added", water, "lb/h"), _out("net_moisture_kgh", "Net moisture added", water / LB_PER_KG, "kg/h"), _out("moisture_removed", "Moisture removed", max(0, -water), "lb/h"), _out("moisture_added", "Moisture added", max(0, water), "lb/h")], f"ṁwater = 4.5 × {v['cfm']:g} × {v['delta_grains']:g} / 7000 = {water:.8g} lb/h"
 
 
-def calculate_equation(request: EquationCalculationRequest | dict) -> dict:
-    request = EquationCalculationRequest.model_validate(request)
+def _normalize_inputs(request: EquationCalculationRequest) -> tuple[dict, dict, dict]:
     if request.calculator_id not in _CATALOG:
         raise ValueError("Unknown calculator_id. Choose a calculator from the equation catalog.")
     definition = _CATALOG[request.calculator_id]
@@ -363,17 +447,76 @@ def calculate_equation(request: EquationCalculationRequest | dict) -> dict:
         if actual - expected:
             messages.append("unknown: " + ", ".join(sorted(actual - expected)))
         raise ValueError("Invalid calculator inputs (" + "; ".join(messages) + ").")
+    if set(request.input_units) - expected:
+        raise ValueError("Unknown input_units fields: " + ", ".join(sorted(set(request.input_units) - expected)) + ".")
+    normalized, effective_units = {}, {}
     for field in definition["inputs"]:
-        value = request.inputs[field["key"]]
+        key = field["key"]
+        unit = request.input_units.get(key, field["unit"])
+        if unit not in field["unit_conversions"]:
+            raise ValueError(f"Unsupported unit '{unit}' for {field['label']}. Allowed units: {', '.join(field['units'])}.")
+        conversion = field["unit_conversions"][unit]
+        value = request.inputs[key] * conversion["scale"] + conversion["offset"]
+        if not math.isfinite(value):
+            raise ValueError(f"{field['label']} does not convert to a finite value.")
+        # Float conversion at an exact boundary (for example 176 °F = 80 °C)
+        # can be a few ULPs outside it. Clamp only that numerical round-off.
+        for bound in (field["min"], field["max"]):
+            if math.isclose(value, bound, rel_tol=1e-12, abs_tol=1e-12):
+                value = float(bound)
         if not field["min"] <= value <= field["max"]:
-            raise ValueError(f"{field['label']} must be between {field['min']:g} and {field['max']:g} {field['unit']}.")
-    rows, substitution = _HANDLERS[request.calculator_id](request.inputs)
+            low = (field["min"] - conversion["offset"]) / conversion["scale"]
+            high = (field["max"] - conversion["offset"]) / conversion["scale"]
+            raise ValueError(f"{field['label']} must be between {low:g} and {high:g} {unit}.")
+        normalized[key], effective_units[key] = value, unit
+    return definition, normalized, effective_units
+
+
+def convert_equation_inputs(calculator_id: str, inputs: dict[str, float], input_units: dict[str, str] | None = None,
+                            target_units: dict[str, str] | None = None) -> dict:
+    """Convert values and their bounds without changing their physical meaning.
+
+    Partial target maps retain each other field's selected source unit. This
+    operation validates field ranges, but does not solve the thermodynamic
+    state or decide whether a combination of properties is physically valid.
+    """
+    request = EquationInputConversionRequest(calculator_id=calculator_id, inputs=inputs,
+                                             input_units={} if input_units is None else input_units,
+                                             target_units={} if target_units is None else target_units)
+    definition, normalized, source_units = _normalize_inputs(request)
+    expected = {field["key"] for field in definition["inputs"]}
+    if set(request.target_units) - expected:
+        raise ValueError("Unknown target_units fields: " + ", ".join(sorted(set(request.target_units) - expected)) + ".")
+    converted, units, constraints = {}, {}, {}
+    for field in definition["inputs"]:
+        key = field["key"]
+        unit = request.target_units.get(key, source_units[key])
+        if unit not in field["unit_conversions"]:
+            raise ValueError(f"Unsupported target unit '{unit}' for {field['label']}. Allowed units: {', '.join(field['units'])}.")
+        conversion = field["unit_conversions"][unit]
+        converted[key] = (normalized[key] - conversion["offset"]) / conversion["scale"]
+        if not math.isfinite(converted[key]):
+            raise ValueError(f"{field['label']} does not convert to a finite value.")
+        units[key] = unit
+        constraints[key] = {"min": float(f"{(field['min'] - conversion['offset']) / conversion['scale']:.12g}"),
+                            "max": float(f"{(field['max'] - conversion['offset']) / conversion['scale']:.12g}"), "unit": unit}
+    return {"calculator_id": calculator_id, "inputs": converted, "input_units": units,
+            "normalized_inputs": normalized, "normalized_input_units": {field["key"]: field["unit"] for field in definition["inputs"]},
+            "constraints": constraints}
+
+
+def calculate_equation(request: EquationCalculationRequest | dict) -> dict:
+    request = EquationCalculationRequest.model_validate(request)
+    definition, normalized, effective_units = _normalize_inputs(request)
+    rows, substitution = _HANDLERS[request.calculator_id](normalized)
     if substitution is None:
-        values = "; ".join(f"{field['symbol']} = {request.inputs[field['key']]:.8g} {field['unit']}" for field in definition["inputs"])
+        values = "; ".join(f"{field['symbol']} = {normalized[field['key']]:.8g} {field['unit']}" for field in definition["inputs"])
         outputs = "; ".join(f"{row['label']} = {row['value']:.8g} {row['unit']}" for row in rows)
         substitution = values + " → " + outputs
     engine = dict(ENGINE) if definition["method"] == "psychrolib" else {"name": {"approximation": "Fixed-coefficient HVAC approximation", "unit_conversion": "Explicit unit conversion", "balance": "Dry-air mass balance"}[definition["method"]], "version": "1.0.0"}
     return {"calculator_id": definition["id"], "equation_id": definition["equation_id"], "title": definition["title"],
             "unit_system": definition["unit_system"], "method": definition["method"], "approximate": definition["approximate"],
             "formula": definition["formula"], "substitution": substitution, "inputs": dict(request.inputs),
+            "input_units": dict(request.input_units), "effective_input_units": effective_units,
+            "normalized_inputs": normalized, "normalized_input_units": {field["key"]: field["unit"] for field in definition["inputs"]},
             "results": rows, "assumptions": list(definition["assumptions"]), "sources": list(definition["sources"]), "engine": engine}

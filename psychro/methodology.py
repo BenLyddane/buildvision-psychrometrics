@@ -5,29 +5,7 @@ This module documents calculations; it never evaluates user inputs.
 """
 
 
-def definition(title, symbol, units, explanation, reading, equation):
-    return dict(title=title, symbol=symbol, units=units, explanation=explanation,
-                reading=reading, equation=equation)
-
-
-DEFINITIONS = {
-    "dry_bulb": definition("Dry-bulb temperature", "T", "°C or °F", "The ordinary air temperature measured by a dry, shielded thermometer.", "Read it on the horizontal axis. Moving right means warmer air. A horizontal process holds moisture content constant.", "enthalpy"),
-    "wet_bulb": definition("Wet-bulb temperature", "Twb", "°C or °F", "The thermodynamic wet-bulb temperature describes the cooling potential of evaporation at this pressure.", "The dotted blue guides hold wet bulb constant. Wet bulb cannot exceed dry bulb; the two meet at saturation. Wet-bulb lines are close to, but not identical to, constant-enthalpy lines.", "wet-bulb"),
-    "dew_point": definition("Dew-point temperature", "Tdp", "°C or °F", "The saturation temperature corresponding to the air's water-vapor pressure. Below freezing the library uses its ice-saturation relation.", "Cool at constant humidity ratio until the saturation boundary is reached. That temperature is the dew point reported by the engine. Cooling further requires moisture removal.", "dew-point"),
-    "relative_humidity": definition("Relative humidity", "RH", "%", "Water-vapor pressure divided by saturation vapor pressure at the same dry-bulb temperature.", "Each relative-humidity curve holds RH constant. Heating without adding water lowers RH even though the humidity ratio stays the same. RH is not the mass of water in the air.", "relative-humidity"),
-    "humidity_ratio": definition("Humidity ratio", "W", "kg/kg or lb/lb dry air", "Water-vapor mass per unit mass of dry air.", "Read it on the vertical axis. Moving up means more water vapor. The chart displays g/kg in SI or grains/lb in IP; input W uses kg/kg or lb/lb.", "humidity-ratio"),
-    "enthalpy": definition("Moist-air enthalpy", "h", "kJ/kg or Btu/lb dry air", "Combined sensible and water-vapor energy per unit mass of dry air, relative to the engine's common SI reference.", "Dashed guides hold enthalpy constant. A change in h multiplied by dry-air mass flow gives the air-stream heat rate. IP values preserve the SI zero reference.", "enthalpy"),
-    "specific_volume": definition("Specific volume", "v", "m³/kg or ft³/lb dry air", "Volume occupied by the moist-air mixture per unit mass of dry air.", "Use it to relate local volumetric flow to dry-air mass flow: mass flow equals volume flow divided by v. It depends on temperature, moisture, and pressure.", "specific-volume"),
-    "density": definition("Moist-air density", "ρ", "kg/m³ or lb/ft³", "Total moist-air mass, including water vapor, per unit mixture volume.", "Density is (1 + W) divided by specific volume. It is not simply 1/v because v is expressed per unit dry-air mass.", "specific-volume"),
-    "pressure": definition("Atmospheric pressure", "P", "kPa or psi", "The total absolute pressure of the dry air and water vapor.", "Pressure changes the whole chart. Enter a measured value, or use elevation for a standard-atmosphere estimate. This is absolute pressure, not gauge pressure.", "pressure"),
-    "mass_flow": definition("Dry-air mass flow", "ṁda", "kg/s or lb/min dry air", "Dry-air mass passing through the process per unit time.", "Air properties do not require airflow. Heat and water rates do. The IP input is lb/min, not CFM; volumetric flow must first be converted at the actual air state.", "loads"),
-    "saturation": definition("Saturation boundary", "RH = 100%", "%", "The upper moisture limit of the single-phase, unsaturated-air model at each temperature and pressure.", "The saturation boundary is the 100% RH curve. Dry bulb, wet bulb, and dew point coincide there. States above it require a fog or condensation model and are rejected.", "saturation-pressure"),
-    "process": definition("Process direction", "1 → 2", "State sequence", "Arrows connect the entering and leaving air states in process order.", "Right or left means heating or cooling; up or down means moisture added or removed. Specified-state and coil connections are illustrative. Sensible, evaporation, humidification, and mixing paths follow their stated models.", "processes"),
-    "total_load": definition("Total heat transfer", "Q̇total", "kW or Btu/h", "Dry-air mass flow multiplied by the change in moist-air enthalpy.", "Positive means heat added to the air; negative means cooling. This is the air-stream load. The sensible enthalpy carried by liquid condensate is excluded.", "loads"),
-    "sensible_load": definition("Sensible heat transfer", "Q̇sensible", "kW or Btu/h", "The temperature-change part of the load, calculated using the entering humidity ratio.", "The engine holds entering W when separating sensible heat from moisture-related heat. This declared convention makes sensible plus latent equal the total exactly.", "loads"),
-    "latent_load": definition("Latent heat transfer", "Q̇latent", "kW or Btu/h", "The remaining moisture-related enthalpy change after sensible heat is subtracted from total heat.", "A negative value generally accompanies moisture removal. Under this decomposition, latent is total minus sensible rather than a fixed latent-heat multiplier.", "loads"),
-    "water_rate": definition("Moisture transfer", "ṁwater", "kg/h or lb/h", "The change in humidity ratio multiplied by dry-air mass flow.", "Condensate removed and water added are returned separately as positive rates. Net removal subtracts water added from condensate removed across the process.", "moisture-balance"),
-}
+from psychro.glossary import DEFINITIONS
 
 
 EQUATIONS = [
@@ -49,7 +27,51 @@ EQUATIONS = [
 
 
 def variable(symbol, description, unit):
-    return {"symbol": symbol, "description": description, "unit": unit}
+    parameter = None
+    if symbol in ("T", "T₁, T₂", "Tmix"):
+        parameter = "dry_bulb"
+    elif symbol == "Twb":
+        parameter = "wet_bulb"
+    elif symbol == "Tdp":
+        parameter = "dew_point"
+    elif symbol in ("RH", "φ", "RH₂"):
+        parameter = "relative_humidity"
+    elif symbol.startswith(("W", "ΔW")):
+        parameter = "humidity_ratio"
+    elif symbol.startswith(("h", "Δh")):
+        parameter = "enthalpy"
+    elif symbol in ("v", "v₁"):
+        parameter = "specific_volume"
+    elif symbol == "ρ":
+        parameter = "density"
+    elif symbol == "P":
+        parameter = "pressure"
+    elif symbol.startswith("ṁda"):
+        parameter = "mass_flow"
+    elif symbol.startswith(("Q̇sensible", "Qsensible")):
+        parameter = "sensible_load"
+    elif symbol.startswith(("Q̇latent", "Qlatent")):
+        parameter = "latent_load"
+    elif symbol.startswith("Q"):
+        parameter = "total_load"
+    elif symbol.startswith(("ṁwater", "ṁcondensate")):
+        parameter = "water_rate"
+    meaning = DEFINITIONS[parameter]["explanation"] if parameter else {
+        "pv": "The portion of the air's total pressure produced by its water-vapor molecules. More vapor raises this partial pressure, even when the dry-air portion is unchanged.",
+        "pv,₂": "The portion of total pressure produced by water-vapor molecules at the process outlet.",
+        "TK": "Temperature measured from absolute zero. Unlike Celsius and Fahrenheit, kelvin starts at the thermodynamic zero of temperature.",
+        "CFM": "The volume of air passing a point each minute, in cubic feet. The same CFM can carry different masses of air at different temperatures or altitudes, so the density basis matters.",
+        "V̇": "The volume of air flowing past a point per unit time, such as through a duct. Volume flow and mass flow differ because warm or lower-pressure air occupies more space per unit mass.",
+        "fA": "The share of combined dry-air mass supplied by stream A. A value of 0.25 means one quarter of the dry-air mass comes from A and three quarters from B; it is not necessarily the same as the airflow-volume share.",
+        "ε": "How far the evaporative process approaches its modeled saturation endpoint. A value of 0.8 achieves 80% of the available temperature reduction under this model.",
+        "z": "Vertical distance above mean sea level. Higher elevation usually means lower atmospheric pressure and lower air density.",
+        "ΔT": "The difference between leaving and entering air temperature. It describes how much the air is heated or cooled, rather than an absolute thermometer reading.",
+        "Δgrains": "The change in actual water-vapor content per pound of dry air, expressed in grains. There are 7000 grains in one pound; this is not a relative-humidity percentage.",
+    }.get(symbol, "")
+    if symbol.startswith("pws"):
+        meaning = "The vapor pressure at equilibrium with liquid water or ice at this temperature. It sets the saturation limit used to calculate relative humidity and dew point."
+    return {"symbol": symbol, "description": description, "unit": unit,
+            "explanation": f"{meaning} {description}".strip() if meaning else description}
 
 
 EQUATION_DETAILS = {

@@ -13,7 +13,7 @@ from mcp.types import CallToolResult
 from pypdf import PdfReader
 
 from psychro.mcp_server import mcp
-from psychro.equation_calculators import CALCULATORS, calculate_equation
+from psychro.equation_calculators import CALCULATORS, calculate_equation, convert_equation_inputs
 from psychro.methodology import DEFINITIONS, EQUATIONS
 from psychro.presets import get_preset
 from psychro.service import decode_chart, execute
@@ -39,7 +39,7 @@ def test_feature_catalog_and_read_only_annotations():
     tools = {item.name: item for item in asyncio.run(mcp.list_tools())}
     assert {"calculate_state", "calculate_process", "simulate_process", "mix_air",
             "list_presets", "get_preset", "search_locations", "get_location_conditions",
-            "get_equations", "calculate_equation", "explain_parameter", "export_calculation"} <= tools.keys()
+            "get_equations", "calculate_equation", "convert_equation_inputs", "explain_parameter", "export_calculation"} <= tools.keys()
     assert all(item.annotations.readOnlyHint and item.annotations.idempotentHint
                and not item.annotations.destructiveHint for item in tools.values())
     export_schema = tools["export_calculation"].inputSchema
@@ -50,6 +50,10 @@ def test_feature_catalog_and_read_only_annotations():
     assert set(options["properties"]["layers"]["items"]["enum"]) == {"grid", "rh", "enthalpy", "wetbulb", "volume", "density", "dewpoint"}
     assert "show_logo" in options["properties"]
     assert "chart_options" in tools["calculate_state"].inputSchema["properties"]
+    equation_schema = tools["calculate_equation"].inputSchema["$defs"]["EquationCalculationRequest"]
+    assert "input_units" in equation_schema["properties"]
+    conversion_schema = tools["convert_equation_inputs"].inputSchema["$defs"]["EquationInputConversionRequest"]
+    assert "target_units" in conversion_schema["properties"]
 
 
 def test_capabilities_resource_matches_registered_tools_and_options():
@@ -85,6 +89,9 @@ def test_equation_catalog_exact_filters_and_search():
     assert catalog["equations"] == EQUATIONS
     assert {item["id"] for item in catalog["catalog"]} == {item["id"] for item in EQUATIONS}
     assert {item["id"] for equation in catalog["equations"] for item in equation["calculators"]} == {item["id"] for item in CALCULATORS}
+    fields = [field for equation in catalog["equations"] for calculator in equation["calculators"] for field in calculator["inputs"]]
+    assert all(field["unit"] in field["units"] and len(field["units"]) >= 2 for field in fields)
+    assert all(set(field["units"]) == set(field["unit_conversions"]) for field in fields)
     filtered = structured(call("get_equations", equation_id="wet_bulb"))
     assert [item["id"] for item in filtered["equations"]] == ["wet-bulb"]
     filtered = structured(call("get_equations", category="Process models", query="mixing"))
@@ -102,6 +109,67 @@ def test_every_equation_calculator_matches_shared_evaluator(calculator):
     assert actual["approximate"] == calculator["approximate"]
     assert actual["substitution"] and actual["formula"]
     assert all(row["unit"] for row in actual["results"])
+
+
+@pytest.mark.parametrize("calculator", CALCULATORS, ids=lambda item: item["id"])
+def test_all_equation_calculators_preserve_values_when_field_units_change(calculator):
+    native = {"calculator_id": calculator["id"], "inputs": {field["key"]: field["default"] for field in calculator["inputs"]}}
+    conversion = {**native, "target_units": {field["key"]: next(unit for unit in field["units"] if unit != field["unit"]) for field in calculator["inputs"]}}
+    converted = structured(call("convert_equation_inputs", request=conversion))
+    assert converted == convert_equation_inputs(**conversion)
+    result = structured(call("calculate_equation", request={key: converted[key] for key in ("calculator_id", "inputs", "input_units")}))
+    expected = structured(call("calculate_equation", request=native))
+    assert result["normalized_inputs"] == pytest.approx(native["inputs"])
+    assert result["effective_input_units"] == converted["input_units"]
+    assert [(row["key"], row["unit"]) for row in result["results"]] == [(row["key"], row["unit"]) for row in expected["results"]]
+    assert [row["value"] for row in result["results"]] == pytest.approx([row["value"] for row in expected["results"]], rel=1e-8, abs=1e-8)
+
+
+def test_mixed_fahrenheit_pascal_and_grams_per_kg_equation_inputs():
+    payload = {"calculator_id": "enthalpy-from-temperature-humidity", "inputs": {"dry_bulb": 77, "humidity_ratio": 10, "pressure": 101325},
+               "input_units": {"dry_bulb": "°F", "humidity_ratio": "g/kg dry air", "pressure": "Pa"}}
+    result = structured(call("calculate_equation", request=payload))
+    native = {"calculator_id": payload["calculator_id"], "inputs": {"dry_bulb": 25, "humidity_ratio": .01, "pressure": 101.325}}
+    assert result["results"] == structured(call("calculate_equation", request=native))["results"]
+    assert result["normalized_inputs"] == native["inputs"]
+    assert result["inputs"] == payload["inputs"]
+    assert result["input_units"] == payload["input_units"]
+    assert result["normalized_input_units"] == {"dry_bulb": "°C", "humidity_ratio": "kg/kg dry air", "pressure": "kPa"}
+
+
+def test_unit_conversion_preserves_unselected_units_and_converts_bounds():
+    payload = {"calculator_id": "enthalpy-from-temperature-humidity", "inputs": {"dry_bulb": 77, "humidity_ratio": 10, "pressure": 101325},
+               "input_units": {"dry_bulb": "°F", "humidity_ratio": "g/kg dry air", "pressure": "Pa"}, "target_units": {"dry_bulb": "K"}}
+    result = structured(call("convert_equation_inputs", request=payload))
+    assert result["inputs"] == pytest.approx({"dry_bulb": 298.15, "humidity_ratio": 10, "pressure": 101325})
+    assert result["input_units"] == {**payload["input_units"], "dry_bulb": "K"}
+    assert result["constraints"]["dry_bulb"]["min"] == pytest.approx(193.15)
+    assert result["constraints"]["dry_bulb"]["max"] == pytest.approx(353.15)
+    assert result["constraints"]["humidity_ratio"] == {"min": 0, "max": 500, "unit": "g/kg dry air"}
+    assert result["constraints"]["pressure"] == {"min": 50000, "max": 120000, "unit": "Pa"}
+
+
+def test_hvac_temperature_difference_has_no_absolute_temperature_offset():
+    payload = {"calculator_id": "hvac-sensible-cfm", "inputs": {"cfm": 1000, "delta_temperature": 10}, "input_units": {"delta_temperature": "°C"}}
+    result = structured(call("calculate_equation", request=payload))
+    assert result["normalized_inputs"]["delta_temperature"] == 18
+    assert result["results"][0]["value"] == 19530
+    converted = structured(call("convert_equation_inputs", request={**payload, "target_units": {"delta_temperature": "°F"}}))
+    assert converted["inputs"]["delta_temperature"] == 18
+    assert converted["constraints"]["delta_temperature"] == {"min": -300, "max": 300, "unit": "°F"}
+
+
+@pytest.mark.parametrize("input_units", [{"unknown": "°C"}, {"cfm": "°F"}, {"delta_temperature": "psi"}, {"delta_temperature": True}])
+@pytest.mark.parametrize("tool_name", ["calculate_equation", "convert_equation_inputs"])
+def test_equation_tools_reject_unknown_or_incompatible_input_units(tool_name, input_units):
+    with pytest.raises(ToolError):
+        call(tool_name, request={"calculator_id": "hvac-sensible-cfm", "inputs": {"cfm": 1000, "delta_temperature": 20}, "input_units": input_units})
+
+
+@pytest.mark.parametrize("target_units", [{"unknown": "°C"}, {"cfm": "°F"}, {"delta_temperature": "psi"}])
+def test_equation_conversion_rejects_invalid_targets(target_units):
+    with pytest.raises(ToolError):
+        call("convert_equation_inputs", request={"calculator_id": "hvac-sensible-cfm", "inputs": {"cfm": 1000, "delta_temperature": 20}, "target_units": target_units})
 
 
 def test_hvac_shortcut_discovery_calculation_and_assumptions():

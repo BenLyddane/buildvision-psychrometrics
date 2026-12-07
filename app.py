@@ -20,7 +20,10 @@ from psychro.mcp_server import mcp
 from psychro.service import VERSION, decode_chart, execute, render_png
 from psychro.presets import list_presets, get_preset
 from psychro.methodology import METHODOLOGY
-from psychro.equation_calculators import EquationCalculationRequest, calculate_equation
+from psychro.equation_calculators import (
+    EquationCalculationRequest, EquationInputConversionRequest,
+    calculate_equation, convert_equation_inputs,
+)
 
 ROOT = Path(__file__).resolve().parent
 logger = logging.getLogger("buildvision.psychrometrics")
@@ -86,6 +89,11 @@ def methodology():
 @app.post("/api/equations/calculate")
 def equation_calculation(payload: EquationCalculationRequest):
     return calculate_equation(payload)
+
+
+@app.post("/api/equations/convert-inputs")
+def equation_input_conversion(payload: EquationInputConversionRequest):
+    return convert_equation_inputs(**payload.model_dump())
 
 
 @app.get("/api/presets/{name}")

@@ -34,7 +34,8 @@ Client configuration formats vary. The server implements the official MCP SDK's 
 | `get_location_conditions` | Station conditions, elevation, source and vintage |
 | `get_equations` | Search formulas, variable definitions, calculator inputs and assumptions |
 | `explain_parameter` | Chart reading help, units and linked equations |
-| `calculate_equation` | Execute a documented equation with validated inputs and units |
+| `calculate_equation` | Execute a documented equation with independently selected input units |
+| `convert_equation_inputs` | Convert input values and limits between supported field units |
 | `export_calculation` | SVG, PNG, PDF, PPTX, JSON and interactive chart exports |
 
 Calculation tools return an image and URLs for an interactive chart, SVG, high-resolution PNG, PDF report, and PowerPoint slides. Set `include_image: false` for smaller text-only tool responses. Chart links encode validated inputs, so they work without saving a session or writing to a database. Shared URLs are public and contain the inputs.
@@ -69,9 +70,9 @@ All outputs include assumptions and units. Specified-state and coil chart connec
 
 ## Equation calculators
 
-`get_equations` lists each calculator ID, required fields, defaults and units. Submit those fields to `calculate_equation` or `POST /api/equations/calculate`. Every calculator uses the same server implementation for the website, REST and MCP. Unknown fields, missing inputs and nonfinite values are rejected.
+`get_equations` lists each calculator ID, required fields, defaults and units. Submit those fields to `calculate_equation` or `POST /api/equations/calculate`. Each field lists its allowed units. Supply `input_units` to select units independently, such as `{"dry_bulb":"°F","pressure":"Pa","humidity_ratio":"g/kg dry air"}`. Omitted entries retain the declared native unit. Use `convert_equation_inputs` or `POST /api/equations/convert-inputs` to convert values and their bounds. Every calculator uses the same server implementation for the website, REST and MCP. Unknown fields, missing inputs and nonfinite values are rejected.
 
-Practical HVAC shortcuts such as `1.085 × CFM × ΔT` are labeled approximations with their assumed density and heat capacity. Use the actual-state airflow load calculator when pressure, temperature and moisture are known. Property formulas state their unit basis explicitly; website Fahrenheit defaults do not silently change equation units.
+Practical HVAC shortcuts such as `1.085 × CFM × ΔT` are labeled approximations with their assumed density and heat capacity. Use the actual-state airflow load calculator when pressure, temperature and moisture are known. Property formulas state their native unit basis explicitly. Selected inputs are converted before physical validation and calculation. Absolute-temperature and temperature-difference conversions use distinct rules. Website inputs recalculate automatically after edits.
 
 ## Location data
 
