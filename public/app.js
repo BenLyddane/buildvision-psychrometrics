@@ -170,10 +170,6 @@
     if($('#mass-flow').value)$('#mass-flow').value=roundInput(Number($('#mass-flow').value)*(toIP?132.27735731092654:1/132.27735731092654));
     unit=next;$$('[data-unit]').forEach(button=>button.setAttribute('aria-pressed',String(button.dataset.unit===unit)));atmosphereUnits();renderInputs();renderSource();calculate($('#preset').value==='custom'?null:$('#preset').value);
   }
-  function setPanel(id) {
-    $$('[data-panel]').forEach(button=>{const active=button.dataset.panel===id;button.setAttribute('aria-selected',String(active));button.tabIndex=active?0:-1;});
-    $$('.integration-panel').forEach(panel=>panel.hidden=panel.id!==id);
-  }
   $('#process-form').addEventListener('submit',event=>{event.preventDefault();calculate($('#preset').value==='custom'?null:$('#preset').value);});
   $('#state-inputs').addEventListener('input',event=>{const field=event.target.dataset.field,index=Number(event.target.dataset.state);if(!field || field==='property')return;states[index][field]=event.target.value;markStale();});
   $('#state-inputs').addEventListener('change',event=>{if(event.target.dataset.field!=='property')return;const index=Number(event.target.dataset.state),property=event.target.value;states[index].property=property;states[index].value=lastResult?.states[index]?.[property] ?? ({relative_humidity:50,wet_bulb:temp(15),dew_point:temp(10),humidity_ratio:0.008,enthalpy:unit==='SI'?40:17.2})[property];renderInputs();markStale();});
@@ -199,14 +195,8 @@
   $('#location-results').addEventListener('click',event=>{const button=event.target.closest('[data-location]');if(button)chooseLocation(button.dataset.location);});
   $('#design-condition').addEventListener('change',renderSource);$('#apply-location').addEventListener('click',applyLocation);
   const endpoint='https://buildvisionpsychrometrics.com/mcp';
-  $('#hero-mcp-url').textContent=endpoint;$('#hero-copy-endpoint').addEventListener('click',()=>copy(endpoint,'MCP endpoint copied.'));
+  $('#hero-mcp-url').textContent=endpoint;
+  $('#hero-copy-endpoint').addEventListener('click',()=>copy(endpoint,'MCP endpoint copied.'));
   import('/brand-three.js').then(module=>module.mountBrandLogo($('#brand-three-logo'))).catch(error=>console.info('Using static BuildVision logo:',error));
-  const config={mcpServers:{'buildvision-psychrometrics':{url:endpoint}}};
-  $('#mcp-url').textContent=endpoint;$('#mcp-config').innerHTML=escape(JSON.stringify(config,null,2)).replace(/(&quot;[^\n]*?&quot;)(\s*:)/g,'<span class="code-key">$1</span>$2');
-  $('#copy-endpoint').addEventListener('click',()=>copy(endpoint,'MCP endpoint copied.'));$('#copy-config').addEventListener('click',()=>copy(JSON.stringify(config,null,2),'MCP configuration copied.'));
-  $$('[data-panel]').forEach(button=>button.addEventListener('click',()=>setPanel(button.dataset.panel)));
-  $('.integration-tabs').addEventListener('keydown',event=>{if(!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;event.preventDefault();const tabs=$$('[data-panel]'),current=tabs.indexOf(document.activeElement),index=event.key==='Home'?0:event.key==='End'?tabs.length-1:(current+(event.key==='ArrowRight'?1:-1)+tabs.length)%tabs.length;setPanel(tabs[index].dataset.panel);tabs[index].focus();});
-  $$('a[href="#connect"]').forEach(anchor=>anchor.addEventListener('click',()=>setPanel('connect')));
-  if(location.hash==='#method' || location.hash==='#sources')setPanel(location.hash.slice(1));
   renderInputs();atmosphereUnits();calculate('cooling');
 })();

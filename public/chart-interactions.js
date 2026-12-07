@@ -172,7 +172,7 @@
     stage2d.querySelectorAll('[data-parameter]').forEach(node => {
       const key = node.dataset.parameter;
       const target = node.tagName.toLowerCase() === 'path' ? node.cloneNode(false) : node;
-      if (target !== node) { target.setAttribute('stroke','transparent'); target.setAttribute('stroke-width','10'); target.setAttribute('fill','none'); target.style.pointerEvents='stroke'; target.setAttribute('aria-hidden','true'); node.parentNode.append(target); }
+      if (target !== node) { target.removeAttribute('marker-end'); target.removeAttribute('marker-start'); target.removeAttribute('marker-mid'); target.removeAttribute('stroke-dasharray'); target.setAttribute('stroke','transparent'); target.setAttribute('stroke-width','10'); target.setAttribute('fill','none'); target.style.pointerEvents='stroke'; target.setAttribute('aria-hidden','true'); node.parentNode.append(target); }
       target.addEventListener('pointerenter', event => showParameter(key, node.dataset.value, event, target));
       target.addEventListener('pointermove', event => positionTip(event, target));
       target.addEventListener('pointerleave', hide);

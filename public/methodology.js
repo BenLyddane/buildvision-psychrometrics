@@ -23,7 +23,12 @@
       });
       const revealEquation = () => {
         const target = /^#equation-[a-z-]+$/.test(location.hash) ? document.getElementById(location.hash.slice(1)) : null;
-        if (target) { target.open = true; target.scrollIntoView({block:'center'}); }
+        if (target) {
+          target.open = true;
+          let ancestor = target.parentElement;
+          while (ancestor) { if (ancestor.tagName === 'DETAILS') ancestor.open = true; ancestor = ancestor.parentElement; }
+          target.scrollIntoView({block:'center'});
+        }
       };
       window.addEventListener('hashchange', revealEquation);
       revealEquation();
