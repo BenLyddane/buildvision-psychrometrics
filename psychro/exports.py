@@ -51,7 +51,7 @@ def _num(value, places=2):
 
 @lru_cache(maxsize=1)
 def _logo():
-    source = (ROOT / "public" / "buildvision-full-color.svg").read_text()
+    source = (ROOT / "data" / "brand" / "buildvision-full-color.svg").read_text()
     return resvg_py.svg_to_bytes(svg_string=source, width=1200)
 
 

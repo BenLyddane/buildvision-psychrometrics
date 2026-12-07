@@ -67,9 +67,13 @@
       return `<strong>${escape(state.label)}</strong>` +
         format('Dry bulb', `${number(state.dry_bulb)} ${units.temperature || '°C'}`) +
         format('Wet bulb', `${number(state.wet_bulb)} ${units.temperature || '°C'}`) +
+        format('Dew point', `${number(state.dew_point)} ${units.temperature || '°C'}`) +
         format('Relative humidity', `${number(state.relative_humidity, 1)}%`) +
         format('Humidity ratio', `${number(state.humidity_ratio, 6)} ${units.system === 'IP' ? 'lb/lb' : 'kg/kg'}`) +
-        format('Enthalpy', `${number(state.enthalpy)} ${units.system === 'IP' ? 'Btu/lb' : 'kJ/kg'}`);
+        format('Enthalpy', `${number(state.enthalpy)} ${units.system === 'IP' ? 'Btu/lb' : 'kJ/kg'}`) +
+        format('Specific volume', `${number(state.specific_volume, 4)} ${units.system === 'IP' ? 'ft³/lb' : 'm³/kg'}`) +
+        format('Moist-air density', `${number(state.density, 4)} ${units.system === 'IP' ? 'lb/ft³' : 'kg/m³'}`) +
+        '<p class="tooltip-reading">Properties are calculated at the chart pressure. Open “Read the Chart” below for every parameter and equation.</p>';
     }
     function positionTip(event, target) {
       const bounds = root.getBoundingClientRect();
@@ -90,6 +94,7 @@
     function hide() { tooltip.hidden = true; }
     function selectState(index, dispatch = false) {
       selected = index;
+      if (view === '3d') three?.selectState?.(index);
       stage2d.querySelectorAll('[data-state-index]').forEach(node => node.classList.toggle('is-selected', Number(node.dataset.stateIndex) === index));
       if (dispatch) container.dispatchEvent(new CustomEvent('chart-state-select', {bubbles:true, detail:{index}}));
     }
@@ -106,6 +111,76 @@
         if (event.key === 'Escape') { hide(); node.blur(); }
       });
     });
+    const help = document.createElement('details');
+    help.className = 'chart-help';
+    help.innerHTML = '<summary>Read the Chart</summary><p>Hover a line or axis for context. Select a parameter below for its meaning, units, and equation.</p><div class="chart-help-buttons"></div><div class="chart-help-panel" hidden aria-live="polite"></div>';
+    root.append(help);
+    const helpKeys = ['dry_bulb','humidity_ratio','relative_humidity','saturation','wet_bulb','dew_point','enthalpy','specific_volume','density','pressure','mass_flow','total_load','sensible_load','latent_load','water_rate','process'];
+    const getDefinition = key => window.PsychroEducation?.definitions?.[key];
+    function definitionContent(key, value) {
+      const item = getDefinition(key);
+      if (!item) return '<strong>Chart reference</strong><p class="tooltip-explanation">The equation reference is loading. Open Read the Chart below for parameter details.</p>';
+      return `<strong>${escape(item.title)}${value ? ` · ${escape(value)}` : ''}</strong><span class="tooltip-unit">${escape(item.symbol)} · ${escape(item.units)}</span><p class="tooltip-explanation">${escape(item.explanation)}</p><p class="tooltip-reading">${escape(item.reading)}</p>`;
+    }
+    function showParameter(key, value, event, target) {
+      tooltip.innerHTML = definitionContent(key, value);
+      tooltip.hidden = false;
+      positionTip(event, target);
+    }
+    function selectHelp(key) {
+      const item = getDefinition(key);
+      if (!item) return;
+      const panel = help.querySelector('.chart-help-panel');
+      panel.innerHTML = `<strong>${escape(item.title)}</strong><p>${escape(item.explanation)}</p><p>${escape(item.reading)}</p><p><b>${escape(item.symbol)}</b> · ${escape(item.units)}</p><a href="/#equation-${escape(item.equation)}">See the equation ↗</a>`;
+      panel.hidden = false;
+      help.querySelectorAll('button').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.parameter === key)));
+    }
+    function buildHelp() {
+      if (destroyed || !getDefinition('dry_bulb')) return;
+      const buttons = help.querySelector('.chart-help-buttons');
+      buttons.replaceChildren();
+      helpKeys.forEach(key => {
+        const item = getDefinition(key), button = document.createElement('button');
+        button.type = 'button'; button.dataset.parameter = key; button.textContent = item.title;
+        button.setAttribute('aria-pressed', 'false');
+        button.addEventListener('click', () => selectHelp(key));
+        button.addEventListener('pointerenter', event => showParameter(key, null, event, button));
+        button.addEventListener('pointerleave', hide);
+        button.addEventListener('focus', () => showParameter(key, null, null, button));
+        button.addEventListener('blur', hide);
+        buttons.append(button);
+      });
+      // Standard title attributes extend the same definitions to data tables
+      // and input labels without putting new controls into the entry workflow.
+      const labels = {'Dry-bulb temperature':'dry_bulb','Dry bulb':'dry_bulb','Wet bulb':'wet_bulb','RH':'relative_humidity','Humidity ratio':'humidity_ratio','Enthalpy':'enthalpy','Atmospheric basis':'pressure','Dry-air mass flow':'mass_flow','Total heat transfer':'total_load','Sensible heat':'sensible_load','Latent heat':'latent_load','Moisture removed':'water_rate','Moisture added':'water_rate'};
+      document.querySelectorAll('.field-label,.metric-label,#state-table th').forEach(label => {
+        const key = Object.keys(labels).find(text => label.textContent.trim().startsWith(text));
+        if (key) { const item = getDefinition(labels[key]); label.title = `${item.explanation} ${item.reading}`; }
+      });
+    }
+    // These fallbacks also teach older saved chart SVGs without changing data.
+    for (const [layer,key] of [['rh','relative_humidity'],['enthalpy','enthalpy'],['wetbulb','wet_bulb'],['process','process']]) {
+      const paths = stage2d.querySelectorAll(`[data-layer="${layer}"] path`);
+      paths.forEach((node,index) => {
+        if (!node.dataset.parameter) node.dataset.parameter = layer === 'rh' && index === paths.length - 1 ? 'saturation' : key;
+      });
+    }
+    stage2d.querySelectorAll('text').forEach(node => {
+      if (node.textContent.startsWith('Dry-bulb temperature')) node.dataset.parameter = 'dry_bulb';
+      if (node.textContent.startsWith('Humidity ratio (')) node.dataset.parameter = 'humidity_ratio';
+    });
+    stage2d.querySelectorAll('[data-parameter]').forEach(node => {
+      const key = node.dataset.parameter;
+      const target = node.tagName.toLowerCase() === 'path' ? node.cloneNode(false) : node;
+      if (target !== node) { target.setAttribute('stroke','transparent'); target.setAttribute('stroke-width','10'); target.setAttribute('fill','none'); target.style.pointerEvents='stroke'; target.setAttribute('aria-hidden','true'); node.parentNode.append(target); }
+      target.addEventListener('pointerenter', event => showParameter(key, node.dataset.value, event, target));
+      target.addEventListener('pointermove', event => positionTip(event, target));
+      target.addEventListener('pointerleave', hide);
+      target.addEventListener('click', () => { help.open = true; selectHelp(key); hide(); });
+    });
+    root.addEventListener('keydown', event => { if (event.key === 'Escape') hide(); });
+    if (window.PsychroEducation?.ready) window.PsychroEducation.ready.then(buildHelp);
+    else document.addEventListener('psychro-education-ready', buildHelp, {once:true});
     async function setView(nextView) {
       view = nextView;
       zoomTools.hidden = nextView==='3d';
@@ -119,6 +194,7 @@
             if (destroyed) return;
             stage3d.replaceChildren();
             three = await module.createThreeChart(stage3d, result);
+            if (selected >= 0) three?.selectState?.(selected);
             if (destroyed) three?.dispose();
             else if (view === '3d') three?.resize?.();
           }).catch(error => {

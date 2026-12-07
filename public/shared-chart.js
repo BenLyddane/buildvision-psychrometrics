@@ -12,6 +12,7 @@
     controller = window.initChart(container, result);
     document.querySelectorAll('[data-view]').forEach(button => button.addEventListener('click', () => {
       controller.setView(button.dataset.view);
+      document.querySelectorAll('[data-layer]').forEach(input => { input.disabled = button.dataset.view === '3d'; input.closest('label').hidden = button.dataset.view === '3d'; });
       document.querySelectorAll('[data-view]').forEach(item => item.setAttribute('aria-pressed', String(item === button)));
     }));
     document.querySelectorAll('[data-layer]').forEach(input => input.addEventListener('change', () => controller.setLayer(input.dataset.layer, input.checked)));

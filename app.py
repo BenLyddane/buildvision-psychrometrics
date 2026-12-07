@@ -19,6 +19,7 @@ from psychro.exports import render_report, render_slides
 from psychro.mcp_server import mcp
 from psychro.service import VERSION, decode_chart, execute, render_png
 from psychro.presets import list_presets, get_preset
+from psychro.methodology import METHODOLOGY
 
 ROOT = Path(__file__).resolve().parent
 logger = logging.getLogger("buildvision.psychrometrics")
@@ -74,6 +75,11 @@ def locations(q: Annotated[str, Query(max_length=120)] = "", limit: Annotated[in
 @app.get("/api/presets")
 def preset_list():
     return {"presets": list_presets()}
+
+
+@app.get("/api/methodology")
+def methodology():
+    return METHODOLOGY
 
 
 @app.get("/api/presets/{name}")
@@ -146,7 +152,7 @@ def powerpoint_slides(token: str, request: Request):
 @app.get("/charts/{token}", include_in_schema=False)
 def interactive_chart(token: str):
     decode_chart(token)
-    return FileResponse(ROOT / "public" / "chart.html")
+    return FileResponse(ROOT / "templates" / "chart.html")
 
 
 @app.get("/llms.txt", include_in_schema=False)

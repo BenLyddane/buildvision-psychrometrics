@@ -13,6 +13,7 @@ from psychro.climate import database_info, get_location, search_locations as fin
 from psychro.engine import CalculationRequest, MixingRequest, ProcessRequest, StateInput
 from psychro.service import execute, render_png
 from psychro.presets import list_presets, get_preset
+from psychro.methodology import METHODOLOGY
 
 INSTRUCTIONS = """BuildVision Psychrometrics provides deterministic calculations using PsychroLib 2.5.0.
 Use SI (C, kPa, kg dry air/s) or IP (F, psi, lb dry air/min). Relative humidity is 0-100 percent;
@@ -103,7 +104,7 @@ def location_tool(location_id: str) -> dict:
 
 @mcp.resource("psychro://methodology")
 def methodology() -> str:
-    return INSTRUCTIONS
+    return json.dumps({"instructions": INSTRUCTIONS, **METHODOLOGY}, ensure_ascii=False)
 
 
 @mcp.tool(name="get_preset", annotations=READ_ONLY)

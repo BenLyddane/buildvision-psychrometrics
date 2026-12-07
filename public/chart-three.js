@@ -199,9 +199,10 @@ export async function createThreeChart(container, initialResult) {
     if (disposed) return;
     width = Math.max(root.clientWidth || container.clientWidth || 800, 280);
     height = width <= 600 ? 360 : 460;
-    const nextFramingScale = Math.max(1, Math.min(1.9, 1.8 / (width / height)));
+    const nextFramingScale = Math.max(1, Math.min(1.55, 1.35 / (width / height)));
     // Retain both horizontal axes on narrow screens without changing the orbit.
-    camera.position.copy(orbit.target).add(camera.position.clone().sub(orbit.target).multiplyScalar(nextFramingScale / framingScale));
+    const framedOffset = camera.position.clone().sub(orbit.target).multiplyScalar(nextFramingScale / framingScale);
+    camera.position.copy(orbit.target).add(framedOffset);
     framingScale = nextFramingScale;
     renderer.setSize(width,height,false);
     root.style.height = `${height}px`;
@@ -265,7 +266,7 @@ export async function createThreeChart(container, initialResult) {
     const map = p => new THREE.Vector3(-5+(p.dry_bulb-tMin)/(tMax-tMin)*10,p.humidity_ratio/wMax*6,3-(p.enthalpy-hMin)/(hMax-hMin)*7);
     const origin = new THREE.Vector3(-5,0,3);
     const isIP = result.units?.system === 'IP';
-    subtitle.textContent = `${format(result.pressure,2)} ${result.units?.pressure||'kPa'} · PsychroLib coordinates`;
+    subtitle.textContent = `${format(result.pressure,2)} ${result.units?.pressure||'kPa'} · ${isIP?'IP':'SI'}`;
 
     // The box and tick values provide a real scale in every dimension.
     const axisColor = 0x8880b8;

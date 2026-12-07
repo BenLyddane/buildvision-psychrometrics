@@ -10,7 +10,7 @@ import psychrolib as psy
 
 from .engine import chart_bounds, temperature_from_si
 
-_logo_source = (Path(__file__).resolve().parent.parent / "public" / "buildvision-mark-color.svg").read_text()
+_logo_source = (Path(__file__).resolve().parent.parent / "data" / "brand" / "buildvision-mark-color.svg").read_text()
 _logo_path = re.search(r'<path[^>]* d="([^"]+)"', _logo_source).group(1)
 
 
@@ -46,6 +46,9 @@ def render_svg(result: dict) -> str:
     sat_points = [(x(t), y(psy.GetSatHumRatio(t, pressure))) for t in t_values]
     envelope = path([(left, bottom), *sat_points, (right, bottom)]) + " Z"
     palette = ["#3F31DE", "#0891B2", "#9470D8", "#6D5DF0", "#155E75", "#BE6AE0"]
+    title_size = 29 if len(result["title"]) < 60 else 22
+    title_estimate = sum(0.92 if char in "MW@" else 0.34 if char in " il.,!" else 0.62 for char in result["title"]) * title_size
+    title_fit = ' textLength="950" lengthAdjust="spacingAndGlyphs"' if title_estimate > 950 else ''
     out = [
         f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 {width} {height}" role="img" aria-labelledby="chart-title chart-desc">',
         f'<title id="chart-title">{escape(result["title"])}</title>',
@@ -59,7 +62,7 @@ def render_svg(result: dict) -> str:
         '<g font-family="Inter, DejaVu Sans, Arial, sans-serif" fill="#1E1A4D">',
         f'<g transform="translate(49 18) scale(0.14)" aria-label="BuildVision logo"><path d="{_logo_path}" fill="#4A3AFF"/></g>',
         '<text x="90" y="39" font-size="12" font-weight="700" letter-spacing="2.2" fill="#3F31DE">BUILDVISION PSYCHROMETRICS</text>',
-        f'<text x="48" y="82" font-size="{29 if len(result["title"]) < 60 else 22}" font-weight="600"{chr(32) + "textLength=\"1150\" lengthAdjust=\"spacingAndGlyphs\"" if len(result["title"]) > 78 else ""}>{escape(result["title"])}</text>',
+        f'<text x="48" y="82" font-size="{title_size}" font-weight="600"{title_fit}>{escape(result["title"])}</text>',
         f'<text x="49" y="111" font-size="13" fill="#817A99">{escape(result["pressure"])} {escape(result["units"]["pressure"])}  ·  {len(points)} air state{"s" if len(points) != 1 else ""}  ·  PsychroLib 2.5.0</text>',
         '<rect x="1049" y="38" width="182" height="32" rx="16" fill="#EFEDFF"/>',
         '<circle cx="1068" cy="54" r="3.5" fill="#3F31DE"/>',
@@ -94,7 +97,8 @@ def render_svg(result: dict) -> str:
             if w >= 0:
                 valid.append((x(t), y(w)))
         if len(valid) > 1:
-            out.append(f'<path d="{path(valid)}" fill="none" stroke="#B8BDDD" stroke-width="0.85" stroke-dasharray="4 5" opacity="0.75"/>')
+            display_h = h * 1000 / 2326 if units == "IP" else h
+            out.append(f'<path data-parameter="enthalpy" data-value="{display_h:.1f} {escape(result["units"]["enthalpy"])}" d="{path(valid)}" fill="none" stroke="#B8BDDD" stroke-width="0.85" stroke-dasharray="4 5" opacity="0.75"/>')
     out.append('</g><g data-layer="wetbulb">')
     for wet_bulb in _ticks(t_min, t_max, _nice_step(t_max - t_min, 10)):
         curve = []
@@ -104,12 +108,12 @@ def render_svg(result: dict) -> str:
                 if w > 1e-7:
                     curve.append((x(t), y(w)))
         if len(curve) > 1:
-            out.append(f'<path d="{path(curve)}" fill="none" stroke="#8BB7C3" stroke-width="0.8" stroke-dasharray="1 6" opacity="0.6"/>')
+            out.append(f'<path data-parameter="wet_bulb" data-value="{temperature_from_si(wet_bulb, units):.1f} {escape(result["units"]["temperature"])}" d="{path(curve)}" fill="none" stroke="#8BB7C3" stroke-width="0.8" stroke-dasharray="1 6" opacity="0.6"/>')
     out.append('</g></g><g data-layer="rh">')
     for relative_humidity in range(10, 100, 10):
         curve = [(x(t), y(psy.GetHumRatioFromRelHum(t, relative_humidity / 100, pressure))) for t in t_values]
-        out.append(f'<path d="{path(curve)}" fill="none" stroke="#B8B6DA" stroke-width="1.1"/>')
-    out.append(f'<path d="{path(sat_points)}" fill="none" stroke="#8076CB" stroke-width="2"/>')
+        out.append(f'<path data-parameter="relative_humidity" data-value="{relative_humidity}%" d="{path(curve)}" fill="none" stroke="#B8B6DA" stroke-width="1.1"/>')
+    out.append(f'<path data-parameter="saturation" d="{path(sat_points)}" fill="none" stroke="#8076CB" stroke-width="2"/>')
     # RH labels along a vertical fan, moved to the top edge when required.
     for relative_humidity in (20, 40, 60, 80, 100):
         label_t = t_max - (t_max - t_min) * 0.045
@@ -144,7 +148,7 @@ def render_svg(result: dict) -> str:
         if len(line) > 1:
             out.extend([
                 f'<path d="{path(line)}" stroke="#fff" stroke-width="7" fill="none"/>',
-                f'<path d="{path(line)}" stroke="#3F31DE" stroke-width="3" fill="none" marker-end="url(#flow-arrow)"/>',
+                f'<path data-parameter="process" d="{path(line)}" stroke="#3F31DE" stroke-width="3" fill="none" marker-end="url(#flow-arrow)"/>',
             ])
     out.append('</g>')
     # Draw state markers last to keep crossing segments behind them.
@@ -174,8 +178,8 @@ def render_svg(result: dict) -> str:
             f'<text x="{right+12}" y="{yy+4:.2f}" font-size="11" fill="#8A84A3">{value:g}</text>',
         ])
     out.extend([
-        f'<text x="{left+plot_w/2}" y="{bottom+49}" text-anchor="middle" font-size="12" font-weight="600" fill="#5B547B">Dry-bulb temperature ({escape(result["units"]["temperature"])})</text>',
-        f'<text x="1239" y="{top+plot_h/2}" transform="rotate(-90 1239 {top+plot_h/2})" text-anchor="middle" font-size="12" font-weight="600" fill="#5B547B">Humidity ratio ({"grains/lb dry air" if units == "IP" else "g/kg dry air"})</text>',
+        f'<text data-parameter="dry_bulb" x="{left+plot_w/2}" y="{bottom+49}" text-anchor="middle" font-size="12" font-weight="600" fill="#5B547B">Dry-bulb temperature ({escape(result["units"]["temperature"])})</text>',
+        f'<text data-parameter="humidity_ratio" x="1239" y="{top+plot_h/2}" transform="rotate(-90 1239 {top+plot_h/2})" text-anchor="middle" font-size="12" font-weight="600" fill="#5B547B">Humidity ratio ({"grains/lb dry air" if units == "IP" else "g/kg dry air"})</text>',
         '<path d="M49,649 H1230" stroke="#E9E7F2"/>',
     ])
     for index, (point, state) in enumerate(zip(points, states)):
