@@ -1,0 +1,379 @@
+"""Typed, deterministic calculators for the documented psychrometric equations.
+
+No expression interpreter is used. Each public calculator has an explicit
+input schema and a fixed Python function. PsychroLib stays in SI globally.
+"""
+from __future__ import annotations
+
+import math
+from typing import Callable
+
+import psychrolib as psy
+from pydantic import BaseModel, ConfigDict, Field
+
+from .engine import ENGINE, calculate_process, calculate_state, mix_air, simulate_process
+
+PSY_SOURCE = {"label": "PsychroLib 2.5.0 equations and API", "url": "https://psychrometrics.github.io/psychrolib/api_docs.html"}
+TRANE_SOURCE = {"label": "Trane RT-PRC121F-EN, p. 36: air heat-capacity formulas (1.085 and 4.5)", "url": "https://elibrary.tranetechnologies.com/public/commercial-hvac/Literature/Product%20Catalog/RT-PRC121F-EN_01242026.pdf"}
+BTUH_PER_KW = 3412.14163312794
+LB_PER_KG = 2.2046226218487757
+CFM_PER_M3_S = 2118.880003289315
+VOLUME_IP_FACTOR = 16.01846337396014
+CALCULATORS: list[dict] = []
+_HANDLERS: dict[str, Callable] = {}
+_CATALOG: dict[str, dict] = {}
+
+
+class EquationCalculationRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, strict=True)
+    calculator_id: str = Field(min_length=1, max_length=80, pattern=r"^[a-z0-9-]+$")
+    inputs: dict[str, float] = Field(min_length=1, max_length=16)
+
+
+def _input(key, label, symbol, unit, default, minimum, maximum, description=""):
+    return dict(key=key, label=label, symbol=symbol, unit=unit, default=default,
+                min=minimum, max=maximum, description=description or label)
+
+
+def _temperature(key="dry_bulb", label="Dry-bulb temperature", default=25):
+    symbol = {"dry_bulb": "T", "wet_bulb": "Twb", "target_temperature": "T₂", "entering_temperature": "T₁", "leaving_temperature": "T₂"}.get(key, key)
+    description = "Thermodynamic wet-bulb temperature, no greater than dry bulb." if key == "wet_bulb" else "Dry-bulb air temperature in degrees Celsius."
+    return _input(key, label, symbol, "°C", default, -80, 80, description)
+
+
+def _rh(key="relative_humidity", label="Relative humidity", default=50):
+    symbol = {"relative_humidity": "RH", "entering_rh": "RH₁", "leaving_rh": "RH₂"}.get(key, key)
+    return _input(key, label, symbol, "%", default, 0, 100, "Relative humidity as a percentage from 0 to 100, not a fraction.")
+
+
+def _pressure():
+    return _input("pressure", "Absolute pressure", "P", "kPa", 101.325, 50, 120, "Total absolute pressure, not gauge pressure. Use local measured pressure when available.")
+
+
+def _w(key="humidity_ratio", label="Humidity ratio", default=.01):
+    symbol = {"humidity_ratio": "W", "entering_humidity_ratio": "W₁", "leaving_humidity_ratio": "W₂"}.get(key, key)
+    return _input(key, label, symbol, "kg/kg dry air", default, 0, .5, "Water-vapor mass divided by dry-air mass. Divide g/kg by 1000 before entering.")
+
+
+def _mass():
+    return _input("dry_air_mass_flow", "Dry-air mass flow", "ṁda", "kg/s", 1, .000001, 1_000_000, "Dry-air mass flow, excluding water-vapor mass.")
+
+
+def _state_fields():
+    return [_temperature(), _rh(), _pressure()]
+
+
+def _register(id, equation_id, title, inputs, formula, use_when, assumptions=None, unit_system="SI", method="psychrolib", sources=None):
+    metadata = dict(id=id, equation_id=equation_id, title=title, inputs=inputs, formula=formula,
+                    use_when=use_when, description=use_when, explanation=use_when,
+                    assumptions=assumptions or [], unit_system=unit_system, method=method,
+                    approximate=method == "approximation", sources=sources if sources is not None else [PSY_SOURCE])
+    CALCULATORS.append(metadata)
+    _CATALOG[id] = metadata
+    def decorate(function):
+        _HANDLERS[id] = function
+        return function
+    return decorate
+
+
+def _out(key, label, value, unit):
+    if not math.isfinite(value):
+        raise ValueError("The inputs do not produce a finite result.")
+    return dict(key=key, label=label, value=round(value, 10), unit=unit)
+
+
+def _state(values, moisture="relative_humidity"):
+    return calculate_state({"dry_bulb": values["dry_bulb"], moisture: values[moisture]}, pressure_pa=values["pressure"] * 1000)
+
+
+def _state_outputs(state, prefix=""):
+    return [_out(prefix+key, label, state[key], unit) for key, label, unit in [
+        ("dry_bulb", "Dry-bulb temperature", "°C"), ("relative_humidity", "Relative humidity", "%"),
+        ("humidity_ratio", "Humidity ratio", "kg/kg dry air"), ("enthalpy", "Enthalpy", "kJ/kg dry air"),
+        ("wet_bulb", "Wet-bulb temperature", "°C"), ("dew_point", "Dew-point temperature", "°C")]]
+
+
+def _heat_outputs(value_btuh, label="Heat rate"):
+    return [_out("heat_btuh", label, value_btuh, "Btu/h"), _out("heat_kw", label, value_btuh / BTUH_PER_KW, "kW"),
+            _out("refrigeration_tons", "Heat-rate equivalent", value_btuh / 12000, "refrigeration tons")]
+
+
+@_register("vapor-pressure-from-rh", "relative-humidity", "Vapor pressure from relative humidity", [_temperature(), _rh()],
+           "pv = (RH / 100) × pws(T)", "Use dry bulb and relative humidity to find the water-vapor partial pressure.",
+           ["This property relation does not require total atmospheric pressure. A complete state must also satisfy pv < P."])
+def _vapor_from_rh(v):
+    saturation = psy.GetSatVapPres(v["dry_bulb"])
+    vapor = psy.GetVapPresFromRelHum(v["dry_bulb"], v["relative_humidity"] / 100)
+    return [_out("vapor_pressure", "Water-vapor pressure", vapor / 1000, "kPa"), _out("saturation_pressure", "Saturation vapor pressure", saturation / 1000, "kPa")], f"pv = ({v['relative_humidity']:g}/100) × {saturation/1000:.6g} = {vapor/1000:.6g} kPa"
+
+
+@_register("rh-from-vapor-pressure", "relative-humidity", "Relative humidity from vapor pressure",
+           [_temperature(), _input("vapor_pressure", "Water-vapor pressure", "pv", "kPa", 1.5846, 0, 47.5)],
+           "RH = 100 × pv / pws(T)", "Convert measured water-vapor partial pressure into relative humidity at a specified dry bulb.",
+           ["Vapor pressure cannot exceed saturation pressure at the given temperature."])
+def _rh_from_vapor(v):
+    rh = psy.GetRelHumFromVapPres(v["dry_bulb"], v["vapor_pressure"] * 1000) * 100
+    if rh > 100 + 1e-8:
+        raise ValueError("Water-vapor pressure exceeds saturation pressure at this temperature.")
+    return [_out("relative_humidity", "Relative humidity", min(rh, 100), "%")], None
+
+
+@_register("humidity-ratio-from-vapor-pressure", "humidity-ratio", "Humidity ratio from vapor pressure",
+           [_temperature(), _pressure(), _input("vapor_pressure", "Water-vapor pressure", "pv", "kPa", 1.5846, 0, 47.5)],
+           "W = 0.621945 pv / (P − pv)", "Convert water-vapor partial pressure to moisture mass per unit dry-air mass, with a saturation check.",
+           ["PsychroLib applies a minimum humidity ratio of 10⁻⁷ kg/kg."])
+def _humidity_from_vapor(v):
+    if v["vapor_pressure"] >= v["pressure"]:
+        raise ValueError("Water-vapor partial pressure must be below total absolute pressure.")
+    w = psy.GetHumRatioFromVapPres(v["vapor_pressure"] * 1000, v["pressure"] * 1000)
+    state = calculate_state({"dry_bulb": v["dry_bulb"], "humidity_ratio": w}, pressure_pa=v["pressure"] * 1000)
+    return [_out("humidity_ratio", "Humidity ratio", state["humidity_ratio"], "kg/kg dry air"), _out("humidity_gkg", "Humidity ratio", state["humidity_ratio"] * 1000, "g/kg dry air"), _out("humidity_grains", "Humidity ratio", state["humidity_ratio"] * 7000, "grains/lb dry air")], None
+
+
+@_register("vapor-pressure-from-humidity-ratio", "humidity-ratio", "Vapor pressure from humidity ratio", [_temperature(), _w(), _pressure()],
+           "pv = P W / (0.621945 + W)", "Convert a humidity ratio to vapor pressure, checking the supplied dry-bulb state.",
+           ["PsychroLib applies a minimum humidity ratio of 10⁻⁷ kg/kg."])
+def _vapor_from_humidity(v):
+    state = _state(v, "humidity_ratio")
+    pressure = psy.GetVapPresFromHumRatio(state["humidity_ratio"], v["pressure"] * 1000)
+    return [_out("vapor_pressure", "Water-vapor pressure", pressure / 1000, "kPa"), _out("relative_humidity", "Relative humidity", state["relative_humidity"], "%")], None
+
+
+@_register("enthalpy-from-temperature-humidity", "enthalpy", "Enthalpy from temperature and humidity ratio", [_temperature(), _w(), _pressure()],
+           "h = 1.006 T + W (2501 + 1.86 T)", "Calculate moist-air enthalpy from dry bulb and moisture content.",
+           ["T is °C and h is kJ/kg dry air. Btu/lb output preserves the SI enthalpy reference."])
+def _enthalpy(v):
+    state = _state(v, "humidity_ratio")
+    h = state["enthalpy"]
+    return [_out("enthalpy", "Enthalpy", h, "kJ/kg dry air"), _out("enthalpy_ip", "Enthalpy (SI reference)", h / 2.326, "Btu/lb dry air")], f"h = 1.006 × {v['dry_bulb']:g} + {state['humidity_ratio']:.9g} × (2501 + 1.86 × {v['dry_bulb']:g}) = {h:.6g} kJ/kg"
+
+
+@_register("humidity-ratio-from-enthalpy", "enthalpy", "Humidity ratio from enthalpy", [_temperature(), _input("enthalpy", "Moist-air enthalpy", "h", "kJ/kg dry air", 50.322, -100, 2000), _pressure()],
+           "W = (h − 1.006 T) / (2501 + 1.86 T)", "Find moisture content when dry bulb and enthalpy are known.", ["Negative moisture content and supersaturated solutions are rejected."])
+def _humidity_from_enthalpy(v):
+    return _state_outputs(_state(v, "enthalpy")), None
+
+
+@_register("temperature-from-enthalpy-humidity", "enthalpy", "Dry bulb from enthalpy and humidity ratio", [_input("enthalpy", "Moist-air enthalpy", "h", "kJ/kg dry air", 50.322, -100, 2000), _w(default=.009881), _pressure()],
+           "T = (h − 2501 W) / (1.006 + 1.86 W)", "Solve dry-bulb temperature from moisture content and moist-air enthalpy.", ["The resulting state must be unsaturated and within the service temperature range."])
+def _temperature_from_enthalpy(v):
+    t = psy.GetTDryBulbFromEnthalpyAndHumRatio(v["enthalpy"] * 1000, v["humidity_ratio"])
+    return _state_outputs(calculate_state({"dry_bulb": t, "humidity_ratio": v["humidity_ratio"]}, pressure_pa=v["pressure"] * 1000)), None
+
+
+@_register("specific-volume-and-airflow", "specific-volume", "Specific volume, density, and actual airflow", [*_state_fields(), _input("volume_flow", "Actual volume flow", "V̇", "m³/s", 1, .000001, 10000)],
+           "v = Rda TK (1 + 1.607858 W) / P; ρ = (1 + W) / v; ṁda = V̇ / v", "Convert an actual volume flow measured at this air state to dry-air mass flow.", ["Volume flow is actual at the supplied state, not a standardized flow. Density includes water vapor; 1/v is dry-air density."])
+def _volume(v):
+    state = _state(v)
+    mass = v["volume_flow"] / state["specific_volume"]
+    return [_out("specific_volume", "Specific volume", state["specific_volume"], "m³/kg dry air"), _out("density", "Moist-air density", state["density"], "kg/m³"), _out("dry_air_density", "Dry-air density", 1 / state["specific_volume"], "kg dry air/m³"), _out("dry_air_mass_flow", "Dry-air mass flow", mass, "kg/s"), _out("mass_flow_ip", "Dry-air mass flow", mass * LB_PER_KG * 60, "lb/min"), _out("cfm", "Actual volume flow", v["volume_flow"] * CFM_PER_M3_S, "CFM")], f"ṁda = {v['volume_flow']:g} / {state['specific_volume']:.9g} = {mass:.6g} kg/s"
+
+
+@_register("dew-point-from-state", "dew-point", "Dew point from an air state", _state_fields(),
+           "pws(Tdp) = (RH / 100) pws(T)", "Find the temperature where cooling at constant moisture reaches saturation.", ["Below the water triple point PsychroLib uses saturation over ice. Zero humidity uses its numerical moisture floor."])
+def _dew_point(v):
+    state = _state(v)
+    return [_out("dew_point", "Reported dew/frost point", state["dew_point"], "°C"), _out("dew_point_f", "Reported dew/frost point", state["dew_point"] * 1.8 + 32, "°F")], None
+
+
+@_register("wet-bulb-from-state", "wet-bulb", "Wet bulb from an air state", _state_fields(),
+           "Solve the PsychroLib thermodynamic wet-bulb balance for Twb at T, W, P", "Find thermodynamic wet bulb from dry bulb, relative humidity, and pressure.", ["Wet bulb accounts for liquid-water or ice enthalpy and is not exactly a constant-enthalpy property."])
+def _wet_bulb(v):
+    state = _state(v)
+    return [_out("wet_bulb", "Thermodynamic wet bulb", state["wet_bulb"], "°C"), _out("wet_bulb_f", "Thermodynamic wet bulb", state["wet_bulb"] * 1.8 + 32, "°F")], None
+
+
+@_register("humidity-from-wet-bulb", "wet-bulb", "Air state from dry bulb and wet bulb", [_temperature(), _temperature("wet_bulb", "Wet-bulb temperature", 18), _pressure()],
+           "W = PsychroLib.GetHumRatioFromTWetBulb(T, Twb, P)", "Resolve an air state from dry- and wet-bulb measurements.", ["Wet bulb must not exceed dry bulb or imply a negative humidity ratio."])
+def _from_wet_bulb(v):
+    return _state_outputs(_state(v, "wet_bulb")), None
+
+
+@_register("saturation-vapor-pressure", "saturation-pressure", "Saturation vapor pressure", [_temperature()],
+           "pws = exp[L(T + 273.15)] using PsychroLib's ice/liquid coefficient branches", "Calculate the saturation pressure at a dry-bulb temperature.", ["Ice branch at T ≤ 0.01 °C; liquid-water branch above 0.01 °C."])
+def _saturation(v):
+    p = psy.GetSatVapPres(v["dry_bulb"])
+    return [_out("saturation_pa", "Saturation vapor pressure", p, "Pa"), _out("saturation_kpa", "Saturation vapor pressure", p / 1000, "kPa"), _out("saturation_psi", "Saturation vapor pressure", p / 6894.757293168, "psi")], None
+
+
+@_register("standard-atmosphere-pressure", "pressure", "Pressure from elevation", [_input("elevation", "Elevation above sea level", "z", "m", 1609.344, -500, 5500)],
+           "P = 101325 (1 − 2.25577×10⁻⁵ z)^5.2559", "Estimate standard atmospheric pressure at an elevation.", ["Standard atmosphere is an elevation model, not today's measured barometric pressure."])
+def _pressure_from_elevation(v):
+    p = psy.GetStandardAtmPressure(v["elevation"])
+    if not 50000 <= p <= 120000:
+        raise ValueError("The elevation implies pressure outside the service range of 50–120 kPa.")
+    return [_out("pressure_kpa", "Standard atmospheric pressure", p / 1000, "kPa"), _out("pressure_psi", "Standard atmospheric pressure", p / 6894.757293168, "psi"), _out("elevation_ft", "Elevation", v["elevation"] / .3048, "ft")], None
+
+
+def _two_state_fields():
+    return [_temperature("entering_temperature", "Entering dry bulb", 35), _rh("entering_rh", "Entering relative humidity", 55), _temperature("leaving_temperature", "Leaving dry bulb", 12), _rh("leaving_rh", "Leaving relative humidity", 95), _pressure()]
+
+
+def _load_rows(result):
+    segment = result["segments"][0]
+    return [_out(key, label, segment[key], result["units"]["load"] if "load" in key else result["units"]["water_rate"]) for key, label in [("total_load", "Total air-stream heat rate"), ("sensible_load", "Sensible heat rate"), ("latent_load", "Latent heat rate"), ("condensate_rate", "Condensate removed"), ("water_added_rate", "Moisture added")]]
+
+
+@_register("state-heat-loads", "loads", "State-to-state heat loads", [*_two_state_fields(), _mass()],
+           "Qtotal = ṁda(h₂ − h₁); Qsensible = ṁda(1.006 + 1.86W₁)(T₂ − T₁); Qlatent = Qtotal − Qsensible", "Calculate total, sensible, and latent air-stream loads from two complete states.", ["Positive heat means addition to the air; cooling is negative. Sensible heat uses entering W. Liquid-condensate sensible enthalpy is excluded."])
+def _state_loads(v):
+    result = calculate_process({"pressure": v["pressure"], "dry_air_mass_flow": v["dry_air_mass_flow"], "states": [{"dry_bulb": v["entering_temperature"], "relative_humidity": v["entering_rh"]}, {"dry_bulb": v["leaving_temperature"], "relative_humidity": v["leaving_rh"]}]})
+    h1, h2 = [state["enthalpy"] for state in result["states"]]
+    return _load_rows(result), f"Qtotal = {v['dry_air_mass_flow']:g} × ({h2:.8g} − {h1:.8g}) = {result['segments'][0]['total_load']:.8g} kW"
+
+
+@_register("actual-cfm-heat-loads", "loads", "Heat loads from actual CFM and air states", [
+    _input("cfm", "Actual entering airflow", "V̇", "CFM", 1000, .000001, 1000000, "Volume flow measured at the entering air state, not standard CFM."),
+    _input("entering_temperature", "Entering dry bulb", "T₁", "°F", 95, -112, 176), _rh("entering_rh", "Entering relative humidity", 55),
+    _input("leaving_temperature", "Leaving dry bulb", "T₂", "°F", 55, -112, 176), _rh("leaving_rh", "Leaving relative humidity", 95),
+    _input("pressure", "Absolute pressure", "P", "psi", 14.6959487755, 50000/6894.757293168, 120000/6894.757293168)],
+    "ṁda = CFM / v₁ [lb/min]; Qtotal = 60 ṁda (h₂ − h₁) [Btu/h]", "Use actual inlet air density for CFM heat loads instead of the 1.085 or 4.5 standard-air shortcuts.",
+    ["CFM is actual at the entering state. Dry-air mass is CFM divided by entering specific volume.", "PsychroLib SI balances are converted to IP. Enthalpy preserves the SI reference. Positive heat is addition; condensate liquid enthalpy is excluded."], unit_system="IP")
+def _actual_cfm_loads(v):
+    entering = calculate_state({"dry_bulb": v["entering_temperature"], "relative_humidity": v["entering_rh"]}, "IP", v["pressure"] * 6894.757293168)
+    mass = v["cfm"] / entering["specific_volume"]
+    result = calculate_process({"units": "IP", "pressure": v["pressure"], "dry_air_mass_flow": mass,
+                               "states": [{"dry_bulb": v["entering_temperature"], "relative_humidity": v["entering_rh"]}, {"dry_bulb": v["leaving_temperature"], "relative_humidity": v["leaving_rh"]}]})
+    rows = [_out("dry_air_mass_flow", "Dry-air mass flow", mass, "lb/min"), _out("entering_specific_volume", "Entering specific volume", entering["specific_volume"], "ft³/lb dry air"), *_load_rows(result)]
+    rows.append(_out("total_load_kw", "Total air-stream heat rate", result["segments"][0]["total_load"] / BTUH_PER_KW, "kW"))
+    return rows, f"ṁda = {v['cfm']:g} / {entering['specific_volume']:.8g} = {mass:.8g} lb/min; Qtotal = {result['segments'][0]['total_load']:.8g} Btu/h"
+
+
+@_register("moisture-mass-balance", "moisture-balance", "Moisture transfer from dry-air mass flow", [_mass(), _w("entering_humidity_ratio", "Entering humidity ratio", .012), _w("leaving_humidity_ratio", "Leaving humidity ratio", .008)],
+           "ṁwater,net = 3600 ṁda(W₂ − W₁)", "Calculate net vapor addition, condensate removal, and water addition from moisture-ratio differences.", ["Positive net moisture is addition to the air. The supplied humidity ratios are treated as known valid state properties."], method="balance")
+def _moisture(v):
+    water = 3600 * v["dry_air_mass_flow"] * (v["leaving_humidity_ratio"] - v["entering_humidity_ratio"])
+    return [_out("net_moisture", "Net moisture added", water, "kg/h"), _out("condensate", "Moisture removed", max(0, -water), "kg/h"), _out("water_added", "Moisture added", max(0, water), "kg/h"), _out("net_moisture_ip", "Net moisture added", water * LB_PER_KG, "lb/h")], f"ṁwater = 3600 × {v['dry_air_mass_flow']:g} × ({v['leaving_humidity_ratio']:g} − {v['entering_humidity_ratio']:g}) = {water:.8g} kg/h"
+
+
+@_register("adiabatic-air-mixing", "mixing", "Mix two air streams", [
+    _input("entering_temperature", "Stream A dry bulb", "TA", "°C", 35, -80, 80, "Dry-bulb temperature of stream A before mixing."),
+    _input("entering_rh", "Stream A relative humidity", "RHA", "%", 55, 0, 100, "Relative humidity of stream A as a percentage."),
+    _input("leaving_temperature", "Stream B dry bulb", "TB", "°C", 24, -80, 80, "Dry-bulb temperature of stream B before mixing."),
+    _input("leaving_rh", "Stream B relative humidity", "RHB", "%", 45, 0, 100, "Relative humidity of stream B as a percentage."),
+    _pressure(), _input("fraction_a", "Stream A dry-air fraction", "fA", "fraction", .25, .000001, .999999, "Fraction of total dry-air mass supplied by stream A, not a volume fraction.")],
+           "Wmix = fA WA + (1−fA)WB; hmix = fA hA + (1−fA)hB", "Find the equilibrium air state from adiabatic mixing on a dry-air mass basis.", ["The inputs describe two separate streams at one pressure. Fractions are on a dry-air mass basis. Supersaturated mixtures are rejected."])
+def _mix(v):
+    result = mix_air({"stream_a": {"dry_bulb": v["entering_temperature"], "relative_humidity": v["entering_rh"]}, "stream_b": {"dry_bulb": v["leaving_temperature"], "relative_humidity": v["leaving_rh"]}, "fraction_a": v["fraction_a"], "pressure": v["pressure"]})
+    return _state_outputs(result["states"][2], "mixed_"), None
+
+
+def _process_rows(v, step):
+    result = simulate_process({"initial": {"dry_bulb": v["dry_bulb"], "relative_humidity": v["relative_humidity"]}, "steps": [step], "pressure": v["pressure"], "dry_air_mass_flow": v["dry_air_mass_flow"]})
+    return [*_state_outputs(result["states"][-1], "leaving_"), *_load_rows(result)], None
+
+
+@_register("sensible-treatment", "processes", "Sensible heating or cooling", [*_state_fields(), _temperature("target_temperature", "Leaving dry bulb", 35), _mass()],
+           "W₂ = W₁; T₂ = target; Q = ṁda(h₂ − h₁)", "Heat or cool without changing humidity ratio.", ["Cooling below the dew point is rejected because condensation would change W."])
+def _sensible_process(v):
+    return _process_rows(v, {"kind": "sensible", "target_dry_bulb": v["target_temperature"]})
+
+
+@_register("specified-cooling-coil", "processes", "Cooling coil with specified outlet", [*_state_fields(), _temperature("target_temperature", "Leaving dry bulb", 12), _rh("leaving_rh", "Leaving relative humidity", 95), _mass()],
+           "T₂ = target; W₂ = W(T₂, RH₂, P); Q = ṁda(h₂ − h₁)", "Calculate cooling and moisture removal from specified coil leaving conditions.", ["This is an air-state balance, not an equipment performance prediction. Outlet T and W cannot exceed inlet values. Liquid-condensate sensible enthalpy is excluded."])
+def _coil(v):
+    return _process_rows(v, {"kind": "cooling_coil", "target_dry_bulb": v["target_temperature"], "relative_humidity": v["leaving_rh"]})
+
+
+@_register("isothermal-humidification", "processes", "Isothermal humidification", [*_state_fields(), _input("humidity_increase", "Humidity-ratio increase", "ΔW", "kg/kg dry air", .002, .000000001, .1), _mass()],
+           "T₂ = T₁; W₂ = W₁ + ΔW", "Add water vapor while holding dry-bulb temperature fixed.", ["Maintaining constant temperature is part of this model. It is not a steam-injection model. Supersaturated outlets are rejected."])
+def _humidify(v):
+    return _process_rows(v, {"kind": "humidification", "delta_humidity_ratio": v["humidity_increase"]})
+
+
+@_register("direct-evaporative-cooling", "evaporative", "Constant-enthalpy evaporative cooling", [_temperature(default=40), _rh(default=15), _pressure(), _input("efficiency", "Approach efficiency", "ε", "fraction", .85, 0, 1), _mass()],
+           "T₂ = T₁ − ε(T₁ − Tas); h₂ = h₁; W₂ = W(h₁,T₂)", "Model direct evaporative cooling toward the constant-enthalpy saturation endpoint.", ["Liquid-water sensible enthalpy is neglected. Efficiency is the approach fraction to modeled adiabatic saturation, not a certified equipment rating."])
+def _evaporate(v):
+    return _process_rows(v, {"kind": "evaporative", "efficiency": v["efficiency"]})
+
+
+@_register("temperature-unit-conversion", "conversions", "Temperature conversion", [_input("temperature_c", "Temperature", "T", "°C", 25, -273.15, 10000)],
+           "T°F = 1.8 T°C + 32; TK = T°C + 273.15", "Convert a Celsius temperature to Fahrenheit and kelvin.", ["A temperature interval converts without the 32-degree offset."], unit_system="SI → IP", method="unit_conversion", sources=[])
+def _temperature_conversion(v):
+    return [_out("fahrenheit", "Temperature", v["temperature_c"] * 1.8 + 32, "°F"), _out("kelvin", "Absolute temperature", v["temperature_c"] + 273.15, "K")], None
+
+
+@_register("humidity-unit-conversion", "conversions", "Humidity-ratio conversion", [_w()],
+           "Wg/kg = 1000 W; Wgrains/lb = 7000 W; Wlb/lb = Wkg/kg", "Convert moisture ratio between engineering reporting units.", ["These are mass ratios, not relative humidity."], unit_system="SI / IP", method="unit_conversion", sources=[])
+def _humidity_conversion(v):
+    return [_out("g_per_kg", "Humidity ratio", v["humidity_ratio"] * 1000, "g/kg dry air"), _out("grains_per_lb", "Humidity ratio", v["humidity_ratio"] * 7000, "grains/lb dry air"), _out("lb_per_lb", "Humidity ratio", v["humidity_ratio"], "lb/lb dry air")], None
+
+
+@_register("pressure-elevation-conversion", "conversions", "Pressure and elevation conversion", [_input("pressure_kpa", "Absolute pressure", "P", "kPa", 101.325, .001, 100000), _input("elevation_m", "Elevation", "z", "m", 1000, -10000, 100000)],
+           "Ppsi = PkPa × 1000 / 6894.757293168; zft = zm / 0.3048", "Convert supplied pressure and elevation independently between SI and IP.", ["This converts units only. It does not infer pressure from elevation."], unit_system="SI → IP", method="unit_conversion", sources=[])
+def _pressure_conversion(v):
+    return [_out("pressure_psi", "Absolute pressure", v["pressure_kpa"] * 1000 / 6894.757293168, "psi"), _out("pressure_pa", "Absolute pressure", v["pressure_kpa"] * 1000, "Pa"), _out("elevation_ft", "Elevation", v["elevation_m"] / .3048, "ft")], None
+
+
+@_register("energy-airflow-unit-conversion", "conversions", "Energy, mass flow, and volume flow conversion", [
+    _input("heat_kw", "Heat rate", "Q̇", "kW", 10, -1e9, 1e9), _input("enthalpy", "Enthalpy", "h", "kJ/kg dry air", 50, -10000, 100000),
+    _input("mass_flow", "Dry-air mass flow", "ṁda", "kg/s", 1, 0, 1e6), _input("volume_flow", "Volume flow", "V̇", "m³/s", 1, 0, 1e6)],
+    "QBtu/h = 3412.141633 QkW; hBtu/lb = hkJ/kg / 2.326; ṁlb/min = 132.2773573 ṁkg/s; CFM = 2118.880003 V̇m³/s", "Convert common heat and airflow units without assuming air density.", ["Btu/lb enthalpy preserves the SI reference. Mass flow and volume flow are independently supplied and are not assumed equivalent."], unit_system="SI → IP", method="unit_conversion", sources=[])
+def _flow_conversion(v):
+    return [_out("heat_btuh", "Heat rate", v["heat_kw"] * BTUH_PER_KW, "Btu/h"), _out("enthalpy_btulb", "Enthalpy (SI reference)", v["enthalpy"] / 2.326, "Btu/lb dry air"), _out("mass_flow_lbmin", "Dry-air mass flow", v["mass_flow"] * LB_PER_KG * 60, "lb/min"), _out("cfm", "Volume flow", v["volume_flow"] * CFM_PER_M3_S, "CFM")], None
+
+
+CFM_INPUT = _input("cfm", "Airflow", "CFM", "ft³/min", 1000, 0, 1000000, "Airflow used with the stated standard-air approximation.")
+SHORTCUT_SIGN = "Differences are leaving minus entering. Positive adds heat or moisture to the air; negative removes it. Refrigeration tons are only a heat-rate conversion (12,000 Btu/h per ton), not an equipment selection."
+
+
+@_register("hvac-sensible-cfm", "hvac-sensible", "Sensible heat: 1.085 × CFM × ΔT", [CFM_INPUT, _input("delta_temperature", "Temperature difference", "ΔT", "°F", 20, -300, 300, "Leaving dry bulb minus entering dry bulb. Negative for cooling.")],
+           "Qsensible = 1.085 × CFM × ΔT", "Quick sensible heat estimate using the standard-air coefficient published in Trane's rooftop catalog.",
+           ["1.085 is a fixed standard-air coefficient. For example, nominal density 0.075 lb/ft³ × nominal specific heat 0.241111 Btu/(lb·°F) × 60 min/h gives approximately 1.085. These are fixed assumptions, not state-derived properties.", "The coefficient does not correct for actual temperature, humidity, or altitude.", SHORTCUT_SIGN, "This is an HVAC approximation, not a PsychroLib state calculation."], unit_system="IP", method="approximation", sources=[TRANE_SOURCE])
+def _hvac_sensible(v):
+    q = 1.085 * v["cfm"] * v["delta_temperature"]
+    return _heat_outputs(q, "Signed sensible heat"), f"Qsensible = 1.085 × {v['cfm']:g} × {v['delta_temperature']:g} = {q:.8g} Btu/h"
+
+
+@_register("hvac-total-cfm", "hvac-total", "Total heat: 4.5 × CFM × Δh", [CFM_INPUT, _input("delta_enthalpy", "Enthalpy difference", "Δh", "Btu/lb dry air", 10, -1000, 1000, "Leaving minus entering enthalpy. Both values must use the same enthalpy reference.")],
+           "Qtotal = 4.5 × CFM × Δh; 4.5 = 60 × 0.075", "Quick total air-stream heat estimate using a fixed dry-air density.",
+           ["Assumes dry-air density is exactly 0.075 lb dry air/ft³, so hourly dry-air mass is CFM × 60 × 0.075. Actual density varies with state and pressure.", "Both enthalpies must share the same reference; do not mix customary IP and SI-reference enthalpy values.", SHORTCUT_SIGN, "This fixed-density shortcut is not a PsychroLib state calculation."], unit_system="IP", method="approximation", sources=[TRANE_SOURCE])
+def _hvac_total(v):
+    q = 4.5 * v["cfm"] * v["delta_enthalpy"]
+    return _heat_outputs(q, "Signed total heat"), f"Qtotal = (60 × 0.075) × {v['cfm']:g} × {v['delta_enthalpy']:g} = {q:.8g} Btu/h"
+
+
+@_register("hvac-latent-cfm", "hvac-latent", "Latent heat: 0.68 × CFM × Δgrains", [CFM_INPUT, _input("delta_grains", "Moisture difference", "Δgrains", "grains/lb dry air", 20, -3500, 3500, "Leaving minus entering humidity ratio in grains/lb, not percent RH.")],
+           "Qlatent ≈ 0.68 × CFM × Δgrains", "Quick latent heat estimate from airflow and a moisture-content difference.",
+           ["Uses fixed dry-air density 0.075 lb/ft³ and approximate latent heat 1060 Btu/lb water. Their coefficient is 0.075 × 60 × 1060 / 7000 = 0.6814286, rounded here to 0.68.", "Latent heat depends on the chosen thermodynamic model and temperature. This estimate does not equal the exact engine's total-minus-sensible decomposition.", SHORTCUT_SIGN, "This is an HVAC approximation derived from the declared density, latent heat, and unit conversions; it is not a PsychroLib state calculation."], unit_system="IP", method="approximation", sources=[])
+def _hvac_latent(v):
+    q = .68 * v["cfm"] * v["delta_grains"]
+    return _heat_outputs(q, "Signed latent heat"), f"Qlatent ≈ 0.68 × {v['cfm']:g} × {v['delta_grains']:g} = {q:.8g} Btu/h"
+
+
+@_register("hvac-moisture-cfm", "hvac-moisture", "Moisture transfer from CFM and grains", [CFM_INPUT, _input("delta_grains", "Moisture difference", "Δgrains", "grains/lb dry air", -20, -3500, 3500, "Leaving minus entering humidity ratio. Negative means moisture removal.")],
+           "ṁwater = 4.5 × CFM × Δgrains / 7000", "Estimate water-vapor addition or removal with the same fixed-density basis as the 4.5 total-load shortcut.",
+           ["Assumes dry-air density 0.075 lb/ft³; 7000 grains = 1 lb. The coefficient follows from these declared assumptions and unit conversions. Use actual-state airflow calculations when density correction matters.", "Positive net rate means moisture added; negative means removed. This is a mass-balance approximation and does not size a condensate drain."], unit_system="IP", method="approximation", sources=[])
+def _hvac_moisture(v):
+    water = 4.5 * v["cfm"] * v["delta_grains"] / 7000
+    return [_out("net_moisture_lbh", "Net moisture added", water, "lb/h"), _out("net_moisture_kgh", "Net moisture added", water / LB_PER_KG, "kg/h"), _out("moisture_removed", "Moisture removed", max(0, -water), "lb/h"), _out("moisture_added", "Moisture added", max(0, water), "lb/h")], f"ṁwater = 4.5 × {v['cfm']:g} × {v['delta_grains']:g} / 7000 = {water:.8g} lb/h"
+
+
+def calculate_equation(request: EquationCalculationRequest | dict) -> dict:
+    request = EquationCalculationRequest.model_validate(request)
+    if request.calculator_id not in _CATALOG:
+        raise ValueError("Unknown calculator_id. Choose a calculator from the equation catalog.")
+    definition = _CATALOG[request.calculator_id]
+    expected = {field["key"] for field in definition["inputs"]}
+    actual = set(request.inputs)
+    if actual != expected:
+        messages = []
+        if expected - actual:
+            messages.append("missing: " + ", ".join(sorted(expected - actual)))
+        if actual - expected:
+            messages.append("unknown: " + ", ".join(sorted(actual - expected)))
+        raise ValueError("Invalid calculator inputs (" + "; ".join(messages) + ").")
+    for field in definition["inputs"]:
+        value = request.inputs[field["key"]]
+        if not field["min"] <= value <= field["max"]:
+            raise ValueError(f"{field['label']} must be between {field['min']:g} and {field['max']:g} {field['unit']}.")
+    rows, substitution = _HANDLERS[request.calculator_id](request.inputs)
+    if substitution is None:
+        values = "; ".join(f"{field['symbol']} = {request.inputs[field['key']]:.8g} {field['unit']}" for field in definition["inputs"])
+        outputs = "; ".join(f"{row['label']} = {row['value']:.8g} {row['unit']}" for row in rows)
+        substitution = values + " → " + outputs
+    engine = dict(ENGINE) if definition["method"] == "psychrolib" else {"name": {"approximation": "Fixed-coefficient HVAC approximation", "unit_conversion": "Explicit unit conversion", "balance": "Dry-air mass balance"}[definition["method"]], "version": "1.0.0"}
+    return {"calculator_id": definition["id"], "equation_id": definition["equation_id"], "title": definition["title"],
+            "unit_system": definition["unit_system"], "method": definition["method"], "approximate": definition["approximate"],
+            "formula": definition["formula"], "substitution": substitution, "inputs": dict(request.inputs),
+            "results": rows, "assumptions": list(definition["assumptions"]), "sources": list(definition["sources"]), "engine": engine}

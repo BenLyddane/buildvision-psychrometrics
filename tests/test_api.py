@@ -148,3 +148,26 @@ def test_locations_provenance_and_static_path_boundary(client):
     assert client.get("/api/locations", params={"limit": 101}).status_code == 422
     assert client.get("/..%2Fapp.py").status_code == 404
     assert client.get("/.env").status_code == 404
+
+
+def test_equation_calculator_api_and_documented_inputs(client):
+    catalog = client.get('/api/methodology').json()
+    assert all(entry.get('variables') and entry.get('calculators') for entry in catalog['equations'])
+    sensible = next(item for item in catalog['calculators'] if item['id'] == 'hvac-sensible-cfm')
+    assert all(item['description'] and item['unit'] for item in sensible['inputs'])
+    response = client.post('/api/equations/calculate', json={
+        'calculator_id': 'hvac-sensible-cfm',
+        'inputs': {'cfm': 1000, 'delta_temperature': -20},
+    })
+    assert response.status_code == 200
+    result = response.json()
+    assert result['results'][0]['value'] == -21700
+    assert result['results'][0]['unit'] == 'Btu/h'
+    assert result['approximate'] is True
+    assert result['substitution'] and result['assumptions']
+    for payload in [
+        {'calculator_id': 'hvac-sensible-cfm', 'inputs': {'cfm': 1000}},
+        {'calculator_id': 'hvac-sensible-cfm', 'inputs': {'cfm': '1000', 'delta_temperature': 20}},
+        {'calculator_id': 'unlisted-formula', 'inputs': {'value': 2}},
+    ]:
+        assert client.post('/api/equations/calculate', json=payload).status_code == 422

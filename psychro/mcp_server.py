@@ -21,6 +21,11 @@ from pydantic import Field
 
 from psychro.climate import database_info, get_location, search_locations as find_locations
 from psychro.engine import CalculationRequest, ChartOptions, MixingRequest, ProcessRequest, StateInput
+from psychro.equation_calculators import (
+    CALCULATORS as EQUATION_CALCULATORS,
+    EquationCalculationRequest,
+    calculate_equation as evaluate_equation,
+)
 from psychro.service import MODELS, Mode, execute, render_png
 from psychro.exports import render_report, render_slides
 from psychro.presets import list_presets as available_presets, get_preset
@@ -40,11 +45,16 @@ Use simulate_process for sensible, cooling-coil, evaporative or isothermal humid
 Use mix_air for two streams with a dry-air mass fraction. Inspect returned assumptions and units.
 Use list_presets then get_preset for explicit example inputs in either unit system. Replace examples with project inputs.
 Use explain_parameter for chart reading help and get_equations for the equations, conventions and sources.
+Use calculate_equation for the executable calculators listed by get_equations. Supply exactly the documented input
+keys in each calculator's stated units; units are fixed per calculator, not selected by the website's unit toggle.
+Show returned units, substitution and assumptions. Preserve method and approximate flags: fixed-coefficient HVAC
+shortcuts such as 1.085 × CFM × delta-T are approximations, not full psychrometric state calculations.
 The chart uses dry-bulb temperature and humidity ratio as linear coordinates at the specified pressure.
 Optional chart_options.layers selects rh, enthalpy, wetbulb, volume, density, dewpoint and grid guides.
+Set chart_options.show_logo=false to hide the logo on the chart; report and slide headers retain BuildVision branding.
 Display the returned PNG image and include interactive_chart_url so users can explore the psychrometric chart.
 Use export_calculation for SVG, high-resolution PNG (scale=3), PDF reports, PowerPoint slides, JSON or interactive links.
-Exports use the same validated inputs and chart options as calculations, with the BV logo on charts, reports and slides.
+Exports use the same validated inputs and chart options as calculations, with the BV logo shown by default.
 Export links are returned by default; request include_file=true only when the actual file content is needed.
 Chart and export URLs are reproducible, self-contained public links. Inputs are encoded in links; no saved user accounts.
 Never invent calculation results. All tools are public, read-only and need no authentication."""
@@ -124,7 +134,7 @@ def location_tool(location_id: str) -> dict[str, Any]:
     return location
 
 
-@mcp.resource("psychro://methodology")
+@mcp.resource("psychro://methodology", mime_type="application/json")
 def methodology() -> str:
     return json.dumps({"instructions": INSTRUCTIONS, **METHODOLOGY}, ensure_ascii=False)
 
@@ -158,7 +168,7 @@ def parameter_tool(name: Parameter) -> dict[str, Any]:
 
 @mcp.tool(name="get_equations", annotations=READ_ONLY)
 def equations_tool(query: Annotated[str, Field(max_length=120)] = "", equation_id: Annotated[str | None, Field(max_length=80)] = None, category: Annotated[str | None, Field(max_length=80)] = None) -> dict[str, Any]:
-    """Return the documented equations, process balances, unit conversions and sources. With no filters, return every equation and a catalog of IDs and categories. Filter by exact equation_id, exact category, or free-text query; combined filters intersect. Underscores in IDs are accepted as hyphens. Equations use SI unless labeled otherwise."""
+    """Return equations, process balances, unit conversions and sources. With no filters, return every equation and a catalog of IDs and categories. Equation records include their executable calculators when available, with calculator IDs, input keys, units and defaults. Filter by exact equation_id, exact category, or free-text query; combined filters intersect. Underscores in IDs are accepted as hyphens. Equations use SI unless labeled otherwise."""
     term = query.strip().casefold().replace("_", "-")
     identifier = equation_id.strip().casefold().replace("_", "-") if equation_id is not None else None
     group = category.strip().casefold() if category is not None else None
@@ -166,9 +176,24 @@ def equations_tool(query: Annotated[str, Field(max_length=120)] = "", equation_i
                  if (identifier is None or item["id"] == identifier)
                  and (group is None or item["group"].casefold() == group)
                  and (not term or term in json.dumps(item, ensure_ascii=False).casefold().replace("_", "-"))]
-    return {"equations": equations, "catalog": [{"id": item["id"], "title": item["title"], "category": item["group"]} for item in EQUATIONS],
+    return {"equations": equations, "catalog": [{"id": item["id"], "title": item["title"], "category": item["group"],
+                                                 "calculator_ids": [calculator["id"] for calculator in item.get("calculators", [])]} for item in EQUATIONS],
             "categories": list(dict.fromkeys(item["group"] for item in EQUATIONS)),
             "version": METHODOLOGY["version"], "basis": METHODOLOGY["basis"], "sources": METHODOLOGY["sources"]}
+
+
+@mcp.tool(name="calculate_equation", annotations=READ_ONLY)
+def equation_calculation_tool(request: EquationCalculationRequest) -> dict[str, Any]:
+    """Run an executable equation calculator from get_equations using its calculator_id and exact numeric input keys.
+
+    Read the calculator's input units first. Each calculator has fixed units, including explicitly labeled IP HVAC
+    shortcuts. Input values must be finite numbers; unknown or missing inputs and invalid physical states are rejected.
+    Returns result values and units, formula, numeric substitution, assumptions, sources, method and approximate flag.
+    Preserve those flags: standard-air HVAC shortcuts (1.085 × CFM × delta-T, 4.5 × CFM × delta-h, and
+    0.68 × CFM × delta-grains/lb) are approximations. Actual-state CFM loads use the supplied inlet conditions.
+    For complete states, process charts and reports, use the state/process/mixing tools and export_calculation.
+    """
+    return evaluate_equation(request)
 
 
 ExportFormat = Literal["svg", "png", "pdf", "pptx", "json", "interactive"]
@@ -249,14 +274,53 @@ def export_tool(
     return CallToolResult(content=content, structuredContent=metadata)
 
 
-@mcp.resource("psychro://presets")
+@mcp.resource("psychro://presets", mime_type="application/json")
 def preset_resource() -> str:
     return json.dumps(available_presets())
 
 
-@mcp.resource("psychro://climate-database")
+@mcp.resource("psychro://climate-database", mime_type="application/json")
 def climate_metadata() -> str:
     return json.dumps(database_info(), sort_keys=True)
+
+
+@mcp.resource("psychro://capabilities", mime_type="application/json")
+def capabilities() -> str:
+    """Map application tasks to public tools, including units and export options."""
+    return json.dumps({
+        "name": "BuildVision Psychrometrics",
+        "authentication": "none",
+        "read_only": True,
+        "deterministic": True,
+        "tasks": {
+            "single_air_state": ["calculate_state"],
+            "specified_air_states_and_loads": ["calculate_process"],
+            "process_sequence": ["simulate_process"],
+            "air_mixing": ["mix_air"],
+            "scenario_presets": ["list_presets", "get_preset"],
+            "historical_design_conditions": ["search_locations", "get_location_conditions"],
+            "chart_help": ["explain_parameter"],
+            "equations": ["get_equations", "calculate_equation"],
+            "chart_report_and_slide_exports": ["export_calculation"],
+        },
+        "units": {
+            "calculation_default": "SI", "website_default": "IP",
+            "SI": {"temperature": "C", "pressure": "kPa absolute", "elevation": "m", "dry_air_mass_flow": "kg/s"},
+            "IP": {"temperature": "F", "pressure": "psi absolute", "elevation": "ft", "dry_air_mass_flow": "lb/min"},
+            "relative_humidity": "percent, 0-100",
+            "humidity_ratio": "kg/kg or lb/lb dry air, not g/kg or grains/lb",
+            "enthalpy_reference": "SI zero reference in both unit systems",
+            "equation_calculators": "Each calculator uses the fixed input units declared by get_equations",
+        },
+        "equation_calculators": [{key: item[key] for key in ("id", "equation_id", "unit_system", "method", "approximate")}
+                                 for item in EQUATION_CALCULATORS],
+        "chart_options": ChartOptions.model_json_schema(),
+        "exports": {"formats": EXPORT_MIME_TYPES, "default_format": "png", "default_png_scale": 3,
+                    "png_scale_range": [1, 3], "include_file_default": False,
+                    "interactive": "URL only", "logo": "Optional chart logo; report and slide headers retain BuildVision branding"},
+        "limits": {"specified_states": 12, "process_steps": 11, "request_bytes": 65536},
+        "resources": ["psychro://methodology", "psychro://presets", "psychro://climate-database"],
+    }, ensure_ascii=False, allow_nan=False)
 
 
 @mcp.prompt()

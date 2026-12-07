@@ -28,9 +28,14 @@ Client configuration formats vary. The server implements the official MCP SDK's 
 | `calculate_process` | Specified air states, signed loads and moisture balances |
 | `simulate_process` | Sensible, cooling-coil, evaporative and isothermal humidification steps |
 | `mix_air` | Two-stream dry-air mass, moisture and enthalpy balance |
+| `list_presets` | Discover available scenario IDs and process modes |
 | `get_preset` | Explicit default inputs for six common scenarios |
 | `search_locations` | Search the sourced design-condition database |
 | `get_location_conditions` | Station conditions, elevation, source and vintage |
+| `get_equations` | Search formulas, variable definitions, calculator inputs and assumptions |
+| `explain_parameter` | Chart reading help, units and linked equations |
+| `calculate_equation` | Execute a documented equation with validated inputs and units |
+| `export_calculation` | SVG, PNG, PDF, PPTX, JSON and interactive chart exports |
 
 Calculation tools return an image and URLs for an interactive chart, SVG, high-resolution PNG, PDF report, and PowerPoint slides. Set `include_image: false` for smaller text-only tool responses. Chart links encode validated inputs, so they work without saving a session or writing to a database. Shared URLs are public and contain the inputs.
 
@@ -43,6 +48,8 @@ Calculation tools return an image and URLs for an interactive chart, SVG, high-r
 - Interactive SVG charts with hover details, state selection, layers, zoom and pan.
 - A single-point workspace and process tabs, with Fahrenheit/IP as the website default.
 - SVG exports, 3x high-resolution PNGs, branded calculation reports and editable PowerPoint tables.
+- Selectable chart reference layers and an optional BV logo, preserved in exports and shared links.
+- Searchable equation calculators with variable definitions, units, substitutions and assumptions.
 - A bundled, read-only SQLite database containing 40 stations and 200 historical design conditions across nine countries. No database subscription or credentials.
 - Official BuildVision branding, a rotating Three.js mark, and reduced-motion handling.
 
@@ -59,6 +66,12 @@ PsychroLib is fixed to SI once at startup. Requests never change its global unit
 Coils use specified leaving temperature/RH, not an apparatus-dew-point or bypass-factor performance model. Evaporative cooling assumes constant moist-air enthalpy and effectiveness relative to adiabatic saturation. Humidification is isothermal and needs external heat to hold temperature. Mixing is based on dry-air mass, not volume, and rejects fog-producing mixtures. Loads are air-stream enthalpy changes and exclude condensate liquid enthalpy. Sensible/latent separation uses entering humidity ratio. Equipment sizing, steam injection, heat recovery, pressure losses and transient processes are not modeled.
 
 All outputs include assumptions and units. Specified-state and coil chart connections are illustrative. Solved sensible, humidification, evaporative and mixing paths follow their defined balances.
+
+## Equation calculators
+
+`get_equations` lists each calculator ID, required fields, defaults and units. Submit those fields to `calculate_equation` or `POST /api/equations/calculate`. Every calculator uses the same server implementation for the website, REST and MCP. Unknown fields, missing inputs and nonfinite values are rejected.
+
+Practical HVAC shortcuts such as `1.085 × CFM × ΔT` are labeled approximations with their assumed density and heat capacity. Use the actual-state airflow load calculator when pressure, temperature and moisture are known. Property formulas state their unit basis explicitly; website Fahrenheit defaults do not silently change equation units.
 
 ## Location data
 

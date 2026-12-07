@@ -11,7 +11,7 @@
     document.title = `${result.title} | BuildVision Psychrometrics`;
     controller = window.initChart(container, result);
     const defaults=['grid','rh','enthalpy','wetbulb','volume'];
-    document.querySelectorAll('[data-layer]').forEach(input=>{
+    document.querySelectorAll('input[data-layer]').forEach(input=>{
       input.checked=(result.chart_options?.layers || defaults).includes(input.dataset.layer);
       input.addEventListener('change',()=>controller.setLayer(input.dataset.layer,input.checked));
     });
@@ -20,7 +20,7 @@
     logo.addEventListener('change',()=>controller.setLogo(logo.checked));
     document.getElementById('shared-reset').addEventListener('click',()=>controller.reset());
     async function selectedResult() {
-      const options={layers:[...(result.chart_options?.layers || defaults).includes('grid')?['grid']:[],...Array.from(document.querySelectorAll('[data-layer]')).filter(input=>input.checked).map(input=>input.dataset.layer)],show_logo:logo.checked};
+      const options={layers:[...(result.chart_options?.layers || defaults).includes('grid')?['grid']:[],...Array.from(document.querySelectorAll('input[data-layer]')).filter(input=>input.checked).map(input=>input.dataset.layer)],show_logo:logo.checked};
       if(JSON.stringify(result.chart_options)===JSON.stringify(options))return result;
       const endpoint=result.inputs.initial?'/api/simulate':result.inputs.stream_a?'/api/mix':'/api/calculate';
       const response=await fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...result.inputs,chart_options:options})});
