@@ -1,0 +1,322 @@
+[
+  {
+    "id": "new-york-jfk",
+    "name": "New York JFK",
+    "region": "NY",
+    "country": "USA",
+    "weather_file": "USA_NY_New.York-J.F.Kennedy.Intl.AP.744860_TMY3",
+    "url": "https://energyplus-weather.s3.amazonaws.com/north_and_central_america_wmo_region_4/USA/NY/USA_NY_New.York-J.F.Kennedy.Intl.AP.744860_TMY3/USA_NY_New.York-J.F.Kennedy.Intl.AP.744860_TMY3.ddy"
+  },
+  {
+    "id": "newark",
+    "name": "Newark",
+    "region": "NJ",
+    "country": "USA",
+    "weather_file": "USA_NJ_Newark.Intl.AP.725020_TMY3",
+    "url": "https://energyplus-weather.s3.amazonaws.com/north_and_central_america_wmo_region_4/USA/NJ/USA_NJ_Newark.Intl.AP.725020_TMY3/USA_NJ_Newark.Intl.AP.725020_TMY3.ddy"
+  },
+  {
+    "id": "boston",
+    "name": "Boston Logan",
+    "region": "MA",
+    "country": "USA",
+    "weather_file": "USA_MA_Boston-Logan.Intl.AP.725090_TMY3",
+    "url": "https://energyplus-weather.s3.amazonaws.com/north_and_central_america_wmo_region_4/USA/MA/USA_MA_Boston-Logan.Intl.AP.725090_TMY3/USA_MA_Boston-Logan.Intl.AP.725090_TMY3.ddy"
+  },
+  {
+    "id": "washington-dulles",
+    "name": "Washington Dulles",
+    "region": "VA",
+    "country": "USA",
+    "weather_file": "USA_VA_Sterling-Washington.Dulles.Intl.AP.724030_TMY3",
+    "url": "https://energyplus-weather.s3.amazonaws.com/north_and_central_america_wmo_region_4/USA/VA/USA_VA_Sterling-Washington.Dulles.Intl.AP.724030_TMY3/USA_VA_Sterling-Washington.Dulles.Intl.AP.724030_TMY3.ddy"
+  },
+  {
+    "id": "atlanta",
+    "name": "Atlanta",
+    "region": "GA",
+    "country": "USA",
+    "weather_file": "USA_GA_Atlanta-Hartsfield-Jackson.Intl.AP.722190_TMY3",
+    "url": "https://energyplus-weather.s3.amazonaws.com/north_and_central_america_wmo_region_4/USA/GA/USA_GA_Atlanta-Hartsfield-Jackson.Intl.AP.722190_TMY3/USA_GA_Atlanta-Hartsfield-Jackson.Intl.AP.722190_TMY3.ddy"
+  },
+  {
+    "id": "miami",
+    "name": "Miami",
+    "region": "FL",
+    "country": "USA",
+    "weather_file": "USA_FL_Miami.Intl.AP.722020_TMY3",
+    "url": "https://energyplus-weather.s3.amazonaws.com/north_and_central_america_wmo_region_4/USA/FL/USA_FL_Miami.Intl.AP.722020_TMY3/USA_FL_Miami.Intl.AP.722020_TMY3.ddy"
+  },
+  {
+    "id": "tampa",
+    "name": "Tampa",
+    "region": "FL",
+    "country": "USA",
+    "weather_file": "USA_FL_Tampa.Intl.AP.722110_TMY3",
+    "url": "https://energyplus-weather.s3.amazonaws.com/north_and_central_america_wmo_region_4/USA/FL/USA_FL_Tampa.Intl.AP.722110_TMY3/USA_FL_Tampa.Intl.AP.722110_TMY3.ddy"
+  },
+  {
+    "id": "houston",
+    "name": "Houston Bush",
+    "region": "TX",
+    "country": "USA",
+    "weather_file": "USA_TX_Houston-Bush.Intercontinental.AP.722430_TMY3",
+    "url": "https://energyplus-weather.s3.amazonaws.com/north_and_central_america_wmo_region_4/USA/TX/USA_TX_Houston-Bush.Intercontinental.AP.722430_TMY3/USA_TX_Houston-Bush.Intercontinental.AP.722430_TMY3.ddy"
+  },
+  {
+    "id": "dallas",
+    "name": "Dallas Fort Worth",
+    "region": "TX",
+    "country": "USA",
+    "weather_file": "USA_TX_Dallas-Fort.Worth.Intl.AP.722590_TMY3",
+    "url": "https://energyplus-weather.s3.amazonaws.com/north_and_central_america_wmo_region_4/USA/TX/USA_TX_Dallas-Fort.Worth.Intl.AP.722590_TMY3/USA_TX_Dallas-Fort.Worth.Intl.AP.722590_TMY3.ddy"
+  },
+  {
+    "id": "austin",
+    "name": "Austin Camp Mabry",
+    "region": "TX",
+    "country": "USA",
+    "weather_file": "USA_TX_Austin-Camp.Mabry.722544_TMY3",
+    "url": "https://energyplus-weather.s3.amazonaws.com/north_and_central_america_wmo_region_4/USA/TX/USA_TX_Austin-Camp.Mabry.722544_TMY3/USA_TX_Austin-Camp.Mabry.722544_TMY3.ddy"
+  },
+  {
+    "id": "phoenix",
+    "name": "Phoenix Sky Harbor",
+    "region": "AZ",
+    "country": "USA",
+    "weather_file": "USA_AZ_Phoenix-Sky.Harbor.Intl.AP.722780_TMY3",
+    "url": "https://energyplus-weather.s3.amazonaws.com/north_and_central_america_wmo_region_4/USA/AZ/USA_AZ_Phoenix-Sky.Harbor.Intl.AP.722780_TMY3/USA_AZ_Phoenix-Sky.Harbor.Intl.AP.722780_TMY3.ddy"
+  },
+  {
+    "id": "las-vegas",
+    "name": "Las Vegas",
+    "region": "NV",
+    "country": "USA",
+    "weather_file": "USA_NV_Las.Vegas-McCarran.Intl.AP.723860_TMY3",
+    "url": "https://energyplus-weather.s3.amazonaws.com/north_and_central_america_wmo_region_4/USA/NV/USA_NV_Las.Vegas-McCarran.Intl.AP.723860_TMY3/USA_NV_Las.Vegas-McCarran.Intl.AP.723860_TMY3.ddy"
+  },
+  {
+    "id": "denver",
+    "name": "Denver",
+    "region": "CO",
+    "country": "USA",
+    "weather_file": "USA_CO_Denver.Intl.AP.725650_TMY3",
+    "url": "https://energyplus-weather.s3.amazonaws.com/north_and_central_america_wmo_region_4/USA/CO/USA_CO_Denver.Intl.AP.725650_TMY3/USA_CO_Denver.Intl.AP.725650_TMY3.ddy"
+  },
+  {
+    "id": "chicago",
+    "name": "Chicago O Hare",
+    "region": "IL",
+    "country": "USA",
+    "weather_file": "USA_IL_Chicago-OHare.Intl.AP.725300_TMY3",
+    "url": "https://energyplus-weather.s3.amazonaws.com/north_and_central_america_wmo_region_4/USA/IL/USA_IL_Chicago-OHare.Intl.AP.725300_TMY3/USA_IL_Chicago-OHare.Intl.AP.725300_TMY3.ddy"
+  },
+  {
+    "id": "detroit",
+    "name": "Detroit Metro",
+    "region": "MI",
+    "country": "USA",
+    "weather_file": "USA_MI_Detroit.Metro.AP.725370_TMY3",
+    "url": "https://energyplus-weather.s3.amazonaws.com/north_and_central_america_wmo_region_4/USA/MI/USA_MI_Detroit.Metro.AP.725370_TMY3/USA_MI_Detroit.Metro.AP.725370_TMY3.ddy"
+  },
+  {
+    "id": "minneapolis",
+    "name": "Minneapolis St Paul",
+    "region": "MN",
+    "country": "USA",
+    "weather_file": "USA_MN_Minneapolis-St.Paul.Intl.AP.726580_TMY3",
+    "url": "https://energyplus-weather.s3.amazonaws.com/north_and_central_america_wmo_region_4/USA/MN/USA_MN_Minneapolis-St.Paul.Intl.AP.726580_TMY3/USA_MN_Minneapolis-St.Paul.Intl.AP.726580_TMY3.ddy"
+  },
+  {
+    "id": "los-angeles",
+    "name": "Los Angeles LAX",
+    "region": "CA",
+    "country": "USA",
+    "weather_file": "USA_CA_Los.Angeles.Intl.AP.722950_TMY3",
+    "url": "https://energyplus-weather.s3.amazonaws.com/north_and_central_america_wmo_region_4/USA/CA/USA_CA_Los.Angeles.Intl.AP.722950_TMY3/USA_CA_Los.Angeles.Intl.AP.722950_TMY3.ddy"
+  },
+  {
+    "id": "san-francisco",
+    "name": "San Francisco",
+    "region": "CA",
+    "country": "USA",
+    "weather_file": "USA_CA_San.Francisco.Intl.AP.724940_TMY3",
+    "url": "https://energyplus-weather.s3.amazonaws.com/north_and_central_america_wmo_region_4/USA/CA/USA_CA_San.Francisco.Intl.AP.724940_TMY3/USA_CA_San.Francisco.Intl.AP.724940_TMY3.ddy"
+  },
+  {
+    "id": "san-diego",
+    "name": "San Diego",
+    "region": "CA",
+    "country": "USA",
+    "weather_file": "USA_CA_San.Diego-Lindbergh.Field.722900_TMY3",
+    "url": "https://energyplus-weather.s3.amazonaws.com/north_and_central_america_wmo_region_4/USA/CA/USA_CA_San.Diego-Lindbergh.Field.722900_TMY3/USA_CA_San.Diego-Lindbergh.Field.722900_TMY3.ddy"
+  },
+  {
+    "id": "seattle",
+    "name": "Seattle Tacoma",
+    "region": "WA",
+    "country": "USA",
+    "weather_file": "USA_WA_Seattle-Tacoma.Intl.AP.727930_TMY3",
+    "url": "https://energyplus-weather.s3.amazonaws.com/north_and_central_america_wmo_region_4/USA/WA/USA_WA_Seattle-Tacoma.Intl.AP.727930_TMY3/USA_WA_Seattle-Tacoma.Intl.AP.727930_TMY3.ddy"
+  },
+  {
+    "id": "portland",
+    "name": "Portland",
+    "region": "OR",
+    "country": "USA",
+    "weather_file": "USA_OR_Portland.Intl.AP.726980_TMY3",
+    "url": "https://energyplus-weather.s3.amazonaws.com/north_and_central_america_wmo_region_4/USA/OR/USA_OR_Portland.Intl.AP.726980_TMY3/USA_OR_Portland.Intl.AP.726980_TMY3.ddy"
+  },
+  {
+    "id": "salt-lake-city",
+    "name": "Salt Lake City",
+    "region": "UT",
+    "country": "USA",
+    "weather_file": "USA_UT_Salt.Lake.City.Intl.AP.725720_TMY3",
+    "url": "https://energyplus-weather.s3.amazonaws.com/north_and_central_america_wmo_region_4/USA/UT/USA_UT_Salt.Lake.City.Intl.AP.725720_TMY3/USA_UT_Salt.Lake.City.Intl.AP.725720_TMY3.ddy"
+  },
+  {
+    "id": "honolulu",
+    "name": "Honolulu",
+    "region": "HI",
+    "country": "USA",
+    "weather_file": "USA_HI_Honolulu.Intl.AP.911820_TMY3",
+    "url": "https://energyplus-weather.s3.amazonaws.com/north_and_central_america_wmo_region_4/USA/HI/USA_HI_Honolulu.Intl.AP.911820_TMY3/USA_HI_Honolulu.Intl.AP.911820_TMY3.ddy"
+  },
+  {
+    "id": "anchorage",
+    "name": "Anchorage",
+    "region": "AK",
+    "country": "USA",
+    "weather_file": "USA_AK_Anchorage.Intl.AP.702730_TMY3",
+    "url": "https://energyplus-weather.s3.amazonaws.com/north_and_central_america_wmo_region_4/USA/AK/USA_AK_Anchorage.Intl.AP.702730_TMY3/USA_AK_Anchorage.Intl.AP.702730_TMY3.ddy"
+  },
+  {
+    "id": "nashville",
+    "name": "Nashville",
+    "region": "TN",
+    "country": "USA",
+    "weather_file": "USA_TN_Nashville.Intl.AP.723270_TMY3",
+    "url": "https://energyplus-weather.s3.amazonaws.com/north_and_central_america_wmo_region_4/USA/TN/USA_TN_Nashville.Intl.AP.723270_TMY3/USA_TN_Nashville.Intl.AP.723270_TMY3.ddy"
+  },
+  {
+    "id": "charlotte",
+    "name": "Charlotte",
+    "region": "NC",
+    "country": "USA",
+    "weather_file": "USA_NC_Charlotte-Douglas.Intl.AP.723140_TMY3",
+    "url": "https://energyplus-weather.s3.amazonaws.com/north_and_central_america_wmo_region_4/USA/NC/USA_NC_Charlotte-Douglas.Intl.AP.723140_TMY3/USA_NC_Charlotte-Douglas.Intl.AP.723140_TMY3.ddy"
+  },
+  {
+    "id": "philadelphia",
+    "name": "Philadelphia",
+    "region": "PA",
+    "country": "USA",
+    "weather_file": "USA_PA_Philadelphia.Intl.AP.724080_TMY3",
+    "url": "https://energyplus-weather.s3.amazonaws.com/north_and_central_america_wmo_region_4/USA/PA/USA_PA_Philadelphia.Intl.AP.724080_TMY3/USA_PA_Philadelphia.Intl.AP.724080_TMY3.ddy"
+  },
+  {
+    "id": "st-louis",
+    "name": "St Louis",
+    "region": "MO",
+    "country": "USA",
+    "weather_file": "USA_MO_St.Louis-Lambert.Intl.AP.724340_TMY3",
+    "url": "https://energyplus-weather.s3.amazonaws.com/north_and_central_america_wmo_region_4/USA/MO/USA_MO_St.Louis-Lambert.Intl.AP.724340_TMY3/USA_MO_St.Louis-Lambert.Intl.AP.724340_TMY3.ddy"
+  },
+  {
+    "id": "new-orleans",
+    "name": "New Orleans",
+    "region": "LA",
+    "country": "USA",
+    "weather_file": "USA_LA_New.Orleans.Intl.AP.722310_TMY3",
+    "url": "https://energyplus-weather.s3.amazonaws.com/north_and_central_america_wmo_region_4/USA/LA/USA_LA_New.Orleans.Intl.AP.722310_TMY3/USA_LA_New.Orleans.Intl.AP.722310_TMY3.ddy"
+  },
+  {
+    "id": "pittsburgh",
+    "name": "Pittsburgh",
+    "region": "PA",
+    "country": "USA",
+    "weather_file": "USA_PA_Pittsburgh.Intl.AP.725200_TMY3",
+    "url": "https://energyplus-weather.s3.amazonaws.com/north_and_central_america_wmo_region_4/USA/PA/USA_PA_Pittsburgh.Intl.AP.725200_TMY3/USA_PA_Pittsburgh.Intl.AP.725200_TMY3.ddy"
+  },
+  {
+    "id": "toronto",
+    "name": "Toronto",
+    "region": "ON",
+    "country": "CAN",
+    "weather_file": "CAN_ON_Toronto.716240_CWEC",
+    "url": "https://energyplus-weather.s3.amazonaws.com/north_and_central_america_wmo_region_4/CAN/ON/CAN_ON_Toronto.716240_CWEC/CAN_ON_Toronto.716240_CWEC.ddy"
+  },
+  {
+    "id": "vancouver",
+    "name": "Vancouver",
+    "region": "BC",
+    "country": "CAN",
+    "weather_file": "CAN_BC_Vancouver.718920_CWEC",
+    "url": "https://energyplus-weather.s3.amazonaws.com/north_and_central_america_wmo_region_4/CAN/BC/CAN_BC_Vancouver.718920_CWEC/CAN_BC_Vancouver.718920_CWEC.ddy"
+  },
+  {
+    "id": "montreal",
+    "name": "Montreal",
+    "region": "QC",
+    "country": "CAN",
+    "weather_file": "CAN_PQ_Montreal.Intl.AP.716270_CWEC",
+    "url": "https://energyplus-weather.s3.amazonaws.com/north_and_central_america_wmo_region_4/CAN/PQ/CAN_PQ_Montreal.Intl.AP.716270_CWEC/CAN_PQ_Montreal.Intl.AP.716270_CWEC.ddy"
+  },
+  {
+    "id": "london-gatwick",
+    "name": "London Gatwick",
+    "region": "England",
+    "country": "GBR",
+    "weather_file": "GBR_London.Gatwick.037760_IWEC",
+    "url": "https://energyplus-weather.s3.amazonaws.com/europe_wmo_region_6/GBR/GBR_London.Gatwick.037760_IWEC/GBR_London.Gatwick.037760_IWEC.ddy"
+  },
+  {
+    "id": "paris-orly",
+    "name": "Paris Orly",
+    "region": "Ile-de-France",
+    "country": "FRA",
+    "weather_file": "FRA_Paris.Orly.071490_IWEC",
+    "url": "https://energyplus-weather.s3.amazonaws.com/europe_wmo_region_6/FRA/FRA_Paris.Orly.071490_IWEC/FRA_Paris.Orly.071490_IWEC.ddy"
+  },
+  {
+    "id": "singapore",
+    "name": "Singapore",
+    "region": "Singapore",
+    "country": "SGP",
+    "weather_file": "SGP_Singapore.486980_IWEC",
+    "url": "https://energyplus-weather.s3.amazonaws.com/southwest_pacific_wmo_region_5/SGP/SGP_Singapore.486980_IWEC/SGP_Singapore.486980_IWEC.ddy"
+  },
+  {
+    "id": "abu-dhabi",
+    "name": "Abu Dhabi",
+    "region": "Abu Dhabi",
+    "country": "ARE",
+    "weather_file": "ARE_Abu.Dhabi.412170_IWEC",
+    "url": "https://energyplus-weather.s3.amazonaws.com/asia_wmo_region_2/ARE/ARE_Abu.Dhabi.412170_IWEC/ARE_Abu.Dhabi.412170_IWEC.ddy"
+  },
+  {
+    "id": "sydney",
+    "name": "Sydney Airport",
+    "region": "NSW",
+    "country": "AUS",
+    "weather_file": "AUS_NSW.Sydney.947670_IWEC",
+    "url": "https://energyplus-weather.s3.amazonaws.com/southwest_pacific_wmo_region_5/AUS/AUS_NSW.Sydney.947670_IWEC/AUS_NSW.Sydney.947670_IWEC.ddy"
+  },
+  {
+    "id": "mexico-city",
+    "name": "Mexico City",
+    "region": "CDMX",
+    "country": "MEX",
+    "weather_file": "MEX_Mexico.City.766790_IWEC",
+    "url": "https://energyplus-weather.s3.amazonaws.com/north_and_central_america_wmo_region_4/MEX/MEX_Mexico.City.766790_IWEC/MEX_Mexico.City.766790_IWEC.ddy"
+  },
+  {
+    "id": "mumbai",
+    "name": "Mumbai",
+    "region": "Maharashtra",
+    "country": "IND",
+    "weather_file": "IND_Mumbai.430030_IWEC",
+    "url": "https://energyplus-weather.s3.amazonaws.com/asia_wmo_region_2/IND/IND_Mumbai.430030_IWEC/IND_Mumbai.430030_IWEC.ddy"
+  }
+]

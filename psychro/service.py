@@ -1,0 +1,88 @@
+"""Shared REST/MCP execution, reproducible identities, and stateless chart links."""
+
+import base64
+import binascii
+import hashlib
+import json
+from pathlib import Path
+from typing import Literal
+
+import resvg_py
+from pydantic import BaseModel, ConfigDict
+
+from psychro.charts import render_svg
+from psychro.engine import (
+    CalculationRequest,
+    MixingRequest,
+    ProcessRequest,
+    calculate_process,
+    mix_air,
+    simulate_process,
+)
+
+VERSION = "1.0.0"
+FONT = Path(__file__).resolve().parent.parent / "data" / "fonts" / "Inter.ttf"
+Mode = Literal["states", "process", "mixing"]
+MODELS = {"states": CalculationRequest, "process": ProcessRequest, "mixing": MixingRequest}
+CALCULATORS = {"states": calculate_process, "process": simulate_process, "mixing": mix_air}
+
+
+class ChartEnvelope(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    version: Literal["1.0.0"] = VERSION
+    mode: Mode
+    inputs: dict
+
+
+def canonical_json(value: dict) -> str:
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True, allow_nan=False)
+
+
+def encode_chart(mode: Mode, inputs: BaseModel) -> tuple[str, str]:
+    payload = canonical_json({"version": VERSION, "mode": mode, "inputs": inputs.model_dump(exclude_none=True)})
+    token = base64.urlsafe_b64encode(payload.encode()).decode().rstrip("=")
+    return token, hashlib.sha256(payload.encode()).hexdigest()
+
+
+def decode_chart(token: str) -> tuple[Mode, BaseModel]:
+    if len(token) > 16000:
+        raise ValueError("Chart URL exceeds the supported size.")
+    try:
+        payload = base64.b64decode(token + "=" * (-len(token) % 4), altchars=b"-_", validate=True)
+        envelope = ChartEnvelope.model_validate_json(payload)
+        return envelope.mode, MODELS[envelope.mode].model_validate(envelope.inputs)
+    except (ValueError, binascii.Error) as exc:
+        raise ValueError("Invalid chart URL. Generate a new chart from the calculation tools.") from exc
+
+
+def execute(mode: Mode, inputs: BaseModel, base_url: str = "", include_svg: bool = True) -> dict:
+    result = CALCULATORS[mode](inputs)
+    token, digest = encode_chart(mode, inputs)
+    result.update({
+        "calculation_id": digest,
+        "service_version": VERSION,
+        "interactive_chart_url": f"{base_url.rstrip('/')}/charts/{token}",
+        "chart_url": f"{base_url.rstrip('/')}/charts/{token}.svg",
+        "chart_png_url": f"{base_url.rstrip('/')}/charts/{token}.png",
+        "chart_png_hires_url": f"{base_url.rstrip('/')}/charts/{token}.png?scale=3",
+        "report_url": f"{base_url.rstrip('/')}/charts/{token}.pdf",
+        "slides_url": f"{base_url.rstrip('/')}/charts/{token}.pptx",
+        "inputs": inputs.model_dump(exclude_none=True),
+    })
+    if include_svg:
+        result["chart_svg"] = render_svg(result)
+    return result
+
+
+def render_png(svg: str, scale: int = 1) -> bytes:
+    # Pin the font and renderer; do not depend on the host's installed fonts.
+    return resvg_py.svg_to_bytes(
+        svg_string=svg,
+        zoom=scale,
+        skip_system_fonts=True,
+        font_files=[str(FONT)],
+        font_family="Inter",
+        sans_serif_family="Inter",
+        serif_family="Inter",
+        monospace_family="Inter",
+    )

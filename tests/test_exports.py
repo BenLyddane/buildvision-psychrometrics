@@ -1,0 +1,75 @@
+from io import BytesIO
+from zipfile import ZipFile
+
+from PIL import Image
+from pptx import Presentation
+from pypdf import PdfReader
+import pytest
+
+from psychro.engine import CalculationRequest, ProcessRequest, MixingRequest
+from psychro.service import execute
+from psychro.exports import render_report, render_slides
+
+
+@pytest.fixture(scope='module')
+def process():
+    return execute('process', ProcessRequest(
+        initial={'label':'Outdoor air', 'dry_bulb':35, 'relative_humidity':50},
+        steps=[{'kind':'cooling_coil','target_dry_bulb':13,'relative_humidity':95,'label':'Coil leaving'},
+               {'kind':'sensible','target_dry_bulb':22,'label':'Supply air'}],
+        dry_air_mass_flow=1.2, title='Cooling and reheat'))
+
+
+def test_pdf_has_branding_properties_loads_and_traceable_basis(process):
+    payload = render_report(process)
+    reader = PdfReader(BytesIO(payload))
+    assert len(reader.pages) == 3
+    texts = [page.extract_text() for page in reader.pages]
+    assert all('BuildVision Psychrometrics' in text for text in texts)
+    text = '\n'.join(texts)
+    for expected in ['Outdoor air', 'Coil leaving', 'Supply air', '0.017765', '-54.42', 'kW', 'PsychroLib', process['calculation_id']]:
+        assert expected in text
+    assert payload == render_report(process)
+
+
+def test_slides_have_editable_tables_full_basis_and_high_resolution_chart(process):
+    payload = render_slides(process)
+    deck = Presentation(BytesIO(payload))
+    assert len(deck.slides) == 4
+    table_text = '\n'.join(cell.text for slide in deck.slides for shape in slide.shapes if shape.has_table for row in shape.table.rows for cell in row.cells)
+    assert 'Outdoor air' in table_text and '-54.42' in table_text
+    assert 'kg/kg dry air' in table_text
+    assert all(any(shape.shape_type == 13 for shape in slide.shapes) for slide in deck.slides)
+    notes = '\n'.join(slide.notes_slide.notes_text_frame.text for slide in deck.slides)
+    assert process['calculation_id'] in notes and 'condensate liquid enthalpy is excluded' in notes
+    with ZipFile(BytesIO(payload)) as archive:
+        pictures = [Image.open(BytesIO(archive.read(path))) for path in archive.namelist() if path.startswith('ppt/media/')]
+        assert any(image.width == 3840 for image in pictures)
+        assert all(info.date_time == (2000,1,1,0,0,0) for info in archive.infolist())
+    assert payload == render_slides(process)
+
+
+def test_twelve_long_labels_survive_pdf_and_slide_pagination():
+    states = [{'label':f'Equipment state {i+1}: café Δ temperature and humidity calculation',
+               'dry_bulb':10 + i*2, 'relative_humidity':40} for i in range(12)]
+    result = execute('states', CalculationRequest(states=states, dry_air_mass_flow=1,
+        title='Long title for an unusually detailed and very specific engineering report in a building design study'))
+    pdf = PdfReader(BytesIO(render_report(result)))
+    assert len(pdf.pages) == 4
+    extracted = ' '.join(' '.join(page.extract_text().split()) for page in pdf.pages)
+    for i in range(12): assert f'Equipment state {i+1}:' in extracted
+    assert 'café Δ' in extracted
+    deck = Presentation(BytesIO(render_slides(result)))
+    assert len(deck.slides) == 6
+    table_text = '\n'.join(cell.text for slide in deck.slides for shape in slide.shapes if shape.has_table for row in shape.table.rows for cell in row.cells)
+    for state in states: assert state['label'] in table_text
+
+
+def test_no_heat_load_is_invented_for_single_state_or_mixing():
+    state = execute('states',CalculationRequest(states=[{'label':'Room','dry_bulb':24,'relative_humidity':50}]))
+    report = '\n'.join(page.extract_text() for page in PdfReader(BytesIO(render_report(state))).pages)
+    assert 'A single air state has no process heat or moisture transfer' in report
+    mixture = execute('mixing',MixingRequest(stream_a={'dry_bulb':35,'relative_humidity':40},stream_b={'dry_bulb':24,'relative_humidity':50},fraction_a=.3))
+    text = '\n'.join(page.extract_text() for page in PdfReader(BytesIO(render_report(mixture))).pages)
+    assert 'No sequential heating or cooling load is assigned' in text
+    assert '30.0%' in text and '70.0%' in text

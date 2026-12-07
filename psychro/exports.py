@@ -1,0 +1,299 @@
+"""Branded, deterministic report and presentation exports. No runtime disk writes."""
+from __future__ import annotations
+
+import datetime as dt
+from functools import lru_cache
+from io import BytesIO
+from pathlib import Path
+import zipfile
+from xml.sax.saxutils import escape
+
+import resvg_py
+from PIL import Image
+from pptx import Presentation
+from pptx.dml.color import RGBColor
+from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
+from pptx.util import Inches, Pt
+from reportlab.lib import colors
+from reportlab.lib.pagesizes import landscape, A4
+from reportlab.lib.styles import ParagraphStyle
+from reportlab.pdfbase import pdfmetrics
+from reportlab.pdfbase.ttfonts import TTFont
+from reportlab.pdfgen import canvas
+from reportlab.platypus import (Image as PDFImage, Paragraph, SimpleDocTemplate, Spacer,
+                               Table, TableStyle, PageBreak, KeepTogether)
+
+from psychro.charts import render_svg
+from psychro.service import render_png
+
+ROOT = Path(__file__).resolve().parent.parent
+NAVY = "1E1A4D"
+INDIGO = "3F31DE"
+MUTED = "64748B"
+BORDER = "E2E8F0"
+PALE = "F5F4FF"
+WHITE = "FFFFFF"
+STAMP = dt.datetime(2000, 1, 1, 0, 0, 0)
+
+
+def _clean(text):
+    # Do not introduce an em dash from user-supplied titles or labels.
+    return str(text).replace("\u2014", ": ").replace("\x00", "")
+
+
+def _plain(value):
+    return " ".join(_clean(value).split())
+
+
+def _num(value, places=2):
+    return "Not supplied" if value is None else f"{value:,.{places}f}"
+
+
+@lru_cache(maxsize=1)
+def _logo():
+    source = (ROOT / "public" / "buildvision-full-color.svg").read_text()
+    return resvg_py.svg_to_bytes(svg_string=source, width=1200)
+
+
+@lru_cache(maxsize=1)
+def _fonts():
+    pdfmetrics.registerFont(TTFont("BVInter", str(ROOT / "data/fonts/static-Inter-Regular.ttf")))
+    pdfmetrics.registerFont(TTFont("BVInterBold", str(ROOT / "data/fonts/static-Inter-Semibold.ttf")))
+    return "BVInter", "BVInterBold"
+
+
+def _image(result, scale=3):
+    return render_png(result.get("chart_svg") or render_svg(result), scale=scale)
+
+
+def _summary(result):
+    units = result["units"]
+    if result.get("kind") == "mixing":
+        mixing = result["mixing"]
+        return [("STREAM A", f'{mixing["fraction_a"] * 100:.1f}%', "of dry-air mass"),
+                ("STREAM B", f'{mixing["fraction_b"] * 100:.1f}%', "of dry-air mass"),
+                ("PRESSURE", _num(result["pressure"], 3), units["pressure"])]
+    segments = result.get("segments", [])
+    if not segments:
+        state = result["states"][0]
+        return [("DRY BULB", _num(state["dry_bulb"]), units["temperature"]),
+                ("RELATIVE HUMIDITY", _num(state["relative_humidity"], 1), "%"),
+                ("ENTHALPY", _num(state["enthalpy"]), units["enthalpy"])]
+    total = None if result.get("dry_air_mass_flow") is None else sum(s["total_load"] for s in segments)
+    sensible = None if total is None else sum(s["sensible_load"] for s in segments)
+    water = None if total is None else sum(s["condensate_rate"] for s in segments)
+    return [("NET HEAT TRANSFER", _num(total), units["load"]),
+            ("SENSIBLE HEAT", _num(sensible), units["load"]),
+            ("CONDENSATE REMOVED", _num(water), units["water_rate"])]
+
+
+def _basis(result):
+    engine = result["engine"]
+    facts = [
+        f'Engine: {engine["name"]} {engine["version"]}. {engine.get("reference", "")}.',
+        f'Pressure: {_num(result["pressure"], 3)} {result["units"]["pressure"]}. Basis: {result.get("pressure_basis", "specified")}.',
+        f'Dry-air mass flow: {_num(result.get("dry_air_mass_flow"), 4)} {result["units"]["mass_flow"]}.' if result.get("dry_air_mass_flow") is not None else "No dry-air mass flow supplied. Heat loads and water rates are not determined.",
+    ]
+    facts.extend(result.get("assumptions", []))
+    facts.append(f'Calculation ID: {result.get("calculation_id", "unavailable")}')
+    return facts
+
+
+def _source_lines(result):
+    lines = ["PsychroLib documentation: https://psychrometrics.github.io/psychrolib/api_docs.html"]
+    # Cite weather data only when an actual source is attached to this result.
+    location = result.get("location") or result.get("location_context")
+    if isinstance(location, dict) and isinstance(location.get("source"), dict):
+        source = location["source"]
+        lines.extend([f'Location: {location.get("name", "")}. {source.get("dataset", "")}.', source.get("url", "")])
+    return [line for line in lines if line]
+
+
+def render_report(result: dict) -> bytes:
+    """Return a branded PDF with chart, readable tables, and calculation basis."""
+    regular, bold = _fonts()
+    output = BytesIO()
+    page_w, page_h = landscape(A4)
+    margin = 42
+    content_w = page_w - margin * 2
+    doc = SimpleDocTemplate(output, pagesize=(page_w, page_h), leftMargin=margin,
+                            rightMargin=margin, topMargin=79, bottomMargin=43,
+                            title=_clean(_plain(result["title"])), author="BuildVision",
+                            subject="Deterministic psychrometric calculation report")
+    body = ParagraphStyle("body", fontName=regular, fontSize=9, leading=13, textColor=colors.HexColor("#" + NAVY), spaceAfter=6)
+    small = ParagraphStyle("small", parent=body, fontSize=8, leading=11, textColor=colors.HexColor("#" + MUTED))
+    title = ParagraphStyle("title", parent=body, fontName=bold, fontSize=23, leading=28, spaceAfter=10)
+    heading = ParagraphStyle("heading", parent=body, fontName=bold, fontSize=17, leading=23, spaceAfter=12)
+    headcell = ParagraphStyle("headcell", parent=body, fontName=bold, fontSize=8, leading=11, textColor=colors.white)
+    cell = ParagraphStyle("cell", parent=body, fontSize=9, leading=12, spaceAfter=0)
+    def p(text, style=body): return Paragraph(escape(_clean(text)), style)
+    def table(rows, widths):
+        content = [[p(value, headcell if index == 0 else cell) for value in row] for index, row in enumerate(rows)]
+        tbl = Table(content, colWidths=widths, repeatRows=1, hAlign="LEFT")
+        tbl.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#" + NAVY)),
+            ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#F8FAFC")]),
+            ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+            ("LEFTPADDING", (0, 0), (-1, -1), 9), ("RIGHTPADDING", (0, 0), (-1, -1), 9),
+            ("TOPPADDING", (0, 0), (-1, -1), 4), ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+            ("LINEBELOW", (0, 0), (-1, -1), 0.35, colors.HexColor("#" + BORDER)),
+        ]))
+        return tbl
+    def chrome(c, _doc):
+        c.saveState()
+        c.drawImage(__import__("reportlab.lib.utils", fromlist=["ImageReader"]).ImageReader(BytesIO(_logo())), margin, page_h - 46, width=126, height=20.8, mask="auto")
+        c.setFillColor(colors.HexColor("#" + MUTED)); c.setFont(regular, 9)
+        c.drawRightString(page_w - margin, page_h - 39, "PSYCHROMETRICS  /  CALCULATION REPORT")
+        c.setStrokeColor(colors.HexColor("#" + BORDER)); c.line(margin, page_h - 61, page_w - margin, page_h - 61)
+        c.setFont(regular, 7)
+        c.drawString(margin, 22, f'BuildVision Psychrometrics | {result.get("calculation_id", "")[:16]}')
+        c.drawRightString(page_w - margin, 22, f"{_doc.page}")
+        c.restoreState()
+    class StableCanvas(canvas.Canvas):
+        def __init__(self, *args, **kwargs):
+            kwargs["invariant"] = 1
+            super().__init__(*args, **kwargs)
+    image = _image(result)
+    iw, ih = Image.open(BytesIO(image)).size
+    chart_h = min(280 if len(_plain(result["title"])) > 65 else 310, content_w * ih / iw)
+    chart_w = chart_h * iw / ih
+    chart = PDFImage(BytesIO(image), width=chart_w, height=chart_h)
+    chart.hAlign = "CENTER"
+    units = result["units"]
+    story = [p(_plain(result["title"]), title), p(f'{len(result["states"])} air states | {units["system"]} units | {_num(result["pressure"], 3)} {units["pressure"]}', small), chart, Spacer(1, 8)]
+    summaries = [[p(label, small), p(value, ParagraphStyle("stat", parent=heading, fontSize=20, leading=25)), p(unit, small)] for label, value, unit in _summary(result)]
+    cards = Table([summaries], colWidths=[content_w / 3] * 3)
+    cards.setStyle(TableStyle([("BACKGROUND", (0,0),(-1,-1),colors.HexColor("#"+PALE)),("BOX",(0,0),(-1,-1),0.5,colors.HexColor("#"+BORDER)),("VALIGN",(0,0),(-1,-1),"TOP"),("LEFTPADDING",(0,0),(-1,-1),14),("TOPPADDING",(0,0),(-1,-1),8),("BOTTOMPADDING",(0,0),(-1,-1),8)]))
+    story.extend([cards, PageBreak(), p("Every air state, resolved", heading)])
+    rows = [["Air state", f'Dry bulb\n{units["temperature"]}', f'Wet bulb\n{units["temperature"]}', f'Dew point\n{units["temperature"]}', "RH\n%", f'Humidity ratio\n{units["humidity_ratio"]}', f'Enthalpy\n{units["enthalpy"]}']]
+    for index, state in enumerate(result["states"]):
+        rows.append([f'{index + 1}. {_plain(state["label"])}', _num(state["dry_bulb"]), _num(state["wet_bulb"]), _num(state["dew_point"]), _num(state["relative_humidity"], 1), _num(state["humidity_ratio"], 6), _num(state["enthalpy"])])
+    story.extend([table(rows, [content_w * value for value in [.28,.10,.10,.10,.08,.17,.17]]), Spacer(1, 12), p("Humidity ratio and enthalpy are per unit mass of dry air. Enthalpy uses the PsychroLib SI reference in both unit systems.", small)])
+    story.extend([PageBreak(), p("Process loads and calculation basis", heading)])
+    segments = result.get("segments", [])
+    if segments:
+        rows = [["Process", f'Total\n{units["load"]}', f'Sensible\n{units["load"]}', f'Latent\n{units["load"]}', f'Condensate\n{units["water_rate"]}']]
+        for segment in segments:
+            rows.append([f'{segment["from"] + 1} to {segment["to"] + 1}', _num(segment["total_load"]), _num(segment["sensible_load"]), _num(segment["latent_load"]), _num(segment["condensate_rate"])])
+        story.extend([table(rows, [content_w * value for value in [.20,.20,.20,.20,.20]]), Spacer(1, 13)])
+    elif result.get("mixing"):
+        mix = result["mixing"]
+        story.append(p(f'Adiabatic mixture: stream A {_num(mix["fraction_a"] * 100, 1)}%, stream B {_num(mix["fraction_b"] * 100, 1)}%, on a dry-air mass basis. No sequential heating or cooling load is assigned.'))
+    else:
+        story.append(p("A single air state has no process heat or moisture transfer."))
+    if len(segments) > 6:
+        story.extend([PageBreak(), p("Calculation basis and references", heading)])
+    story.extend(p(line, small) for line in _basis(result))
+    story.extend([Spacer(1, 8), p("References", ParagraphStyle("references", parent=small, fontName=bold))])
+    story.extend(p(line, small) for line in _source_lines(result))
+    doc.build(story, onFirstPage=chrome, onLaterPages=chrome, canvasmaker=StableCanvas)
+    return output.getvalue()
+
+
+def _rgb(hex_color): return RGBColor.from_string(hex_color)
+
+
+def render_slides(result: dict) -> bytes:
+    """Return a wide-screen PPTX. Text and tables remain editable in PowerPoint."""
+    prs = Presentation()
+    prs.slide_width, prs.slide_height = Inches(13.333333), Inches(7.5)
+    props = prs.core_properties
+    props.title = _clean(_plain(result["title"]))
+    props.subject = "Deterministic psychrometric process analysis"
+    props.author = "BuildVision"
+    props.last_modified_by = "BuildVision"
+    props.created = props.modified = STAMP
+    props.revision = 1
+    logo = _logo()
+    chart_image = _image(result)
+    units = result["units"]
+    def text(slide, value, x, y, w, h, size=16, color=NAVY, bold=False):
+        shape = slide.shapes.add_textbox(Inches(x), Inches(y), Inches(w), Inches(h))
+        tf = shape.text_frame; tf.clear(); tf.word_wrap = True
+        tf.margin_left = tf.margin_right = 0
+        tf.margin_top = tf.margin_bottom = 0
+        for index, line in enumerate(_clean(value).split("\n")):
+            p = tf.paragraphs[0] if index == 0 else tf.add_paragraph()
+            p.text = line; p.font.name = "Arial"; p.font.size = Pt(size)
+            p.font.bold = bold; p.font.color.rgb = _rgb(color)
+            p.space_after = Pt(5)
+        return shape
+    def new_slide(title, eyebrow="PROCESS ANALYSIS"):
+        slide = prs.slides.add_slide(prs.slide_layouts[6])
+        slide.background.fill.solid(); slide.background.fill.fore_color.rgb = _rgb(WHITE)
+        slide.shapes.add_picture(BytesIO(logo), Inches(.55), Inches(.36), width=Inches(1.7))
+        text(slide, "PSYCHROMETRICS", 10.1, .42, 2.65, .25, 11, MUTED)
+        text(slide, eyebrow, .55, .92, 12.2, .25, 11, INDIGO, True)
+        text(slide, title, .55, 1.25, 12.2, .65 if len(title) < 62 else .95, 30 if len(title) < 62 else 25, NAVY, True)
+        text(slide, f'BuildVision Psychrometrics | {result.get("calculation_id", "")[:16]}', .55, 7.06, 10.7, .2, 9, MUTED)
+        text(slide, str(len(prs.slides)), 12.3, 7.06, .45, .2, 9, MUTED)
+        return slide
+    def add_table(slide, rows, widths, y=2.1, height=3.8):
+        table = slide.shapes.add_table(len(rows), len(rows[0]), Inches(.55), Inches(y), Inches(12.22), Inches(height)).table
+        for index, width in enumerate(widths): table.columns[index].width = Inches(width)
+        for ri, row in enumerate(rows):
+            for ci, value in enumerate(row):
+                cell = table.cell(ri, ci)
+                cell.text = _clean(value)
+                cell.margin_left = cell.margin_right = Inches(.10)
+                cell.margin_top = cell.margin_bottom = Inches(.05)
+                cell.vertical_anchor = MSO_ANCHOR.MIDDLE
+                cell.fill.solid(); cell.fill.fore_color.rgb = _rgb(NAVY if ri == 0 else WHITE if ri % 2 else "F5F6FA")
+                for paragraph in cell.text_frame.paragraphs:
+                    paragraph.font.name = "Arial"; paragraph.font.size = Pt(12 if ri == 0 else 14)
+                    paragraph.font.bold = ri == 0
+                    paragraph.font.color.rgb = _rgb(WHITE if ri == 0 else NAVY)
+        return table
+    slide = new_slide(_plain(result["title"]), "AIR, PRECISELY")
+    iw, ih = Image.open(BytesIO(chart_image)).size
+    image_h = 4.42 if len(_plain(result["title"])) > 62 else 4.68
+    image_w = image_h * iw / ih
+    slide.shapes.add_picture(BytesIO(chart_image), Inches(.55), Inches(2.31 if len(_plain(result["title"])) > 62 else 2.05), width=Inches(image_w), height=Inches(image_h))
+    x = min(9.45, .85 + image_w)
+    for index, (label, value, unit) in enumerate(_summary(result)):
+        y = 2.3 + index * 1.38
+        text(slide, label, x, y, 3.1, .3, 11, MUTED, True)
+        text(slide, value, x, y + .31, 3.1, .55, 29 if len(value) < 13 else 23, INDIGO, True)
+        text(slide, unit, x, y + .88, 3.1, .34, 12, MUTED)
+    slide.notes_slide.notes_text_frame.text = "\n".join(_basis(result) + _source_lines(result))
+    for offset in range(0, len(result["states"]), 6):
+        states = result["states"][offset:offset + 6]
+        slide = new_slide("Every air state, resolved" if len(result["states"]) <= 6 else f'Air states {offset + 1} to {offset + len(states)}', "STATE PROPERTIES")
+        rows = [["Air state", f'Dry bulb\n{units["temperature"]}', f'Wet bulb\n{units["temperature"]}', "RH\n%", f'Humidity ratio\n{units["humidity_ratio"]}', f'Enthalpy\n{units["enthalpy"]}']]
+        for index, state in enumerate(states):
+            rows.append([f'{offset + index + 1}. {_plain(state["label"])}', _num(state["dry_bulb"]), _num(state["wet_bulb"]), _num(state["relative_humidity"], 1), _num(state["humidity_ratio"], 6), _num(state["enthalpy"])])
+        add_table(slide, rows, [3.42, 1.35, 1.35, .9, 2.6, 2.6], height=min(3.9, .72 * len(rows)))
+        text(slide, f'Pressure: {_num(result["pressure"], 3)} {units["pressure"]}  |  Enthalpy: PsychroLib SI reference in both unit systems', .55, 6.35, 12.2, .45, 12, MUTED)
+        slide.notes_slide.notes_text_frame.text = "\n".join(_basis(result) + _source_lines(result))
+    segments = result.get("segments", [])
+    for offset in range(0, len(segments), 6):
+        chunk = segments[offset:offset + 6]
+        slide = new_slide("Heat and moisture through the process", "PROCESS LOADS")
+        rows = [["Process", f'Total\n{units["load"]}', f'Sensible\n{units["load"]}', f'Latent\n{units["load"]}', f'Condensate\n{units["water_rate"]}']]
+        for segment in chunk:
+            rows.append([f'{segment["from"] + 1} to {segment["to"] + 1}', _num(segment["total_load"]), _num(segment["sensible_load"]), _num(segment["latent_load"]), _num(segment["condensate_rate"])])
+        add_table(slide, rows, [2.22,2.5,2.5,2.5,2.5], height=min(3.8, .72 * len(rows)))
+        text(slide, "Positive heat is added to air. Negative heat is removed. Loads require dry-air mass flow.", .55, 6.35, 12.2, .5, 13, MUTED)
+        slide.notes_slide.notes_text_frame.text = "\n".join(_basis(result) + _source_lines(result))
+    slide = new_slide("A calculation you can trace", "BASIS AND REFERENCES")
+    facts = _basis(result)
+    # This slide summarizes methodology; the complete basis also lives in notes.
+    lines = [f'{result["engine"]["name"]} {result["engine"]["version"]}',
+             f'{_num(result["pressure"], 3)} {units["pressure"]} | {result.get("pressure_basis", "specified pressure")}',
+             "Moist-air properties and energy balances use one common pressure.",
+             "Enthalpy retains the PsychroLib SI reference in SI and IP outputs.",
+             "Input states and equipment assumptions determine the process model."]
+    for index, line in enumerate(lines):
+        text(slide, f"0{index + 1}", .55, 2.15 + index * .7, .6, .35, 16, INDIGO, True)
+        text(slide, line, 1.4, 2.15 + index * .7, 10.9, .5, 18, NAVY)
+    text(slide, "SOURCE", .55, 6.0, 1.0, .25, 10, MUTED, True)
+    text(slide, _source_lines(result)[0], 1.4, 6.0, 10.9, .5, 12, MUTED)
+    slide.notes_slide.notes_text_frame.text = "\n".join(facts + _source_lines(result))
+    buffer = BytesIO(); prs.save(buffer)
+    # ZIP serialization timestamps otherwise change even when calculation inputs do not.
+    stable = BytesIO()
+    with zipfile.ZipFile(buffer) as source, zipfile.ZipFile(stable, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        for name in sorted(source.namelist()):
+            info = zipfile.ZipInfo(name, (2000,1,1,0,0,0)); info.compress_type = zipfile.ZIP_DEFLATED
+            archive.writestr(info, source.read(name))
+    return stable.getvalue()

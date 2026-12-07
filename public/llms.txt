@@ -1,0 +1,26 @@
+# BuildVision Psychrometrics
+
+Public deterministic psychrometrics, powered by PsychroLib 2.5.0.
+
+- MCP: /mcp (Streamable HTTP, no authentication or API key)
+- REST documentation: /docs
+- OpenAPI: /openapi.json
+- Source: https://github.com/BenLyddane/buildvision-psychrometrics
+- License: MIT for original software; third-party notices apply to dependencies and assets.
+
+Tools: calculate_state, calculate_process, simulate_process, mix_air,
+search_locations, get_location_conditions.
+
+Provide dry-bulb temperature plus exactly one moisture property. Relative
+humidity is percent (0-100). Humidity ratio is kg/kg or lb/lb dry air, not
+g/kg or grains/lb. Units are SI or IP. Supply pressure OR elevation. Supply
+dry-air mass flow for heat loads. Inspect returned units and assumptions.
+
+Tools return structured calculation results, a PNG image, and links to
+interactive 2D/Three.js charts, SVG, PNG, PDF reports, and PowerPoint slides.
+Keep sources and engineering assumptions when reusing outputs.
+
+Location database: 40 weather stations, 200 historical ASHRAE 2009 design
+conditions distributed in public EnergyPlus DDY files. This is not current
+weather or the latest ASHRAE design dataset. Heating humidity is unspecified.
+

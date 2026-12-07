@@ -1,0 +1,172 @@
+"""Vercel entrypoint: deterministic REST, MCP, and public chart views."""
+
+import contextlib
+import logging
+import os
+from pathlib import Path
+from typing import Annotated
+
+from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
+from mcp.server.transport_security import RequestBodyLimitMiddleware
+
+from psychro.charts import render_svg
+from psychro.climate import database_info, get_location, search_locations
+from psychro.engine import CalculationRequest, MixingRequest, ProcessRequest
+from psychro.exports import render_report, render_slides
+from psychro.mcp_server import mcp
+from psychro.service import VERSION, decode_chart, execute, render_png
+from psychro.presets import list_presets, get_preset
+
+ROOT = Path(__file__).resolve().parent
+logger = logging.getLogger("buildvision.psychrometrics")
+
+
+@contextlib.asynccontextmanager
+async def lifespan(app):
+    async with mcp.session_manager.run():
+        yield
+
+
+app = FastAPI(title="BuildVision Psychrometrics", version=VERSION,
+              description="Deterministic PsychroLib calculations, process charts and sourced location design conditions. Public, no authentication required.", lifespan=lifespan)
+app.add_middleware(RequestBodyLimitMiddleware, max_body_size=65536)
+app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
+                   allow_headers=["*"], expose_headers=["Mcp-Session-Id", "MCP-Protocol-Version"], allow_credentials=False)
+
+
+@app.exception_handler(ValueError)
+async def invalid_value(request, exc):
+    return JSONResponse(status_code=422, content={"detail": str(exc)})
+
+
+@app.exception_handler(RequestValidationError)
+async def invalid_request(request, exc):
+    errors = [{"loc": list(error["loc"]), "msg": error["msg"], "type": error["type"]} for error in exc.errors()]
+    return JSONResponse(status_code=422, content={"detail": errors})
+
+
+def origin(request):
+    value = os.getenv("PUBLIC_BASE_URL") or os.getenv("VERCEL_PROJECT_PRODUCTION_URL")
+    if value:
+        return value if value.startswith("https://") else "https://" + value
+    return str(request.base_url).rstrip("/")
+
+
+@app.get("/", include_in_schema=False)
+def homepage():
+    return FileResponse(ROOT / "public" / "index.html")
+
+
+@app.get("/api/health")
+def health():
+    return {"status": "ok", "service": "BuildVision Psychrometrics", "version": VERSION,
+            "engine": "PsychroLib 2.5.0", "authentication": "none", "mcp": "/mcp", "database": database_info()}
+
+
+@app.get("/api/locations")
+def locations(q: Annotated[str, Query(max_length=120)] = "", limit: Annotated[int, Query(ge=1, le=100)] = 50):
+    return {"locations": search_locations(q, limit), "database": database_info()}
+
+
+@app.get("/api/presets")
+def preset_list():
+    return {"presets": list_presets()}
+
+
+@app.get("/api/presets/{name}")
+def preset(name: str, units: str = "SI"):
+    return get_preset(name, units)
+
+
+@app.get("/api/locations/{location_id}")
+def location(location_id: str):
+    found = get_location(location_id)
+    if found is None:
+        raise HTTPException(404, "Location not found. Search /api/locations first.")
+    return found
+
+
+@app.post("/api/calculate")
+def calculate(payload: CalculationRequest, request: Request):
+    return execute("states", payload, origin(request))
+
+
+@app.post("/api/simulate")
+def simulate(payload: ProcessRequest, request: Request):
+    return execute("process", payload, origin(request))
+
+
+@app.post("/api/mix")
+def mix(payload: MixingRequest, request: Request):
+    return execute("mixing", payload, origin(request))
+
+
+@app.post("/api/chart")
+def chart(payload: CalculationRequest):
+    result = execute("states", payload)
+    return Response(result["chart_svg"], media_type="image/svg+xml", headers={"X-Content-Type-Options": "nosniff"})
+
+
+@app.get("/charts/{token}.svg", include_in_schema=False)
+def svg_chart(token: str):
+    mode, payload = decode_chart(token)
+    return Response(execute(mode, payload)["chart_svg"], media_type="image/svg+xml", headers={"Cache-Control": "public, max-age=86400", "X-Content-Type-Options": "nosniff"})
+
+
+@app.get("/charts/{token}.png", include_in_schema=False)
+def png_chart(token: str, scale: Annotated[int, Query(ge=1, le=3)] = 1):
+    mode, payload = decode_chart(token)
+    return Response(render_png(execute(mode, payload)["chart_svg"], scale), media_type="image/png", headers={"Cache-Control": "public, max-age=86400"})
+
+
+@app.get("/charts/{token}.json", include_in_schema=False)
+def chart_json(token: str, request: Request):
+    mode, payload = decode_chart(token)
+    return execute(mode, payload, origin(request))
+
+
+@app.get("/charts/{token}.pdf", include_in_schema=False)
+def pdf_report(token: str, request: Request):
+    mode, payload = decode_chart(token)
+    return Response(render_report(execute(mode, payload, origin(request))), media_type="application/pdf",
+                    headers={"Content-Disposition": 'attachment; filename="BuildVision-Psychrometrics.pdf"'})
+
+
+@app.get("/charts/{token}.pptx", include_in_schema=False)
+def powerpoint_slides(token: str, request: Request):
+    mode, payload = decode_chart(token)
+    return Response(render_slides(execute(mode, payload, origin(request))),
+                    media_type="application/vnd.openxmlformats-officedocument.presentationml.presentation",
+                    headers={"Content-Disposition": 'attachment; filename="BuildVision-Psychrometrics.pptx"'})
+
+
+@app.get("/charts/{token}", include_in_schema=False)
+def interactive_chart(token: str):
+    decode_chart(token)
+    return FileResponse(ROOT / "public" / "chart.html")
+
+
+@app.get("/llms.txt", include_in_schema=False)
+def llms():
+    return FileResponse(ROOT / "public" / "llms.txt", media_type="text/plain")
+
+
+@app.get("/{asset:path}", include_in_schema=False)
+def static_asset(asset: str):
+    # Vercel serves public files from its CDN. This bounded fallback supports local development.
+    path = (ROOT / "public" / asset).resolve()
+    if (ROOT / "public").resolve() not in path.parents or not path.is_file():
+        raise HTTPException(404, "Not found")
+    return FileResponse(path)
+
+
+# Install the SDK's ASGI routes before the static fallback. The host lifespan
+# runs its session manager; the outer middleware supplies CORS and body limits.
+static_route = app.router.routes.pop()
+mcp_app = mcp.streamable_http_app()
+app.router.routes.extend(mcp_app.routes)
+app.router.routes.append(static_route)
+
