@@ -24,6 +24,8 @@ def test_pdf_has_branding_properties_loads_and_traceable_basis(process):
     payload = render_report(process)
     reader = PdfReader(BytesIO(payload))
     assert len(reader.pages) == 3
+    assert float(reader.pages[0].mediabox.width) > 1100
+    assert float(reader.pages[1].mediabox.width) < 850
     texts = [page.extract_text() for page in reader.pages]
     assert all('BuildVision Psychrometrics' in text for text in texts)
     text = '\n'.join(texts)
@@ -44,7 +46,7 @@ def test_slides_have_editable_tables_full_basis_and_high_resolution_chart(proces
     assert process['calculation_id'] in notes and 'condensate liquid enthalpy is excluded' in notes
     with ZipFile(BytesIO(payload)) as archive:
         pictures = [Image.open(BytesIO(archive.read(path))) for path in archive.namelist() if path.startswith('ppt/media/')]
-        assert any(image.width == 3840 for image in pictures)
+        assert any(image.width >= 3840 for image in pictures)
         assert all(info.date_time == (2000,1,1,0,0,0) for info in archive.infolist())
     assert payload == render_slides(process)
 
@@ -55,7 +57,9 @@ def test_twelve_long_labels_survive_pdf_and_slide_pagination():
     result = execute('states', CalculationRequest(states=states, dry_air_mass_flow=1,
         title='Long title for an unusually detailed and very specific engineering report in a building design study'))
     pdf = PdfReader(BytesIO(render_report(result)))
-    assert len(pdf.pages) == 4
+    assert len(pdf.pages) == 5
+    assert 'Air state' in pdf.pages[2].extract_text()
+    assert all(len(page.extract_text()) > 200 for page in pdf.pages[1:])
     extracted = ' '.join(' '.join(page.extract_text().split()) for page in pdf.pages)
     for i in range(12): assert f'Equipment state {i+1}:' in extracted
     assert 'café Δ' in extracted

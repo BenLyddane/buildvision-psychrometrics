@@ -57,6 +57,8 @@ def decode_chart(token: str) -> tuple[Mode, BaseModel]:
 
 def execute(mode: Mode, inputs: BaseModel, base_url: str = "", include_svg: bool = True) -> dict:
     result = CALCULATORS[mode](inputs)
+    if inputs.chart_options is not None:
+        result["chart_options"] = inputs.chart_options.model_dump()
     token, digest = encode_chart(mode, inputs)
     result.update({
         "calculation_id": digest,

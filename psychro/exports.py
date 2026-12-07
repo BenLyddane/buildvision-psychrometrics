@@ -15,15 +15,16 @@ from pptx.dml.color import RGBColor
 from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
 from pptx.util import Inches, Pt
 from reportlab.lib import colors
-from reportlab.lib.pagesizes import landscape, A4
+from reportlab.lib.pagesizes import landscape, A3, A4
 from reportlab.lib.styles import ParagraphStyle
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfgen import canvas
-from reportlab.platypus import (Image as PDFImage, Paragraph, SimpleDocTemplate, Spacer,
-                               Table, TableStyle, PageBreak, KeepTogether)
+from reportlab.platypus import (Image as PDFImage, Paragraph, BaseDocTemplate, Frame,
+                               PageTemplate, NextPageTemplate, Spacer, Table,
+                               TableStyle, PageBreak)
 
-from psychro.charts import render_svg
+from psychro.charts import WIDTH as CHART_WIDTH, chart_geometry, render_svg
 from psychro.service import render_png
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -116,10 +117,10 @@ def render_report(result: dict) -> bytes:
     page_w, page_h = landscape(A4)
     margin = 42
     content_w = page_w - margin * 2
-    doc = SimpleDocTemplate(output, pagesize=(page_w, page_h), leftMargin=margin,
+    doc = BaseDocTemplate(output, pagesize=landscape(A3), leftMargin=margin,
                             rightMargin=margin, topMargin=79, bottomMargin=43,
                             title=_clean(_plain(result["title"])), author="BuildVision",
-                            subject="Deterministic psychrometric calculation report")
+                            subject="Psychrometric calculation report")
     body = ParagraphStyle("body", fontName=regular, fontSize=9, leading=13, textColor=colors.HexColor("#" + NAVY), spaceAfter=6)
     small = ParagraphStyle("small", parent=body, fontSize=8, leading=11, textColor=colors.HexColor("#" + MUTED))
     title = ParagraphStyle("title", parent=body, fontName=bold, fontSize=23, leading=28, spaceAfter=10)
@@ -140,36 +141,48 @@ def render_report(result: dict) -> bytes:
         ]))
         return tbl
     def chrome(c, _doc):
+        current_w, current_h = c._pagesize
         c.saveState()
-        c.drawImage(__import__("reportlab.lib.utils", fromlist=["ImageReader"]).ImageReader(BytesIO(_logo())), margin, page_h - 46, width=126, height=20.8, mask="auto")
+        c.drawImage(__import__("reportlab.lib.utils", fromlist=["ImageReader"]).ImageReader(BytesIO(_logo())), margin, current_h - 46, width=126, height=20.8, mask="auto")
         c.setFillColor(colors.HexColor("#" + MUTED)); c.setFont(regular, 9)
-        c.drawRightString(page_w - margin, page_h - 39, "PSYCHROMETRICS  /  CALCULATION REPORT")
-        c.setStrokeColor(colors.HexColor("#" + BORDER)); c.line(margin, page_h - 61, page_w - margin, page_h - 61)
+        c.drawRightString(current_w - margin, current_h - 39, "PSYCHROMETRICS  /  CALCULATION REPORT")
+        c.setStrokeColor(colors.HexColor("#" + BORDER)); c.line(margin, current_h - 61, current_w - margin, current_h - 61)
         c.setFont(regular, 7)
         c.drawString(margin, 22, f'BuildVision Psychrometrics | {result.get("calculation_id", "")[:16]}')
-        c.drawRightString(page_w - margin, 22, f"{_doc.page}")
+        c.drawRightString(current_w - margin, 22, f"{_doc.page}")
         c.restoreState()
+    chart_page_w, chart_page_h = landscape(A3)
+    chart_frame_h = chart_page_h - 79 - 43
+    doc.addPageTemplates([
+        PageTemplate(id="chart", pagesize=landscape(A3), onPage=chrome,
+                     frames=[Frame(margin, 43, chart_page_w - margin * 2, chart_frame_h,
+                                   leftPadding=0, rightPadding=0, topPadding=0, bottomPadding=0)]),
+        PageTemplate(id="body", pagesize=(page_w, page_h), onPage=chrome,
+                     frames=[Frame(margin, 43, content_w, page_h - 79 - 43,
+                                   leftPadding=0, rightPadding=0, topPadding=0, bottomPadding=0)]),
+    ])
     class StableCanvas(canvas.Canvas):
         def __init__(self, *args, **kwargs):
             kwargs["invariant"] = 1
             super().__init__(*args, **kwargs)
     image = _image(result)
     iw, ih = Image.open(BytesIO(image)).size
-    chart_h = min(280 if len(_plain(result["title"])) > 65 else 310, content_w * ih / iw)
+    chart_h = min(chart_frame_h, (chart_page_w - margin * 2) * ih / iw)
     chart_w = chart_h * iw / ih
     chart = PDFImage(BytesIO(image), width=chart_w, height=chart_h)
     chart.hAlign = "CENTER"
     units = result["units"]
-    story = [p(_plain(result["title"]), title), p(f'{len(result["states"])} air states | {units["system"]} units | {_num(result["pressure"], 3)} {units["pressure"]}', small), chart, Spacer(1, 8)]
+    story = [chart, NextPageTemplate("body"), PageBreak(), p("State properties", heading),
+             p(_plain(result["title"]), body),
+             p(f'{len(result["states"])} air states | {units["system"]} units | {_num(result["pressure"], 3)} {units["pressure"]}', small)]
     summaries = [[p(label, small), p(value, ParagraphStyle("stat", parent=heading, fontSize=20, leading=25)), p(unit, small)] for label, value, unit in _summary(result)]
     cards = Table([summaries], colWidths=[content_w / 3] * 3)
     cards.setStyle(TableStyle([("BACKGROUND", (0,0),(-1,-1),colors.HexColor("#"+PALE)),("BOX",(0,0),(-1,-1),0.5,colors.HexColor("#"+BORDER)),("VALIGN",(0,0),(-1,-1),"TOP"),("LEFTPADDING",(0,0),(-1,-1),14),("TOPPADDING",(0,0),(-1,-1),8),("BOTTOMPADDING",(0,0),(-1,-1),8)]))
-    story.extend([cards, PageBreak(), p("Every air state, resolved", heading)])
     rows = [["Air state", f'Dry bulb\n{units["temperature"]}', f'Wet bulb\n{units["temperature"]}', f'Dew point\n{units["temperature"]}', "RH\n%", f'Humidity ratio\n{units["humidity_ratio"]}', f'Enthalpy\n{units["enthalpy"]}']]
     for index, state in enumerate(result["states"]):
         rows.append([f'{index + 1}. {_plain(state["label"])}', _num(state["dry_bulb"]), _num(state["wet_bulb"]), _num(state["dew_point"]), _num(state["relative_humidity"], 1), _num(state["humidity_ratio"], 6), _num(state["enthalpy"])])
     story.extend([table(rows, [content_w * value for value in [.28,.10,.10,.10,.08,.17,.17]]), Spacer(1, 12), p("Humidity ratio and enthalpy are per unit mass of dry air. Enthalpy uses the PsychroLib SI reference in both unit systems.", small)])
-    story.extend([PageBreak(), p("Process loads and calculation basis", heading)])
+    story.extend([PageBreak(), p("Process loads and calculation basis", heading), cards, Spacer(1, 14)])
     segments = result.get("segments", [])
     if segments:
         rows = [["Process", f'Total\n{units["load"]}', f'Sensible\n{units["load"]}', f'Latent\n{units["load"]}', f'Condensate\n{units["water_rate"]}']]
@@ -186,7 +199,7 @@ def render_report(result: dict) -> bytes:
     story.extend(p(line, small) for line in _basis(result))
     story.extend([Spacer(1, 8), p("References", ParagraphStyle("references", parent=small, fontName=bold))])
     story.extend(p(line, small) for line in _source_lines(result))
-    doc.build(story, onFirstPage=chrome, onLaterPages=chrome, canvasmaker=StableCanvas)
+    doc.build(story, canvasmaker=StableCanvas)
     return output.getvalue()
 
 
@@ -199,7 +212,7 @@ def render_slides(result: dict) -> bytes:
     prs.slide_width, prs.slide_height = Inches(13.333333), Inches(7.5)
     props = prs.core_properties
     props.title = _clean(_plain(result["title"]))
-    props.subject = "Deterministic psychrometric process analysis"
+    props.subject = "Psychrometric process analysis"
     props.author = "BuildVision"
     props.last_modified_by = "BuildVision"
     props.created = props.modified = STAMP
@@ -244,21 +257,32 @@ def render_slides(result: dict) -> bytes:
                     paragraph.font.bold = ri == 0
                     paragraph.font.color.rgb = _rgb(WHITE if ri == 0 else NAVY)
         return table
-    slide = new_slide(_plain(result["title"]), "AIR, PRECISELY")
-    iw, ih = Image.open(BytesIO(chart_image)).size
-    image_h = 4.42 if len(_plain(result["title"])) > 62 else 4.68
-    image_w = image_h * iw / ih
-    slide.shapes.add_picture(BytesIO(chart_image), Inches(.55), Inches(2.31 if len(_plain(result["title"])) > 62 else 2.05), width=Inches(image_w), height=Inches(image_h))
-    x = min(9.45, .85 + image_w)
-    for index, (label, value, unit) in enumerate(_summary(result)):
-        y = 2.3 + index * 1.38
-        text(slide, label, x, y, 3.1, .3, 11, MUTED, True)
-        text(slide, value, x, y + .31, 3.1, .55, 29 if len(value) < 13 else 23, INDIGO, True)
-        text(slide, unit, x, y + .88, 3.1, .34, 12, MUTED)
+    # The full engineering sheet has its own title and state legend. The slide
+    # gives the plot and its numeric axes the available area; editable state
+    # properties and the full calculation basis follow on separate slides.
+    source_image = Image.open(BytesIO(chart_image))
+    geometry = chart_geometry(result)
+    scale = source_image.width / CHART_WIDTH
+    bounds = (35, geometry["top"] - 26, CHART_WIDTH - 5,
+              geometry["top"] + geometry["height"] + 70)
+    plot_image = source_image.crop(tuple(round(value * scale) for value in bounds))
+    plot_buffer = BytesIO(); plot_image.save(plot_buffer, format="PNG")
+    image_w = min(12.55, 6.58 * plot_image.width / plot_image.height)
+    image_h = image_w * plot_image.height / plot_image.width
+    slide = prs.slides.add_slide(prs.slide_layouts[6])
+    slide.background.fill.solid(); slide.background.fill.fore_color.rgb = _rgb(WHITE)
+    slide.shapes.add_picture(BytesIO(logo), Inches(.40), Inches(.15), width=Inches(1.45))
+    report_title = _plain(result["title"])
+    text(slide, report_title, 2.15, .12, 7.85, .42, 16 if len(report_title) <= 62 else 12, NAVY, True)
+    text(slide, f'{_num(result["pressure"], 3)} {units["pressure"]} | {units["system"]}', 10.35, .18, 2.55, .28, 10, MUTED)
+    slide.shapes.add_picture(BytesIO(plot_buffer.getvalue()), Inches((13.333333 - image_w) / 2),
+                             Inches(.57), width=Inches(image_w), height=Inches(image_h))
+    text(slide, f'Enthalpy: {units["enthalpy"]} (PsychroLib SI reference). Wet bulb: {units["temperature"]}. Specific volume: {units["specific_volume"]}.', .40, 7.25, 11.9, .16, 8, MUTED)
+    text(slide, "1", 12.6, 7.25, .3, .16, 8, MUTED)
     slide.notes_slide.notes_text_frame.text = "\n".join(_basis(result) + _source_lines(result))
     for offset in range(0, len(result["states"]), 6):
         states = result["states"][offset:offset + 6]
-        slide = new_slide("Every air state, resolved" if len(result["states"]) <= 6 else f'Air states {offset + 1} to {offset + len(states)}', "STATE PROPERTIES")
+        slide = new_slide("State properties" if len(result["states"]) <= 6 else f'Air states {offset + 1} to {offset + len(states)}', "STATE PROPERTIES")
         rows = [["Air state", f'Dry bulb\n{units["temperature"]}', f'Wet bulb\n{units["temperature"]}', "RH\n%", f'Humidity ratio\n{units["humidity_ratio"]}', f'Enthalpy\n{units["enthalpy"]}']]
         for index, state in enumerate(states):
             rows.append([f'{offset + index + 1}. {_plain(state["label"])}', _num(state["dry_bulb"]), _num(state["wet_bulb"]), _num(state["relative_humidity"], 1), _num(state["humidity_ratio"], 6), _num(state["enthalpy"])])
@@ -268,14 +292,14 @@ def render_slides(result: dict) -> bytes:
     segments = result.get("segments", [])
     for offset in range(0, len(segments), 6):
         chunk = segments[offset:offset + 6]
-        slide = new_slide("Heat and moisture through the process", "PROCESS LOADS")
+        slide = new_slide("Process loads", "PROCESS LOADS")
         rows = [["Process", f'Total\n{units["load"]}', f'Sensible\n{units["load"]}', f'Latent\n{units["load"]}', f'Condensate\n{units["water_rate"]}']]
         for segment in chunk:
             rows.append([f'{segment["from"] + 1} to {segment["to"] + 1}', _num(segment["total_load"]), _num(segment["sensible_load"]), _num(segment["latent_load"]), _num(segment["condensate_rate"])])
         add_table(slide, rows, [2.22,2.5,2.5,2.5,2.5], height=min(3.8, .72 * len(rows)))
         text(slide, "Positive heat is added to air. Negative heat is removed. Loads require dry-air mass flow.", .55, 6.35, 12.2, .5, 13, MUTED)
         slide.notes_slide.notes_text_frame.text = "\n".join(_basis(result) + _source_lines(result))
-    slide = new_slide("A calculation you can trace", "BASIS AND REFERENCES")
+    slide = new_slide("Calculation basis", "BASIS AND REFERENCES")
     facts = _basis(result)
     # This slide summarizes methodology; the complete basis also lives in notes.
     lines = [f'{result["engine"]["name"]} {result["engine"]["version"]}',

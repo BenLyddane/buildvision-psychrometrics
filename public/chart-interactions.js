@@ -24,11 +24,21 @@
     const originalViewBox = svg?.getAttribute('viewBox');
     const baseBox = originalViewBox?.split(/\s+/).map(Number);
     let zoomLevel = 1, panStart = null;
+    const viewControls = document.createElement('div');
+    viewControls.className = 'chart-view-controls';
+    viewControls.setAttribute('aria-label', '2D chart controls');
+    const zoomLabel = document.createElement('span');
+    zoomLabel.className = 'chart-control-label';
+    zoomLabel.textContent = 'Zoom';
     const zoomTools = document.createElement('div');
     zoomTools.className = 'chart-zoom-tools';
     zoomTools.setAttribute('aria-label','Chart zoom');
-    zoomTools.innerHTML = '<button type="button" aria-label="Zoom out" title="Zoom out">−</button><span>100%</span><button type="button" aria-label="Zoom in" title="Zoom in">+</button>';
-    root.append(zoomTools);
+    zoomTools.innerHTML = '<button type="button" aria-label="Zoom out" title="Zoom out" disabled>−</button><span aria-live="polite">100%</span><button type="button" aria-label="Zoom in" title="Zoom in">+</button>';
+    const zoomHint = document.createElement('span');
+    zoomHint.className = 'chart-zoom-hint';
+    zoomHint.textContent = 'Zoom in to pan the chart';
+    viewControls.append(zoomLabel, zoomTools, zoomHint);
+    root.append(viewControls);
     function zoom(factor) {
       if (!svg || !baseBox) return;
       const current = svg.getAttribute('viewBox').split(/\s+/).map(Number);
@@ -39,6 +49,9 @@
       svg.setAttribute('viewBox',`${x} ${y} ${width} ${height}`);
       zoomLevel = next;
       zoomTools.querySelector('span').textContent = `${Math.round(100*next)}%`;
+      zoomTools.querySelectorAll('button')[0].disabled = next <= 1;
+      zoomTools.querySelectorAll('button')[1].disabled = next >= 4;
+      zoomHint.textContent = next > 1 ? 'Drag the chart to pan' : 'Zoom in to pan the chart';
       svg.style.cursor = next>1 ? 'grab' : '';
       svg.style.touchAction = next>1 ? 'none' : '';
       tooltip.hidden = true;
@@ -159,7 +172,7 @@
       });
     }
     // These fallbacks also teach older saved chart SVGs without changing data.
-    for (const [layer,key] of [['rh','relative_humidity'],['enthalpy','enthalpy'],['wetbulb','wet_bulb'],['process','process']]) {
+    for (const [layer,key] of [['rh','relative_humidity'],['enthalpy','enthalpy'],['wetbulb','wet_bulb'],['volume','specific_volume'],['density','density'],['dewpoint','dew_point'],['process','process']]) {
       const paths = stage2d.querySelectorAll(`[data-layer="${layer}"] path`);
       paths.forEach((node,index) => {
         if (!node.dataset.parameter) node.dataset.parameter = layer === 'rh' && index === paths.length - 1 ? 'saturation' : key;
@@ -172,7 +185,18 @@
     stage2d.querySelectorAll('[data-parameter]').forEach(node => {
       const key = node.dataset.parameter;
       const target = node.tagName.toLowerCase() === 'path' ? node.cloneNode(false) : node;
-      if (target !== node) { target.removeAttribute('marker-end'); target.removeAttribute('marker-start'); target.removeAttribute('marker-mid'); target.removeAttribute('stroke-dasharray'); target.setAttribute('stroke','transparent'); target.setAttribute('stroke-width','10'); target.setAttribute('fill','none'); target.style.pointerEvents='stroke'; target.setAttribute('aria-hidden','true'); node.parentNode.append(target); }
+      if (target !== node) {
+        // Only the line itself is a hit region. Inheriting arrow markers would
+        // scale the arrows to the expanded invisible stroke width.
+        target.removeAttribute('marker-end'); target.removeAttribute('marker-start'); target.removeAttribute('marker-mid'); target.removeAttribute('stroke-dasharray');
+        target.removeAttribute('id');
+        target.classList.add('chart-hover-hit');
+        target.setAttribute('stroke','transparent'); target.setAttribute('stroke-width','10'); target.setAttribute('fill','none');
+        target.style.pointerEvents='stroke'; target.setAttribute('aria-hidden','true');
+        // Keep hit regions in their original layer, below the state-marker
+        // groups. A marker always remains the topmost interaction target.
+        node.parentNode.insertBefore(target, node.nextSibling);
+      }
       target.addEventListener('pointerenter', event => showParameter(key, node.dataset.value, event, target));
       target.addEventListener('pointermove', event => positionTip(event, target));
       target.addEventListener('pointerleave', hide);
@@ -183,7 +207,7 @@
     else document.addEventListener('psychro-education-ready', buildHelp, {once:true});
     async function setView(nextView) {
       view = nextView;
-      zoomTools.hidden = nextView==='3d';
+      viewControls.hidden = nextView==='3d';
       hide();
       if (nextView === '3d') {
         stage2d.hidden = true;
@@ -212,14 +236,20 @@
     function setLayer(layer, visible) {
       stage2d.querySelectorAll(`[data-layer="${layer}"]`).forEach(node => { node.style.display = visible ? '' : 'none'; });
     }
+    function setLogo(visible) {
+      stage2d.querySelectorAll('[data-chart-logo]').forEach(node=>{node.style.display=visible?'':'none';});
+    }
     function reset() {
       if (originalViewBox && svg) {svg.setAttribute('viewBox', originalViewBox);svg.style.cursor='';svg.style.touchAction='';}
       zoomLevel=1;zoomTools.querySelector('span').textContent='100%';
+      zoomTools.querySelectorAll('button')[0].disabled=true;
+      zoomTools.querySelectorAll('button')[1].disabled=false;
+      zoomHint.textContent='Zoom in to pan the chart';
       three?.reset?.();
       hide();
       selectState(-1, true);
     }
     function destroy() { destroyed = true; three?.dispose?.(); container.replaceChildren(); }
-    return {setView, setLayer, reset, selectState, destroy, get selectedState() { return selected; }};
+    return {setView, setLayer, setLogo, reset, selectState, destroy, get selectedState() { return selected; }};
   };
 })();

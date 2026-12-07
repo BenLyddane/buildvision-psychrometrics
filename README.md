@@ -1,6 +1,6 @@
 # BuildVision Psychrometrics
 
-Deterministic moist-air calculations, interactive 2D and Three.js process charts, and a public MCP endpoint. Powered by PsychroLib. No account, API key, LLM, or external weather call is needed to calculate.
+Deterministic moist-air calculations, interactive psychrometric charts, and a public MCP endpoint. Powered by PsychroLib. No account, API key, LLM, or external weather call is needed to calculate.
 
 **Website:** https://buildvisionpsychrometrics.com  
 **MCP:** https://buildvisionpsychrometrics.com/mcp  
@@ -41,8 +41,8 @@ Calculation tools return an image and URLs for an interactive chart, SVG, high-r
 - Relative humidity, wet bulb, dew point, humidity ratio, or enthalpy inputs.
 - Six presets: cooling with reheat, heating, dehumidification, evaporative cooling, air mixing, and isothermal humidification.
 - Interactive SVG charts with hover details, state selection, layers, zoom and pan.
-- Three.js T/W/h explorer with server-calculated RH curves, orbital controls and state details.
-- SVG exports, 3x PNGs (3840 pixels wide), branded calculation reports and editable PowerPoint tables.
+- A single-point workspace and process tabs, with Fahrenheit/IP as the website default.
+- SVG exports, 3x high-resolution PNGs, branded calculation reports and editable PowerPoint tables.
 - A bundled, read-only SQLite database containing 40 stations and 200 historical design conditions across nine countries. No database subscription or credentials.
 - Official BuildVision branding, a rotating Three.js mark, and reduced-motion handling.
 

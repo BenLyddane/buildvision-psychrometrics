@@ -49,12 +49,27 @@ class StateInput(InputModel):
         return self
 
 
+class ChartOptions(InputModel):
+    layers: list[Literal["grid", "rh", "enthalpy", "wetbulb", "volume", "density", "dewpoint"]] = Field(
+        default_factory=lambda: ["grid", "rh", "enthalpy", "wetbulb", "volume"], max_length=7,
+        description="Visible reference layers. Process points and paths always remain visible.",
+    )
+    show_logo: bool = Field(default=True, description="Show the BuildVision logo on the chart.")
+
+    @model_validator(mode="after")
+    def unique_layers(self):
+        if len(self.layers) != len(set(self.layers)):
+            raise ValueError("Chart layers must be unique.")
+        return self
+
+
 class Conditions(InputModel):
     units: Units = "SI"
     pressure: float | None = Field(default=None, gt=0)
     elevation: float | None = None
     dry_air_mass_flow: float | None = Field(default=None, gt=0, le=1_000_000)
     title: str = Field(default="Air treatment process", min_length=1, max_length=100)
+    chart_options: ChartOptions | None = None
 
     @model_validator(mode="after")
     def pressure_or_elevation(self):
@@ -222,10 +237,10 @@ def chart_bounds(si_states: list[dict]) -> dict:
     humidity = [state["humidity_ratio"] for state in si_states]
     return {
         "dry_bulb": [
-            max(-80, min(0, math.floor(min(temperatures) / 5) * 5 - 5)),
-            min(80, max(40, math.ceil(max(temperatures) / 5) * 5 + 5)),
+            max(-80, math.floor(min(temperatures) / 5) * 5 - 5) if min(temperatures) < 0 else 0,
+            min(80, math.ceil(max(temperatures) / 5) * 5 + 5) if max(temperatures) > 50 else 50,
         ],
-        "humidity_ratio": [0, max(0.025, math.ceil(max(humidity) * 1.22 / 0.005) * 0.005)],
+        "humidity_ratio": [0, math.ceil(max(humidity) * 1.1 / 0.005) * 0.005 if max(humidity) > 0.030 else 0.030],
     }
 
 

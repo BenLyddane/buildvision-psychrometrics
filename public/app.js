@@ -5,9 +5,14 @@
   const escape = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const colors = ['#4a3aff','#0891b2','#8b5cf6','#d97706','#059669','#db2777','#2563eb','#dc2626','#7c3aed','#0d9488','#64748b','#c026d3'];
   const properties = [['relative_humidity','Relative humidity'],['wet_bulb','Wet bulb'],['dew_point','Dew point'],['humidity_ratio','Humidity ratio'],['enthalpy','Enthalpy']];
-  let unit = 'SI';
-  let states = [{label:'Outdoor air',dry_bulb:35,property:'relative_humidity',value:50},{label:'Coil leaving',dry_bulb:13,property:'relative_humidity',value:95},{label:'Supply air',dry_bulb:22,property:'humidity_ratio',value:0.0088}];
-  let lastResult = null, chart = null, requestId = 0, searchId = 0, selectedLocation = null, searchTimer = null, toastTimer = null, currentView = '2d';
+  let unit = 'IP';
+  let appMode = 'point';
+  let states = [{label:'Air state',dry_bulb:75,property:'relative_humidity',value:50}];
+  const modeSnapshots = {
+    point: null,
+    process: {units:'SI',preset:'cooling',states:[{label:'Outdoor air',dry_bulb:35,property:'relative_humidity',value:50},{label:'Coil leaving',dry_bulb:13,property:'relative_humidity',value:95},{label:'Supply air',dry_bulb:22,property:'humidity_ratio',value:0.0088}]}
+  };
+  let lastResult = null, chart = null, requestId = 0, searchId = 0, selectedLocation = null, searchTimer = null, toastTimer = null;
   const format = (value, digits = 2) => Number(value).toLocaleString('en-US',{maximumFractionDigits:digits,minimumFractionDigits:digits});
   const compact = value => Number(value).toLocaleString('en-US',{maximumFractionDigits:Math.abs(value)>=1000 ? 0 : Math.abs(value)>=100 ? 1 : 2});
   const temp = value => unit === 'IP' ? value * 9 / 5 + 32 : value;
@@ -16,9 +21,9 @@
   function notify(message) { clearTimeout(toastTimer); $('#toast').textContent = message; $('#toast').hidden = false; toastTimer = setTimeout(()=>$('#toast').hidden=true,4000); }
   function status(text, state = 'ready') { $('#calculation-status').dataset.state=state; $('#calculation-status').innerHTML=`<span class="status-dot"></span>${escape(text)}`; }
   function showError(message) { $('#form-error').textContent=message; $('#form-error').hidden=!message; }
-  function markStale() { requestId++; document.body.classList.remove('loading'); $('#calculate-button').disabled=false; $('#calculate-button span').textContent='Calculate process'; $('#chart-view').classList.remove('loading'); status('Inputs changed','stale'); showError(''); $('#preset').value='custom'; $('#mixing-controls').hidden=true; $('#mixing-fraction').disabled=true; }
+  function markStale() { requestId++; document.body.classList.remove('loading'); $('#calculate-button').disabled=false; $('#calculate-button span').textContent='Calculate'; $('#chart-view').classList.remove('loading'); status('Inputs changed','stale'); showError(''); $('#preset').value='custom'; syncPresetTabs(); $('#mixing-controls').hidden=true; $('#mixing-fraction').disabled=true; }
   function renderInputs() {
-    $('#state-inputs').innerHTML = states.map((state,index)=>`<div class="state-card" data-card-index="${index}"><div class="state-card-head"><span class="state-number" style="color:${colors[index]}">${String(index+1).padStart(2,'0')}</span><input class="state-name" value="${escape(state.label)}" aria-label="State ${index+1} name" data-state="${index}" data-field="label" maxlength="64" required>${states.length>1?`<button type="button" class="remove-state" data-remove="${index}" aria-label="Remove ${escape(state.label)}"><svg class="icon"><use href="#i-close"/></svg></button>`:''}</div><div class="state-fields"><div class="field"><label class="field-label" for="dry-${index}">Dry-bulb temperature</label><div class="input-with-unit"><input id="dry-${index}" type="number" value="${state.dry_bulb}" step="any" required data-state="${index}" data-field="dry_bulb"><span>${unit==='SI'?'°C':'°F'}</span></div></div><div class="field"><label for="prop-${index}" class="sr-only">Moisture property for ${escape(state.label)}</label><select id="prop-${index}" class="state-property-select" data-state="${index}" data-field="property">${properties.map(([value,label])=>`<option value="${value}" ${state.property===value?'selected':''}>${label}</option>`).join('')}</select><div class="input-with-unit"><input id="moisture-${index}" type="number" aria-label="${escape(properties.find(p=>p[0]===state.property)[1])} for ${escape(state.label)}" value="${state.value}" step="any" ${state.property==='relative_humidity'?'min="0" max="100"':state.property==='humidity_ratio'?'min="0" max="0.5"':''} required data-property="${state.property}" data-state="${index}" data-field="value"><span>${propertyUnit(state.property)}</span></div></div></div></div>`).join('');
+    $('#state-inputs').innerHTML = states.map((state,index)=>`<div class="state-card" data-card-index="${index}"><div class="state-card-head"><span class="state-number" style="color:${colors[index]}">${String(index+1).padStart(2,'0')}</span><input class="state-name" value="${escape(state.label)}" aria-label="State ${index+1} name" data-state="${index}" data-field="label" maxlength="64" required>${appMode==='process'&&states.length>1?`<button type="button" class="remove-state" data-remove="${index}" aria-label="Remove ${escape(state.label)}"><svg class="icon"><use href="#i-close"/></svg></button>`:''}</div><div class="state-fields"><div class="field"><label class="field-label" for="dry-${index}">Dry-bulb temperature</label><div class="input-with-unit"><input id="dry-${index}" type="number" value="${state.dry_bulb}" step="any" required data-state="${index}" data-field="dry_bulb"><span>${unit==='SI'?'°C':'°F'}</span></div></div><div class="field"><label for="prop-${index}" class="sr-only">Moisture property for ${escape(state.label)}</label><select id="prop-${index}" class="state-property-select" data-state="${index}" data-field="property">${properties.map(([value,label])=>`<option value="${value}" ${state.property===value?'selected':''}>${label}</option>`).join('')}</select><div class="input-with-unit"><input id="moisture-${index}" type="number" aria-label="${escape(properties.find(p=>p[0]===state.property)[1])} for ${escape(state.label)}" value="${state.value}" step="any" ${state.property==='relative_humidity'?'min="0" max="100"':state.property==='humidity_ratio'?'min="0" max="0.5"':''} required data-property="${state.property}" data-state="${index}" data-field="value"><span>${propertyUnit(state.property)}</span></div></div></div></div>`).join('');
     $('#state-count').textContent=`${states.length} / 12`; $('#add-state').disabled=states.length>=12;
   }
   function atmosphereUnits() {
@@ -27,10 +32,23 @@
     $('#atmosphere-unit').textContent=mode==='pressure'?(unit==='SI'?'kPa':'psi'):(unit==='SI'?'m':'ft');
     $('#flow-unit').textContent=unit==='SI'?'kg/s':'lb/min';
   }
+  function chartOptions() {
+    return {layers:['grid',...$$('[data-chart-layer]').filter(input=>input.checked).map(input=>input.dataset.chartLayer)],show_logo:$('#chart-logo').checked};
+  }
+  async function exportResult() {
+    const source=lastResult;
+    if (!source) return null;
+    const options=chartOptions();
+    if (JSON.stringify(source.chart_options)===JSON.stringify(options)) return source;
+    const endpoint=source.inputs.initial?'/api/simulate':source.inputs.stream_a?'/api/mix':'/api/calculate';
+    const result=await request(endpoint,{...source.inputs,chart_options:options});
+    if(lastResult===source)lastResult=result;
+    return result;
+  }
   function commonRequest() {
-    const body={units:unit,title:$('#preset').value==='custom'?'Air treatment process':$('#preset').selectedOptions[0].textContent};
+    const body={units:unit,chart_options:chartOptions(),title:appMode==='point'?'Air state':$('#preset').value==='custom'?'Air treatment process':$('#preset').selectedOptions[0].textContent};
     body[$('#pressure-mode').value]=Number($('#atmosphere-value').value);
-    if ($('#mass-flow').value.trim()) body.dry_air_mass_flow=Number($('#mass-flow').value);
+    if (appMode==='process' && $('#mass-flow').value.trim()) body.dry_air_mass_flow=Number($('#mass-flow').value);
     return body;
   }
   function stateRequest(state) { return {label:state.label,dry_bulb:Number(state.dry_bulb),[state.property]:Number(state.value)}; }
@@ -75,18 +93,18 @@
     } catch(error) {
       if(id!==requestId)return;
       showError(error.message);status('Check inputs','error');
-      if(!lastResult)$('#chart-view').innerHTML='<div class="chart-empty"><span>Enter valid air states to draw your chart.</span></div>';
+      if(!lastResult)$('#chart-view').innerHTML='<div class="chart-empty"><span>Enter valid air-state inputs.</span></div>';
     } finally {
-      if(id===requestId){document.body.classList.remove('loading');$('#calculate-button').disabled=false;$('#calculate-button span').textContent='Calculate process';$('#chart-view').classList.remove('loading');}
+      if(id===requestId){document.body.classList.remove('loading');$('#calculate-button').disabled=false;$('#calculate-button span').textContent='Calculate';$('#chart-view').classList.remove('loading');}
     }
   }
   function setMetric(selector,value,unitLabel) { $(selector).innerHTML=value==null?'<span class="no-flow">Set flow</span>':`${compact(value)}<small>${escape(unitLabel)}</small>`; }
   function renderResult(result) {
     lastResult=result;
-    $('#mixing-controls').hidden=result.kind!=='mixing'; $('#mixing-fraction').disabled=result.kind!=='mixing';
+    $('#mixing-controls').hidden=appMode!=='process'||result.kind!=='mixing'; $('#mixing-fraction').disabled=appMode!=='process'||result.kind!=='mixing';
     ['Total heat transfer','Sensible heat','Latent heat','Moisture removed'].forEach((label,index)=>$$('.metric-label')[index].textContent=label);
     $$('.metric-note')[1].textContent='Temperature change';$$('.metric-note')[2].textContent='Moisture change';
-    chart?.destroy();chart=window.initChart($('#chart-view'),result);chart.setView(currentView);
+    chart?.destroy();chart=window.initChart($('#chart-view'),result);chart.setView('2d');chart.setLogo($('#chart-logo').checked);
     $$('[data-chart-layer]').forEach(input=>chart.setLayer(input.dataset.chartLayer,input.checked));
     const units=result.units || {}, segments=result.segments || [];
     const hasFlow=result.dry_air_mass_flow!=null;
@@ -107,7 +125,14 @@
     $('#download-svg').disabled=false;$('#download-json').disabled=false;
     $$('.export-action').forEach(button=>button.disabled=false);
     $('#table-note').textContent='Properties per unit of dry air. Heat added is positive; heat removed is negative.';
-    if(result.kind==='mixing') {
+    if(appMode==='point') {
+      const state=result.states[0],isIP=units.system==='IP';
+      ['Dew point','Humidity ratio','Enthalpy','Specific volume'].forEach((label,index)=>$$('.metric-label')[index].textContent=label);
+      setMetric('#metric-total',state.dew_point,units.temperature);setMetric('#metric-sensible',state.humidity_ratio*(isIP?7000:1000),isIP?'gr/lb':'g/kg');setMetric('#metric-latent',state.enthalpy,isIP?'Btu/lb':'kJ/kg');setMetric('#metric-water',state.specific_volume,isIP?'ft³/lb':'m³/kg');
+      ['Saturation temperature','Per unit of dry air','Common SI reference','Per unit of dry air'].forEach((note,index)=>$$('.metric-note')[index].textContent=note);
+      $('#process-steps').hidden=true;
+      $('#table-note').textContent='Properties per unit of dry air. Enthalpy uses the PsychroLib SI reference in both unit systems.';
+    } else if(result.kind==='mixing') {
       const mixed=result.states[2], fractions=result.mixing;
       ['Stream A fraction','Stream B fraction','Mixed dry bulb','Mixed relative humidity'].forEach((label,index)=>$$('.metric-label')[index].textContent=label);
       setMetric('#metric-total',fractions.fraction_a*100,'%');setMetric('#metric-sensible',fractions.fraction_b*100,'%');setMetric('#metric-latent',mixed.dry_bulb,units.temperature);setMetric('#metric-water',mixed.relative_humidity,'%');
@@ -117,6 +142,7 @@
       $('#process-steps').innerHTML=`<div class="process-step"><span><strong>${escape(result.states[0].label)}</strong> + <strong>${escape(result.states[1].label)}</strong> → <strong>Mixed air</strong></span><span>${compact(fractions.fraction_a*100)} / ${compact(fractions.fraction_b*100)}%</span></div>`;
       $('#table-note').textContent='Adiabatic mixing. Fractions are based on dry-air mass; water vapor and enthalpy are conserved.';
     }
+    if(units.system==='IP' && appMode==='process')$('#table-note').textContent+=' IP enthalpy uses the PsychroLib SI reference.';
   }
   function selectState(index) {
     chart?.selectState(index);
@@ -126,11 +152,11 @@
   function download(contents,type,extension) {
     const blob=new Blob([contents],{type});const url=URL.createObjectURL(blob);const anchor=document.createElement('a');anchor.href=url;anchor.download=`BuildVision-Psychrometrics-${lastResult?.calculation_id?.slice(0,8) || 'Process'}.${extension}`;anchor.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
   }
-  function exportedUrl(kind) {
-    const svg=lastResult?.chart_url;
+  function exportedUrl(kind,result=lastResult) {
+    const svg=result?.chart_url;
     if(!svg)return null;
     const base=svg.replace(/\.svg(?:\?.*)?$/,'');
-    return ({png:lastResult.chart_png_hires_url || `${base}.png?scale=3`,pdf:lastResult.report_url || `${base}.pdf`,pptx:lastResult.slides_url || `${base}.pptx`,share:lastResult.interactive_chart_url || base})[kind];
+    return ({png:result.chart_png_hires_url || `${base}.png?scale=3`,pdf:result.report_url || `${base}.pdf`,pptx:result.slides_url || `${base}.pptx`,share:result.interactive_chart_url || base})[kind];
   }
   async function copy(text,success) { try {await navigator.clipboard.writeText(text);notify(success);}catch {notify('Clipboard unavailable. Select and copy the displayed endpoint.');} }
   async function searchLocations(query='') {
@@ -168,27 +194,67 @@
     const mode=$('#pressure-mode').value,atmosphere=Number($('#atmosphere-value').value);
     $('#atmosphere-value').value=roundInput(atmosphere*(mode==='elevation'?(toIP?1/0.3048:0.3048):(toIP?1000/6894.757293168:6894.757293168/1000)));
     if($('#mass-flow').value)$('#mass-flow').value=roundInput(Number($('#mass-flow').value)*(toIP?132.27735731092654:1/132.27735731092654));
-    unit=next;$$('[data-unit]').forEach(button=>button.setAttribute('aria-pressed',String(button.dataset.unit===unit)));atmosphereUnits();renderInputs();renderSource();calculate($('#preset').value==='custom'?null:$('#preset').value);
+    unit=next;$$('[data-unit]').forEach(button=>button.setAttribute('aria-pressed',String(button.dataset.unit===unit)));atmosphereUnits();renderInputs();renderSource();calculate(appMode==='process'&&$('#preset').value!=='custom'?$('#preset').value:null);
   }
-  $('#process-form').addEventListener('submit',event=>{event.preventDefault();calculate($('#preset').value==='custom'?null:$('#preset').value);});
+  function syncPresetTabs() {
+    $$('[data-preset]').forEach(button=>{const active=button.dataset.preset===$('#preset').value;button.setAttribute('aria-selected',String(active));button.tabIndex=active?0:-1;});
+  }
+  function convertSnapshot(snapshot) {
+    if(snapshot.units===unit)return snapshot.states.map(state=>({...state}));
+    const toIP=unit==='IP',convertT=value=>toIP?Number(value)*9/5+32:(Number(value)-32)*5/9;
+    return snapshot.states.map(state=>({...state,dry_bulb:roundInput(convertT(state.dry_bulb)),value:roundInput(['wet_bulb','dew_point'].includes(state.property)?convertT(state.value):state.property==='enthalpy'?Number(state.value)*(toIP?1000/2326:2326/1000):state.value,state.property)}));
+  }
+  function switchMode(nextMode) {
+    if(nextMode===appMode)return;
+    modeSnapshots[appMode]={units:unit,preset:$('#preset').value,states:states.map(state=>({...state}))};
+    appMode=nextMode;
+    const saved=modeSnapshots[nextMode];
+    states=saved?convertSnapshot(saved):[{label:'Air state',dry_bulb:unit==='IP'?75:(75-32)*5/9,property:'relative_humidity',value:50}];
+    $('#preset').value=saved?.preset || 'custom';
+    $$('[data-mode]').forEach(button=>{const active=button.dataset.mode===nextMode;button.setAttribute('aria-selected',String(active));button.tabIndex=active?0:-1;});
+    $('#process-presets').hidden=nextMode!=='process';$('#add-state').hidden=nextMode!=='process';$('.flow-field').hidden=nextMode!=='process';$('#mass-flow').disabled=nextMode!=='process';
+    $('#mixing-controls').hidden=nextMode!=='process'||$('#preset').value!=='mixing';$('#mixing-fraction').disabled=$('#mixing-controls').hidden;
+    syncPresetTabs();renderInputs();
+    calculate(nextMode==='process'&&$('#preset').value!=='custom'?$('#preset').value:null);
+  }
+  function choosePreset(preset) {
+    $('#preset').value=preset;syncPresetTabs();$('#mixing-controls').hidden=preset!=='mixing';$('#mixing-fraction').disabled=preset!=='mixing';
+    if(preset!=='custom')calculate(preset);
+  }
+  function bindTabKeys(container,selector,activate) {
+    container.addEventListener('keydown',event=>{if(!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;const tabs=[...container.querySelectorAll(selector)];const current=tabs.indexOf(document.activeElement);if(current<0)return;event.preventDefault();const index=event.key==='Home'?0:event.key==='End'?tabs.length-1:(current+(event.key==='ArrowRight'?1:-1)+tabs.length)%tabs.length;tabs[index].focus();activate(tabs[index]);});
+  }
+  $$('[data-mode]').forEach(button=>button.addEventListener('click',()=>switchMode(button.dataset.mode)));
+  $$('[data-preset]').forEach(button=>button.addEventListener('click',()=>choosePreset(button.dataset.preset)));
+  bindTabKeys($('.mode-tabs'),'[data-mode]',button=>switchMode(button.dataset.mode));
+  bindTabKeys($('#process-presets'),'[data-preset]',button=>choosePreset(button.dataset.preset));
+  $('#process-form').addEventListener('submit',event=>{event.preventDefault();calculate(appMode==='process'&&$('#preset').value!=='custom'?$('#preset').value:null);});
   $('#state-inputs').addEventListener('input',event=>{const field=event.target.dataset.field,index=Number(event.target.dataset.state);if(!field || field==='property')return;states[index][field]=event.target.value;markStale();});
   $('#state-inputs').addEventListener('change',event=>{if(event.target.dataset.field!=='property')return;const index=Number(event.target.dataset.state),property=event.target.value;states[index].property=property;states[index].value=lastResult?.states[index]?.[property] ?? ({relative_humidity:50,wet_bulb:temp(15),dew_point:temp(10),humidity_ratio:0.008,enthalpy:unit==='SI'?40:17.2})[property];renderInputs();markStale();});
   $('#state-inputs').addEventListener('click',event=>{const remove=event.target.closest('[data-remove]');if(remove){states.splice(Number(remove.dataset.remove),1);renderInputs();markStale();return;}const card=event.target.closest('[data-card-index]');if(card)selectState(Number(card.dataset.cardIndex));});
-  $('#add-state').addEventListener('click',()=>{if(states.length>=12)return;const previous=lastResult?.states[states.length-1];states.push({label:`Air state ${states.length+1}`,dry_bulb:temp(24),property:'humidity_ratio',value:previous?.humidity_ratio || 0.008});renderInputs();markStale();});
-  $('#preset').addEventListener('change',event=>{$('#mixing-controls').hidden=event.target.value!=='mixing';$('#mixing-fraction').disabled=event.target.value!=='mixing';if(event.target.value!=='custom')calculate(event.target.value);});
+  $('#add-state').addEventListener('click',()=>{if(appMode!=='process'||states.length>=12)return;const previous=lastResult?.states[states.length-1];states.push({label:`Air state ${states.length+1}`,dry_bulb:temp(24),property:'humidity_ratio',value:previous?.humidity_ratio || 0.008});renderInputs();markStale();});
+  $('#preset').addEventListener('change',event=>choosePreset(event.target.value));
   $('#mixing-fraction').addEventListener('change',()=>{if($('#preset').value==='mixing')calculate('mixing');});
-  $('#reset-button').addEventListener('click',()=>{$('#preset').value='cooling';$('#pressure-mode').value='elevation';$('#atmosphere-value').value='0';$('#mass-flow').value=unit==='SI'?'1':'132.277357';atmosphereUnits();calculate('cooling');});
+  $('#reset-button').addEventListener('click',()=>{$('#pressure-mode').value='elevation';$('#atmosphere-value').value='0';$('#mass-flow').value=unit==='SI'?'1':'132.277357';atmosphereUnits();if(appMode==='point'){states=[{label:'Air state',dry_bulb:unit==='IP'?75:(75-32)*5/9,property:'relative_humidity',value:50}];renderInputs();calculate();}else{choosePreset('cooling');}});
   $$('[data-unit]').forEach(button=>button.addEventListener('click',()=>switchUnits(button.dataset.unit)));
   $('#pressure-mode').addEventListener('change',()=>{$('#atmosphere-value').value=$('#pressure-mode').value==='elevation'?'0':unit==='SI'?'101.325':'14.695949';atmosphereUnits();markStale();});
   ['#atmosphere-value','#mass-flow'].forEach(selector=>$(selector).addEventListener('input',markStale));
-  $('#download-svg').addEventListener('click',()=>{if(lastResult)download(lastResult.chart_svg,'image/svg+xml;charset=utf-8','svg');});
-  $('#download-json').addEventListener('click',()=>{if(lastResult){const {chart_svg,...data}=lastResult;download(JSON.stringify(data,null,2),'application/json','json');}});
-  $$('.export-action').forEach(button=>button.addEventListener('click',()=>{if(!lastResult)return;const kind=button.dataset.export;const url=exportedUrl(kind);if(kind==='share')copy(url,'Interactive chart link copied.');else if(url)window.open(url,'_blank','noopener');$('.export-menu')?.removeAttribute('open');}));
+  $('#download-svg').addEventListener('click',async()=>{try{const result=await exportResult();if(result)download(result.chart_svg,'image/svg+xml;charset=utf-8','svg');}catch(error){notify(error.message);}});
+  $('#download-json').addEventListener('click',async()=>{try{const result=await exportResult();if(result){const {chart_svg,...data}=result;download(JSON.stringify(data,null,2),'application/json','json');}}catch(error){notify(error.message);}});
+  $$('.export-action').forEach(button=>button.addEventListener('click',async()=>{
+    if(!lastResult)return;
+    const kind=button.dataset.export;
+    const target=kind==='share'?null:window.open('about:blank','_blank');
+    if(target)target.opener=null;
+    try{const result=await exportResult();const url=exportedUrl(kind,result);if(kind==='share')await copy(url,'Interactive chart link copied.');else if(target)target.location.replace(url);else notify('Allow pop-ups to open the export.');}
+    catch(error){target?.close();notify(error.message);}
+    $('.export-menu')?.removeAttribute('open');
+  }));
   $('#chart-view').addEventListener('chart-state-select',event=>selectState(event.detail.index));
   $('#state-table').addEventListener('click',event=>{const row=event.target.closest('[data-result-state]');if(row)selectState(Number(row.dataset.resultState));});
   $('#state-table').addEventListener('keydown',event=>{if(event.key==='Enter' || event.key===' '){const row=event.target.closest('[data-result-state]');if(row){event.preventDefault();selectState(Number(row.dataset.resultState));}}});
-  $$('[data-chart-view]').forEach(button=>button.addEventListener('click',()=>{currentView=button.dataset.chartView;$$('[data-chart-view]').forEach(other=>other.setAttribute('aria-pressed',String(other===button)));chart?.setView(currentView);$('.chart-layers').style.visibility=currentView==='2d'?'visible':'hidden';$('#chart-reset').style.visibility='visible';}));
   $$('[data-chart-layer]').forEach(input=>input.addEventListener('change',()=>chart?.setLayer(input.dataset.chartLayer,input.checked)));
+  $('#chart-logo').addEventListener('change',event=>chart?.setLogo(event.target.checked));
   $('#chart-reset').addEventListener('click',()=>chart?.reset());
   $('#location-details').addEventListener('toggle',()=>{if($('#location-details').open && !$('#location-results').children.length)searchLocations();});
   $('#location-search').addEventListener('input',event=>{clearTimeout(searchTimer);searchTimer=setTimeout(()=>searchLocations(event.target.value),200);});
@@ -198,5 +264,5 @@
   $('#hero-mcp-url').textContent=endpoint;
   $('#hero-copy-endpoint').addEventListener('click',()=>copy(endpoint,'MCP endpoint copied.'));
   import('/brand-three.js').then(module=>module.mountBrandLogo($('#brand-three-logo'))).catch(error=>console.info('Using static BuildVision logo:',error));
-  renderInputs();atmosphereUnits();calculate('cooling');
+  renderInputs();atmosphereUnits();syncPresetTabs();calculate();
 })();
