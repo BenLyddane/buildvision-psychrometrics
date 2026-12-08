@@ -15,6 +15,12 @@
     document.title = `${result.title} | BuildVision Psychrometrics`;
     document.getElementById('shared-pressure').textContent = `${result.pressure.toFixed(2)} ${result.units.pressure} · ${result.units.system} units`;
     controller = window.initChart(container, result);
+    if (result.process_diagrams?.length) {
+      const diagrams = document.createElement('section');
+      diagrams.setAttribute('aria-label', 'Process diagrams and equations');
+      panel.before(diagrams);
+      window.PsychroProcessVisuals?.render(diagrams, result.process_diagrams, {result});
+    }
     const defaults=['grid','rh','enthalpy','wetbulb','volume'];
     const layerInputs = [...panel.querySelectorAll('input[data-layer]')];
     const updateLayerCount = () => {

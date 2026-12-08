@@ -35,3 +35,8 @@
 .process-wheel-property .process-parameter-value{grid-template-columns:minmax(0,1fr) minmax(75px,100px)}
 @media(max-width:740px){.process-step-heading select,.process-parameter-value input,.process-parameter-value select,.process-step-name input{min-height:44px;font-size:16px}.process-editor-actions button,.process-step-heading button{min-height:44px;font-size:12px}.process-parameter-value{grid-template-columns:minmax(0,1fr) 105px}}
 @media(max-width:740px){.process-wheel-type select,.process-wheel-property-name select{min-height:44px;font-size:16px}.process-wheel-exhaust{padding:9px}.process-wheel-property .process-parameter-value{grid-template-columns:minmax(0,1fr) 105px}.process-wheel-property-name>span,.process-wheel-exhaust>p{font-size:11px}}
+.process-efficiency{padding:10px;border:1px solid #dce0f6;border-radius:6px;background:#f8f9ff}
+.process-efficiency>span:first-child{font-weight:600;color:#312c85;font-size:11px}
+.process-efficiency .efficiency-slider-row{display:flex;margin-top:8px}
+.process-efficiency .efficiency-slider-row output{font-size:11px}
+.process-efficiency .efficiency-scale{display:flex;font-weight:400}

@@ -1,0 +1,18 @@
+/* The basis selector and its value replace the former collapsed summary. */
+#workspace-atmosphere.atmosphere-always-visible > summary { display: none; }
+#workspace-atmosphere.atmosphere-always-visible .environment-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  padding-top: 0;
+}
+#workspace-atmosphere.atmosphere-always-visible .field { min-width: 0; }
+#workspace-atmosphere.atmosphere-always-visible .flow-field { grid-column: 1 / -1; }
+#workspace-atmosphere.atmosphere-always-visible .field-label { font-size: 12px; }
+#workspace-atmosphere.atmosphere-always-visible #pressure-mode { width: 100%; }
+#workspace-atmosphere.atmosphere-always-visible .input-with-unit { min-width: 0; }
+#workspace-atmosphere.atmosphere-always-visible .input-with-unit input { min-width: 0; }
+@media (max-width: 800px), (pointer: coarse) {
+  #workspace-atmosphere.atmosphere-always-visible input,
+  #workspace-atmosphere.atmosphere-always-visible select { min-height: 44px; font-size: 16px; }
+}

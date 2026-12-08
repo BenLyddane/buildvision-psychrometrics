@@ -167,7 +167,7 @@
     const id=++requestId;calculationController=new AbortController();const signal=calculationController.signal;
     document.body.classList.add('loading');$('#chart-view').classList.add('loading');status('Calculating','loading');showError('');
     try {
-      let endpoint='/api/calculate',body={...commonRequest(),states:states.map(stateRequest)};
+      let endpoint='/api/calculate',body={...commonRequest(),states:states.map(stateRequest)},loadedPreset=null;
       if(preset==='mixing' && window.PsychroMixing?.prepareRequest){
         endpoint='/api/mix';body=await window.PsychroMixing.prepareRequest(getSnapshot(),signal);
       } else if (preset==='mixing') {
@@ -183,6 +183,7 @@
         if(!$('#mass-flow').value.trim())delete body.dry_air_mass_flow;
         if(definition.mode==='mixing')body.fraction_a=Number(readInput('#mixing-fraction'))/100;
         if(id!==requestId)return;
+        loadedPreset=preset;
       }
       if(activeRecipe){endpoint=activeRecipe.endpoint;body={...clone(activeRecipe.inputs),...commonRequest()};if($('#pressure-mode').value==='elevation')delete body.pressure;else delete body.elevation;if(!$('#mass-flow').value.trim())delete body.dry_air_mass_flow;}
       if(appMode==='process'&&endpoint!=='/api/mix'&&window.PsychroFlow?.prepareRequest)body=await window.PsychroFlow.prepareRequest(body,endpoint,signal);
@@ -206,6 +207,7 @@
       }
       renderResult(result);document.body.classList.remove('results-stale');status('Calculated','ready');
       emit('result',{result,snapshot:getSnapshot()});emit('change',{snapshot:getSnapshot()});
+      if(loadedPreset&&id===requestId)emit('preset-loaded',{preset:loadedPreset,result,snapshot:getSnapshot()});
     } catch(error) {
       if(id!==requestId)return;
       if(preset==='mixing')window.PsychroMixing?.reportError?.(error);
@@ -241,6 +243,9 @@
     $('#process-steps').innerHTML=segments.map((segment,index)=>`<div class="process-step"><span><strong>${escape(result.states[index]?.label || segment.from)}</strong> → <strong>${escape(result.states[index+1]?.label || segment.to)}</strong></span><span>${compact(segment.total_load || 0)} ${escape(units.load)}</span></div>`).join('');
     $('#download-svg').disabled=false;$('#download-json').disabled=false;$('#download-point-json').disabled=false;
     $$('.export-action').forEach(button=>button.disabled=false);
+    $$('[data-export="process-svg"], [data-export="process-png"]').forEach(button=>{
+      button.hidden=!result.process_diagrams?.length;button.disabled=button.hidden;
+    });
     $('#table-note').textContent='Properties per unit of dry air. Heat added is positive; heat removed is negative.';
     if(appMode==='point') {
       const state=result.states[0],isIP=units.system==='IP';
@@ -298,7 +303,7 @@
     const svg=result?.chart_url;
     if(!svg)return null;
     const base=svg.replace(/\.svg(?:\?.*)?$/,'');
-    return ({png:result.chart_png_hires_url || `${base}.png?scale=3`,pdf:result.report_url || `${base}.pdf`,pptx:result.slides_url || `${base}.pptx`,share:result.interactive_chart_url || base})[kind];
+    return ({png:result.chart_png_hires_url || `${base}.png?scale=3`,pdf:result.report_url || `${base}.pdf`,pptx:result.slides_url || `${base}.pptx`,share:result.interactive_chart_url || base,'process-svg':result.process_diagram_url,'process-png':result.process_diagram_png_url})[kind];
   }
   async function copy(text,success) { try {await navigator.clipboard.writeText(text);notify(success);}catch {notify('Clipboard unavailable. Select and copy the displayed endpoint.');} }
   async function searchLocations(query='') {

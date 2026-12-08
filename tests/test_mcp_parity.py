@@ -35,6 +35,15 @@ def structured(result):
     return result.structuredContent if isinstance(result, CallToolResult) else result[1]
 
 
+def without_svg(result):
+    """MCP returns structured processes plus images, without duplicate SVG markup."""
+    result = {key: value for key, value in result.items() if key != "process_diagram_svg"}
+    if "process_diagrams" in result:
+        result["process_diagrams"] = [{key: value for key, value in diagram.items() if key != "svg"}
+                                       for diagram in result["process_diagrams"]]
+    return result
+
+
 def test_feature_catalog_and_read_only_annotations():
     tools = {item.name: item for item in asyncio.run(mcp.list_tools())}
     assert {"calculate_state", "calculate_process", "simulate_process", "mix_air",
@@ -107,7 +116,7 @@ def test_equation_catalog_exact_filters_and_search():
 def test_every_equation_calculator_matches_shared_evaluator(calculator):
     request = {"calculator_id": calculator["id"], "inputs": {field["key"]: field["default"] for field in calculator["inputs"]}}
     actual = structured(call("calculate_equation", request=request))
-    assert actual == calculate_equation(request)
+    assert actual == without_svg(calculate_equation(request))
     assert actual == structured(call("calculate_equation", request=request))
     assert actual["method"] == calculator["method"]
     assert actual["approximate"] == calculator["approximate"]
@@ -167,7 +176,7 @@ def test_equation_output_units_preserve_calculation_through_mcp():
     payload = {"calculator_id": "hvac-sensible-cfm", "inputs": {"cfm": 1000, "delta_temperature": 20},
                "output_units": {"heat_btuh": "kW"}}
     result = structured(call("calculate_equation", request=payload))
-    assert result == calculate_equation(payload)
+    assert result == without_svg(calculate_equation(payload))
     output = next(item for item in result["results"] if item["key"] == "heat_btuh")
     assert output["unit"] == "kW"
     assert output["value"] == pytest.approx(6.3596417, rel=1e-6)

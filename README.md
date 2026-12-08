@@ -37,6 +37,7 @@ Client configuration formats vary. The server implements the official MCP SDK's 
 | `calculate_equation` | Execute a documented equation with independently selected input units |
 | `convert_equation_inputs` | Convert input values and limits between supported field units |
 | `export_calculation` | SVG, PNG, PDF, PPTX, JSON and interactive chart exports |
+| `export_equation` | Physical process-equation diagrams as SVG or PNG |
 
 Calculation tools return an image and URLs for an interactive chart, SVG, high-resolution PNG, PDF report, and PowerPoint slides. Set `include_image: false` for smaller text-only tool responses. Chart links encode validated inputs, so they work without saving a session or writing to a database. Shared URLs are public and contain the inputs.
 
@@ -73,6 +74,12 @@ All outputs include assumptions and units. Specified-state and coil chart connec
 
 ## Heat-recovery wheels
 
+Process calculations include equipment schematics with the calculated inlet and outlet states, transfer rates, and substituted equations. Recovery wheels show two counterflow airstreams around a circular rotor with all four conditions. Heating and cooling coils, evaporative media, humidifiers, and air mixing have their own process diagrams. Wheel efficiency controls adjust sensible and latent operating effectiveness independently and recalculate automatically.
+
+REST results expose `process_diagrams` (streams, metrics, equations, and SVG), `process_diagram_svg`, `process_diagram_url`, and `process_diagram_png_url`. The workspace and shared charts display those same schematics. PDF reports and PowerPoint exports include a dedicated page or slide for each process. MCP calculation tools include the process image alongside the psychrometric chart; `include_image: false` retains structured results without images. Use `export_calculation` with `visual: "process"` and `format: "svg"` or `"png"` for standalone equipment diagrams. Multi-step PNGs are capped at approximately 24 million pixels.
+
+Process equation calculators also return diagrams. Set `diagram_units` to `"SI"` or `"IP"` to choose their display units without changing numerical results or independent input/output unit choices. `POST /api/equations/export?format=svg` (or `format=png&scale=3`) accepts the same validated calculator request. MCP clients can use `export_equation` to retrieve the corresponding diagram file.
+
 Choose Dry Wheel or Enthalpy Wheel in Process, or use Wheel beside any calculated state to start or extend a supply-air process. Both entering streams accept any two independent air properties. The exhaust inlet and outlet are reported separately from the supply chain, including all eight properties and signed heat and vapor transfer. Wheel controls, unit changes, saved setups, charts and exports retain the exhaust conditions.
 
 The `dry-wheel` and `enthalpy-wheel` equation calculators accept actual supply and exhaust volume flow with independent unit choices. They derive dry-air mass flow from each inlet specific volume. The process step instead accepts `exhaust_flow_ratio`, the exhaust/supply **dry-air mass ratio**, not a CFM ratio. A supplied process airflow determines transfer rates; without it, both outlet states still calculate.
@@ -95,7 +102,11 @@ Common HVAC shortcuts expose `solve_for_options`. Supply `solve_for` and the inp
 
 Practical HVAC shortcuts such as `1.085 × CFM × ΔT` are labeled approximations with their assumed density and heat capacity. Use the actual-state airflow load calculator when pressure, temperature and moisture are known. Property formulas state their native unit basis explicitly. Selected inputs are converted before physical validation and calculation. Absolute-temperature and temperature-difference conversions use distinct rules. Website inputs recalculate automatically after edits.
 
+The Common tab also includes water heat (`500 × GPM × ΔT`), water tonnage (`GPM × ΔT / 24`), and liquid heat with supplied density and specific heat (`60 × ρ × cp × GPM × ΔT`). All three calculators can solve for any variable in their formula when the others are supplied, including density and specific heat for the liquid calculator. Defaults use 24 US GPM and a 10°F rise, which yield 120,000 Btu/h or 10 tons with the fixed 500 coefficient. The liquid calculator defaults to water properties of 8.33 lb/US gal and 1 Btu/(lb·°F). GPM means US gallons per minute, and the displayed formulas use Fahrenheit temperature differences. The fixed 500 coefficient assumes liquid water; use the fluid-properties calculator with appropriate density and specific heat for glycol mixtures. These are sensible heat estimates without a phase change. Water and liquid loads use leaving minus entering temperature, so positive values add heat to the liquid and negative values remove it.
+
 Equation results list `native_value`, `native_unit`, allowed `units`, and `unit_conversions`. Supply `output_units` keyed by result name to choose output units through REST or MCP, or use each result's unit selector on the website. Changing a displayed result unit preserves the underlying calculation.
+
+Website conversion calculators default to a different unit from the supplied input: Fahrenheit opens with Celsius results, and Celsius opens with Fahrenheit results. Conversion formulas and copied calculations follow the selected units. Result metadata identifies each conversion's source with `conversion_input` and alternate-unit copies with `equivalent_to`, so SI/IP presets preserve useful alternate representations without merging distinct physical results. Ordinary calculators use the selected unit system for their primary results. Equation inputs retain their entered precision, and small nonzero results remain visible.
 
 ## Location data
 

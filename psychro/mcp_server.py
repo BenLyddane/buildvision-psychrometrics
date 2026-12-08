@@ -1,6 +1,7 @@
 """Public, read-only MCP tools using the official MCP Python SDK."""
 
 import base64
+import hashlib
 import json
 import os
 from typing import Annotated, Any, Literal
@@ -28,7 +29,7 @@ from psychro.equation_calculators import (
     calculate_equation as evaluate_equation,
     convert_equation_inputs as convert_inputs,
 )
-from psychro.service import MODELS, Mode, execute, render_png
+from psychro.service import MODELS, Mode, execute, png_geometry, render_png
 from psychro.exports import render_report, render_slides
 from psychro.presets import list_presets as available_presets, get_preset
 from psychro.methodology import DEFINITIONS, EQUATIONS, METHODOLOGY
@@ -48,6 +49,7 @@ Use simulate_process for sensible, cooling-coil, evaporative, isothermal humidif
 Wheel steps accept wheel_type='dry' or 'enthalpy', exhaust with two independent properties, sensible_effectiveness,
 and exhaust_flow_ratio on a dry-air mass basis (default 1). Enthalpy wheels also require latent_effectiveness.
 Effectiveness values are fractions from 0 to 1. Wheel exhaust inlet/outlet states and signed transfers are in segments[].wheel.
+Wheel efficiency means operating sensible effectiveness and, for enthalpy wheels, separate latent effectiveness.
 Use mix_air for two streams with a dry-air mass fraction. Inspect returned assumptions and units.
 Use list_presets then get_preset for explicit example inputs in either unit system. Replace examples with project inputs.
 Use explain_parameter for chart reading help and get_equations for the equations, conventions and sources.
@@ -62,7 +64,11 @@ The chart uses dry-bulb temperature and humidity ratio as linear coordinates at 
 Optional chart_options.layers selects rh, enthalpy, wetbulb, volume, density, dewpoint and grid guides.
 Set chart_options.show_logo=false to hide the logo on the chart; report and slide headers retain BuildVision branding.
 Display the returned PNG image and include interactive_chart_url so users can explore the psychrometric chart.
+Process tools also return an equipment diagram PNG, structured process_diagrams and process diagram download URLs.
+Show the process diagram to explain the air streams and equations. include_image=false omits all image content.
 Use export_calculation for SVG, high-resolution PNG (scale=3), PDF reports, PowerPoint slides, JSON or interactive links.
+Set visual='process' with SVG or PNG to export equipment diagrams. PDF and PPTX always include them when applicable.
+Use export_equation for SVG or PNG diagrams from a process equation calculator.
 Exports use the same validated inputs and chart options as calculations, with the BV logo shown by default.
 Export links are returned by default; request include_file=true only when the actual file content is needed.
 Chart and export URLs are reproducible, self-contained public links. Inputs are encoded in links; no saved user accounts.
@@ -92,14 +98,27 @@ def origin(ctx: Context) -> str:
 def tool_result(mode, inputs, ctx, include_image):
     result = execute(mode, inputs, origin(ctx))
     svg = result.pop("chart_svg")
+    process_svg = result.get("process_diagram_svg")
     # Chart geometry remains available in the public chart JSON. Keeping it out
     # of model context makes tool results concise without losing any properties.
     for key in ("chart_grid_si", "chart_points_si", "chart_paths_si"):
         result.pop(key, None)
+    result = _compact_visuals(result)
     content = [TextContent(type="text", text=json.dumps(result, ensure_ascii=False, allow_nan=False))]
     if include_image:
+        if process_svg:
+            content.append(ImageContent(type="image", mimeType="image/png", data=base64.b64encode(render_png(process_svg)).decode()))
         content.append(ImageContent(type="image", mimeType="image/png", data=base64.b64encode(render_png(svg)).decode()))
     return CallToolResult(content=content, structuredContent=result)
+
+
+def _compact_visuals(result):
+    """Keep equations and stream values in context without duplicating SVG markup."""
+    compact = {key: value for key, value in result.items() if key != "process_diagram_svg"}
+    if "process_diagrams" in compact:
+        compact["process_diagrams"] = [{key: value for key, value in diagram.items() if key != "svg"}
+                                       for diagram in compact["process_diagrams"]]
+    return compact
 
 
 @mcp.tool(name="calculate_state", annotations=READ_ONLY)
@@ -192,7 +211,7 @@ def equations_tool(query: Annotated[str, Field(max_length=120)] = "", equation_i
 
 
 @mcp.tool(name="calculate_equation", annotations=READ_ONLY)
-def equation_calculation_tool(request: EquationCalculationRequest) -> dict[str, Any]:
+def equation_calculation_tool(request: EquationCalculationRequest, include_image: bool = True) -> CallToolResult:
     """Run an executable equation calculator from get_equations using its calculator_id and exact numeric input keys.
 
     Each input field declares its native unit and allowed units. Optional request.input_units maps input keys to
@@ -207,9 +226,18 @@ def equation_calculation_tool(request: EquationCalculationRequest) -> dict[str, 
     Returns results with units, original and normalized inputs, formula, substitution, assumptions and sources.
     Preserve those flags: standard-air HVAC shortcuts (1.085 × CFM × delta-T, 4.5 × CFM × delta-h, and
     0.68 × CFM × delta-grains/lb) are approximations. Actual-state CFM loads use the supplied inlet conditions.
-    For complete states, process charts and reports, use the state/process/mixing tools and export_calculation.
+    Process calculators include physical equipment diagrams, stream properties and substituted equations.
+    A diagram PNG is returned by default when available; include_image=false returns text and structured data only.
+    Use export_equation for SVG or high-resolution PNG diagrams. For process charts and reports, use
+    the state/process/mixing tools and export_calculation.
     """
-    return evaluate_equation(request)
+    evaluated = evaluate_equation(request)
+    result = _compact_visuals(evaluated)
+    content = [TextContent(type="text", text=json.dumps(result, ensure_ascii=False, allow_nan=False))]
+    if include_image and evaluated.get("process_diagram_svg"):
+        content.append(ImageContent(type="image", mimeType="image/png",
+                                    data=base64.b64encode(render_png(evaluated["process_diagram_svg"])).decode()))
+    return CallToolResult(content=content, structuredContent=result)
 
 
 @mcp.tool(name="convert_equation_inputs", annotations=READ_ONLY)
@@ -247,6 +275,7 @@ def export_tool(
     scale: Annotated[int, Field(ge=1, le=3, strict=True)] = 3,
     include_file: bool = False,
     chart_options: ChartOptions | None = None,
+    visual: Literal["chart", "process"] = "chart",
 ) -> CallToolResult:
     """Export a calculation as a branded SVG, PNG, PDF report, PowerPoint slides, full JSON, or interactive chart link.
 
@@ -259,20 +288,28 @@ def export_tool(
     scale=1-3 applies only to PNG; 3 gives the highest resolution. SVG is resolution-independent.
     Returns a shareable download URL and metadata. include_file=true also embeds actual export content
     (PNG image or file resource); omit it to keep model context small. Interactive charts use URLs only.
+    visual='process' exports physical equipment diagrams with calculated inlet/outlet conditions and equations,
+    and is supported for SVG/PNG. A process with at least two states or a mixing calculation is required.
+    PDF/PPTX always include both the chart and process diagrams when applicable.
     """
     if format == "interactive" and include_file:
         raise ValueError("Interactive charts are shared by URL. Use include_file=false, or select a file format.")
+    if visual == "process" and format not in ("svg", "png"):
+        raise ValueError("visual='process' supports SVG and PNG. PDF and PPTX already include process diagrams.")
     inputs = MODELS[mode].model_validate(request)
     if chart_options is not None:
         inputs = inputs.model_copy(update={"chart_options": chart_options})
     result = execute(mode, inputs, origin(ctx))
-    svg = result["chart_svg"]
+    svg = result.get("process_diagram_svg") if visual == "process" else result["chart_svg"]
+    if not svg:
+        raise ValueError("This calculation has no process diagram. Supply a process or mixing calculation.")
     chart_url = result["interactive_chart_url"]
-    url = chart_url if format == "interactive" else f"{chart_url}.{format}"
+    url = chart_url if format == "interactive" else f"{chart_url}{'.process' if visual == 'process' else ''}.{format}"
     if format == "png":
         url += f"?scale={scale}"
     metadata = {
         "format": format,
+        "visual": visual,
         "mime_type": EXPORT_MIME_TYPES[format],
         "url": url,
         "interactive_chart_url": chart_url,
@@ -283,9 +320,8 @@ def export_tool(
     }
     if format in ("png", "svg"):
         root = ElementTree.fromstring(svg)
-        multiplier = scale if format == "png" else 1
-        metadata.update(width=round(float(root.attrib["width"]) * multiplier),
-                        height=round(float(root.attrib["height"]) * multiplier))
+        width, height = png_geometry(svg, scale)[1:] if format == "png" else (round(float(root.attrib["width"])), round(float(root.attrib["height"])))
+        metadata.update(width=width, height=height)
     file_content = None
     if include_file:
         uri = url if url.startswith(("https://", "http://")) else f"psychro://calculation/{result['calculation_id']}/{format}"
@@ -302,6 +338,42 @@ def export_tool(
     content = [TextContent(type="text", text=json.dumps(metadata, ensure_ascii=False, allow_nan=False))]
     if file_content is not None:
         content.append(file_content)
+    return CallToolResult(content=content, structuredContent=metadata)
+
+
+@mcp.tool(name="export_equation", annotations=READ_ONLY)
+def export_equation_tool(
+    request: EquationCalculationRequest,
+    format: Literal["svg", "png"] = "png",
+    scale: Annotated[int, Field(ge=1, le=3, strict=True)] = 3,
+) -> CallToolResult:
+    """Export a process equation calculator's physical equipment diagram as SVG or high-resolution PNG.
+
+    Supply the same request as calculate_equation, including selected input and output units. Supports
+    calculators that return process_diagrams, such as recovery wheels, coils, mixing, evaporation and
+    humidification. Returns the actual image or SVG file resource together with equations and stream data.
+    scale=1-3 controls PNG resolution only. Calculators without a physical process diagram are rejected.
+    """
+    result = evaluate_equation(request)
+    svg = result.get("process_diagram_svg")
+    if not svg:
+        raise ValueError("This calculator has no physical process diagram. Choose a process equation calculator.")
+    digest = hashlib.sha256(svg.encode()).hexdigest()
+    root = ElementTree.fromstring(svg)
+    width, height = png_geometry(svg, scale)[1:] if format == "png" else (round(float(root.attrib["width"])), round(float(root.attrib["height"])))
+    data = render_png(svg, scale) if format == "png" else svg.encode()
+    metadata = {
+        "calculator_id": result["calculator_id"], "format": format,
+        "mime_type": EXPORT_MIME_TYPES[format], "calculation_id": digest,
+        "width": width, "height": height, "byte_size": len(data),
+        "process_diagrams": _compact_visuals(result)["process_diagrams"],
+    }
+    content = [TextContent(type="text", text=json.dumps(metadata, ensure_ascii=False, allow_nan=False))]
+    if format == "png":
+        content.append(ImageContent(type="image", mimeType="image/png", data=base64.b64encode(data).decode()))
+    else:
+        content.append(EmbeddedResource(type="resource", resource=TextResourceContents(
+            uri=f"psychro://equation/{digest}/process.svg", mimeType=EXPORT_MIME_TYPES[format], text=svg)))
     return CallToolResult(content=content, structuredContent=metadata)
 
 
@@ -334,6 +406,7 @@ def capabilities() -> str:
             "chart_help": ["explain_parameter"],
             "equations": ["get_equations", "calculate_equation", "convert_equation_inputs"],
             "chart_report_and_slide_exports": ["export_calculation"],
+            "physical_process_equations": ["calculate_equation", "simulate_process", "mix_air", "export_equation", "export_calculation"],
         },
         "units": {
             "calculation_default": "SI", "website_default": "IP",
@@ -349,6 +422,8 @@ def capabilities() -> str:
         "chart_options": ChartOptions.model_json_schema(),
         "exports": {"formats": EXPORT_MIME_TYPES, "default_format": "png", "default_png_scale": 3,
                     "png_scale_range": [1, 3], "include_file_default": False,
+                    "visuals": ["chart", "process"], "process_visual_formats": ["svg", "png"],
+                    "process_equation_export_tool": "export_equation",
                     "interactive": "URL only", "logo": "Optional chart logo; report and slide headers retain BuildVision branding"},
         "limits": {"specified_states": 12, "process_steps": 11, "request_bytes": 65536},
         "resources": ["psychro://methodology", "psychro://presets", "psychro://climate-database"],

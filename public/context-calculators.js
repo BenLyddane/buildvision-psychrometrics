@@ -67,10 +67,15 @@
         target.focus?.({preventScroll:true});
       }
     }
+    function setReference(active,{scroll=false}={}){
+      const reference=content.querySelector('.equation-reference-detail');
+      drawer.classList.toggle('show-calculator-reference',active);
+      header.querySelector('[data-context-reference]').setAttribute('aria-pressed',String(active));
+      if(reference){reference.open=active;if(active&&scroll)reference.scrollIntoView({block:'nearest'});}
+    }
     function showLibrary({focus=true}={}){
       comparison.hidden=true;if(explorerPanel)explorerPanel.hidden=false;
-      drawer.classList.remove('context-calculator-focused','show-calculator-reference');
-      header.querySelector('[data-context-reference]').setAttribute('aria-pressed','false');
+      drawer.classList.remove('context-calculator-focused');setReference(false);
       title.textContent=api.getActiveTab()==='equations'?'Equations':'Calculators';note.textContent='Choose a calculator or search by what you need to solve.';
       contextSignature=null;contextOptions=null;refresh.hidden=true;reveal();
       if(focus)explorer()?.focusSearch();
@@ -138,8 +143,7 @@
       try{explorer().open(id,{...prepared,system:prepared.system||api.getSnapshot().units});}
       finally{opening=false;}
       comparison.hidden=true;if(explorerPanel)explorerPanel.hidden=false;
-      drawer.classList.toggle('context-calculator-focused',!standalone);drawer.classList.remove('show-calculator-reference');
-      header.querySelector('[data-context-reference]').setAttribute('aria-pressed','false');
+      drawer.classList.toggle('context-calculator-focused',!standalone);setReference(false);
       title.textContent=standalone?'Equations':'Calculator';note.textContent=standalone?'Choose a calculator or search by what you need to solve.':String(prepared.context||'Inputs copied into this calculator. Changes here do not modify the chart.');
       reveal();content.scrollTop=0;
       const firstInput=content.querySelector('[data-input-key]');firstInput?.focus({preventScroll:true});
@@ -172,7 +176,12 @@
       document.dispatchEvent(new CustomEvent('psychro-open-equations'));
       document.getElementById('equations-tab')?.focus({preventScroll:true});
     });
-    header.querySelector('[data-context-reference]').addEventListener('click',event=>{const active=drawer.classList.toggle('show-calculator-reference');event.currentTarget.setAttribute('aria-pressed',String(active));if(active)content.querySelector('.equation-reference-detail')?.scrollIntoView({block:'nearest'});});
+    header.querySelector('[data-context-reference]').addEventListener('click',()=>setReference(!content.querySelector('.equation-reference-detail')?.open,{scroll:true}));
+    content.addEventListener('toggle',event=>{
+      if(event.target!==content.querySelector('.equation-reference-detail'))return;
+      drawer.classList.toggle('show-calculator-reference',event.target.open);
+      header.querySelector('[data-context-reference]').setAttribute('aria-pressed',String(event.target.open));
+    },true);
     // Let Escape close the local tool first, before the outer fullscreen handler.
     window.addEventListener('keydown',event=>{if(event.key==='Escape'&&api.getActiveTab()!=='equations'&&!drawer.hidden&&drawer.contains(event.target)){event.preventDefault();event.stopImmediatePropagation();close();}},true);
     panel.addEventListener('click',event=>{
@@ -184,13 +193,15 @@
       const entry=entries().find(item=>match[1]==='calculator'?item.id===match[2]:item.equation_id===match[2]);if(!entry)return;
       event.preventDefault();event.stopPropagation();
       open(entry.id).then(()=>{
-        drawer.classList.add('show-calculator-reference');header.querySelector('[data-context-reference]').setAttribute('aria-pressed','true');
-        if(match[1]==='equation')content.querySelector('.equation-reference-detail')?.scrollIntoView({block:'nearest'});
+        setReference(true,{scroll:match[1]==='equation'});
       }).catch(error=>api.notify(error.message));
     },true);
     document.addEventListener('psychro:calculator-selected',event=>{
       if(opening)return;
-      if(drawer.hidden&&location.hash.startsWith('#equation-')){reveal();drawer.classList.add('context-calculator-focused','show-calculator-reference');}
+      if(location.hash.startsWith('#equation-')){
+        if(drawer.hidden){reveal();drawer.classList.add('context-calculator-focused');}
+        setReference(true);
+      }
       if(!drawer.hidden){comparison.hidden=true;if(explorerPanel)explorerPanel.hidden=false;contextSignature=null;contextOptions=null;refresh.hidden=true;note.textContent='Calculator inputs are independent of the chart.';}
     });
     document.addEventListener('psychro:result',rebuildStates);

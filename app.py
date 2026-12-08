@@ -4,7 +4,7 @@ import contextlib
 import logging
 import os
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
@@ -95,6 +95,19 @@ def equation_calculation(payload: EquationCalculationRequest):
     return calculate_equation(payload)
 
 
+@app.post("/api/equations/export")
+def equation_visual_export(payload: EquationCalculationRequest,
+                           format: Literal["svg", "png"] = "svg",
+                           scale: Annotated[int, Query(ge=1, le=3)] = 1):
+    result = calculate_equation(payload)
+    svg = result.get("process_diagram_svg")
+    if not svg:
+        raise HTTPException(422, "This calculator has no physical process diagram. Choose a process calculator.")
+    content = render_png(svg, scale) if format == "png" else svg
+    return Response(content, media_type="image/png" if format == "png" else "image/svg+xml",
+                    headers={"Content-Disposition": f'attachment; filename="BuildVision-{payload.calculator_id}.{format}"'})
+
+
 @app.post("/api/equations/convert-inputs")
 def equation_input_conversion(payload: EquationInputConversionRequest):
     return convert_equation_inputs(**payload.model_dump())
@@ -132,6 +145,25 @@ def mix(payload: MixingRequest, request: Request):
 def chart(payload: CalculationRequest):
     result = execute("states", payload)
     return Response(result["chart_svg"], media_type="image/svg+xml", headers={"X-Content-Type-Options": "nosniff"})
+
+
+@app.get("/charts/{token}.process.svg", include_in_schema=False)
+def svg_process_diagram(token: str):
+    mode, payload = decode_chart(token)
+    svg = execute(mode, payload).get("process_diagram_svg")
+    if not svg:
+        raise HTTPException(422, "A single air state has no process diagram.")
+    return Response(svg, media_type="image/svg+xml",
+                    headers={"Cache-Control": "public, max-age=86400", "X-Content-Type-Options": "nosniff"})
+
+
+@app.get("/charts/{token}.process.png", include_in_schema=False)
+def png_process_diagram(token: str, scale: Annotated[int, Query(ge=1, le=3)] = 1):
+    mode, payload = decode_chart(token)
+    svg = execute(mode, payload).get("process_diagram_svg")
+    if not svg:
+        raise HTTPException(422, "A single air state has no process diagram.")
+    return Response(render_png(svg, scale), media_type="image/png", headers={"Cache-Control": "public, max-age=86400"})
 
 
 @app.get("/charts/{token}.svg", include_in_schema=False)

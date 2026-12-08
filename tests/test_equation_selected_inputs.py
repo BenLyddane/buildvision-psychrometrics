@@ -74,6 +74,52 @@ def test_temperature_difference_inverse_uses_no_absolute_offset():
                                  "output_units": {"delta_temperature": "°C"}})
     assert values(result)["delta_temperature"] == pytest.approx(-10)
     assert result["results"][0]["native_value"] == -18
+    assert result["substitution"] == "ΔT = (-19530 Btu/h) / (1.085 × (1000 ft³/min)) = -18 °F"
+
+
+@pytest.mark.parametrize("calculator_id,target,inputs,expected", [
+    ("hvac-sensible-cfm", "cfm", {"heat_btuh": -21700, "delta_temperature": -20},
+     "CFM = (-21700 Btu/h) / (1.085 × (-20 °F)) = 1000 ft³/min"),
+    ("hvac-sensible-cfm", "delta_temperature", {"heat_btuh": -21700, "cfm": 1000},
+     "ΔT = (-21700 Btu/h) / (1.085 × (1000 ft³/min)) = -20 °F"),
+    ("hvac-total-cfm", "cfm", {"heat_btuh": -45000, "delta_enthalpy": -10},
+     "CFM = (-45000 Btu/h) / (4.5 × (-10 Btu/lb dry air)) = 1000 ft³/min"),
+    ("hvac-total-cfm", "delta_enthalpy", {"heat_btuh": -45000, "cfm": 1000},
+     "Δh = (-45000 Btu/h) / (4.5 × (1000 ft³/min)) = -10 Btu/lb dry air"),
+    ("hvac-latent-cfm", "cfm", {"heat_btuh": -13600, "delta_grains": -20},
+     "CFM = (-13600 Btu/h) / (0.68 × (-20 grains/lb dry air)) = 1000 ft³/min"),
+    ("hvac-latent-cfm", "delta_grains", {"heat_btuh": -13600, "cfm": 1000},
+     "Δgrains = (-13600 Btu/h) / (0.68 × (1000 ft³/min)) = -20 grains/lb dry air"),
+    ("hvac-moisture-cfm", "cfm", {"net_moisture_lbh": -9, "delta_grains": -14},
+     "CFM = (-9 lb/h) / ((4.5 / 7000) × (-14 grains/lb dry air)) = 1000 ft³/min"),
+    ("hvac-moisture-cfm", "delta_grains", {"net_moisture_lbh": -9, "cfm": 1000},
+     "Δgrains = (-9 lb/h) / ((4.5 / 7000) × (1000 ft³/min)) = -14 grains/lb dry air"),
+])
+def test_inverse_displays_completed_arithmetic_with_native_units(calculator_id, target, inputs, expected):
+    result = calculate_equation({"calculator_id": calculator_id, "solve_for": target, "inputs": inputs})
+    assert result["substitution"] == expected
+    if calculator_id == "hvac-moisture-cfm":
+        assert "(4.5 / 7000)" in result["formula"]
+
+
+def test_inverse_numeric_equation_normalizes_mixed_input_units():
+    native = {"heat_btuh": -21700, "delta_temperature": -20}
+    converted = convert_equation_inputs("hvac-sensible-cfm", native, solve_for="cfm",
+                                       target_units={"heat_btuh": "kW", "delta_temperature": "°C"})
+    result = calculate_equation({"calculator_id": "hvac-sensible-cfm", "solve_for": "cfm",
+                                 "inputs": converted["inputs"], "input_units": converted["input_units"],
+                                 "output_units": {"cfm": "m³/s"}})
+    assert result["substitution"] == "CFM = (-21700 Btu/h) / (1.085 × (-20 °F)) = 1000 ft³/min"
+    assert result["results"][0]["unit"] == "m³/s"
+
+
+@pytest.mark.parametrize("calculator_id,difference", [
+    ("hvac-sensible-cfm", "delta_temperature"), ("hvac-total-cfm", "delta_enthalpy"),
+    ("hvac-latent-cfm", "delta_grains"), ("hvac-moisture-cfm", "delta_grains"),
+])
+def test_forward_shortcuts_parenthesize_negative_operands(calculator_id, difference):
+    result = calculate_equation({"calculator_id": calculator_id, "inputs": {"cfm": 1000, difference: -20}})
+    assert "× (-20)" in result["substitution"]
 
 
 @pytest.mark.parametrize("inputs,target", [

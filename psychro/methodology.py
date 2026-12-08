@@ -26,7 +26,9 @@ EQUATIONS = [
 ]
 
 
-def variable(symbol, description, unit):
+def variable(symbol, description, unit, *, air_context=True):
+    if not air_context:
+        return {"symbol": symbol, "description": description, "unit": unit, "explanation": description}
     parameter = None
     if symbol in ("T", "T₁, T₂", "Tmix"):
         parameter = "dry_bulb"
@@ -245,16 +247,31 @@ _shortcut_outputs = {
     "hvac-total": [variable("Qtotal", "Total air-stream heat-transfer rate. Positive adds energy and negative removes it.", "Btu/h")],
     "hvac-latent": [variable("Qlatent", "Approximate latent heat-transfer rate associated with the humidity-ratio change.", "Btu/h")],
     "hvac-moisture": [variable("ṁwater", "Net water-vapor addition rate. Negative values mean moisture removal.", "lb/h")],
+    "hvac-water": [variable("Q", "Heat-transfer rate into the liquid water. Positive adds heat and negative removes heat.", "Btu/h", air_context=False)],
+    "hvac-water-tons": [variable("tons", "Signed water heat-rate equivalent, using 12,000 Btu/h per refrigeration ton. This is not an equipment rating.", "refrigeration tons", air_context=False)],
+    "hydronic-fluid-heat": [variable("Q", "Sensible heat-transfer rate into the liquid using the supplied density and specific heat.", "Btu/h", air_context=False)],
+}
+_water_references = {
+    "hvac-water": ["Q = 500 × GPM × ΔT", "GPM = Q / (500 × ΔT)", "ΔT = Q / (500 × GPM)"],
+    "hvac-water-tons": ["tons = GPM × ΔT / 24", "GPM = 24 × tons / ΔT", "ΔT = 24 × tons / GPM"],
+    "hydronic-fluid-heat": ["Q = 60 × ρ × cp × GPM × ΔT", "GPM = Q / (60 × ρ × cp × ΔT)",
+                            "ΔT = Q / (60 × ρ × cp × GPM)", "ρ = Q / (60 × cp × GPM × ΔT)",
+                            "cp = Q / (60 × ρ × GPM × ΔT)"],
 }
 for calculator in CALCULATORS:
     entry = next((item for item in EQUATIONS if item["id"] == calculator["equation_id"]), None)
     if entry is None:
-        variables = [variable(field["symbol"], field["description"], field["unit"]) for field in calculator["inputs"]]
+        variables = [variable(field["symbol"], field["description"], field["unit"],
+                              air_context=calculator["equation_id"] not in _water_references) for field in calculator["inputs"]]
         variables += _shortcut_outputs.get(calculator["equation_id"], [])
         entry = {
-            "id": calculator["equation_id"], "group": "Practical HVAC", "title": calculator["title"],
-            "formula": [calculator["formula"]], "explanation": calculator["explanation"],
-            "use_when": calculator["use_when"], "unit_basis": "IP inputs. Moisture rates return lb/h and kg/h." if calculator["equation_id"] == "hvac-moisture" else "IP inputs. Heat rates return Btu/h, kW, and refrigeration-ton equivalents.",
+            "id": calculator["equation_id"], "group": "Water and hydronics" if calculator["equation_id"] in _water_references else "Practical HVAC", "title": calculator["title"],
+            "formula": _water_references.get(calculator["equation_id"], [calculator["formula"]]), "explanation": calculator["explanation"],
+            "use_when": calculator["use_when"], "unit_basis": (
+                "Flow is US gallons per minute; ΔT is a Fahrenheit temperature difference. Liquid density is lb/US gal and specific heat is Btu/(lb·°F). Heat rates return Btu/h, kW, and refrigeration-ton equivalents."
+                if calculator["equation_id"] in _water_references else
+                "IP inputs. Moisture rates return lb/h and kg/h." if calculator["equation_id"] == "hvac-moisture" else
+                "IP inputs. Heat rates return Btu/h, kW, and refrigeration-ton equivalents."),
             "variables": variables, "symbols": "; ".join(f"{item['symbol']}: {item['description']} ({item['unit']})" for item in variables),
             "note": " ".join(calculator["assumptions"]), "sources": calculator["sources"],
         }

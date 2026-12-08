@@ -26,6 +26,7 @@ from reportlab.platypus import (Image as PDFImage, Paragraph, BaseDocTemplate, F
                                TableStyle, PageBreak)
 
 from psychro.charts import WIDTH as CHART_WIDTH, chart_geometry, render_svg
+from psychro.process_visuals import build_process_diagrams
 from psychro.service import render_png
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -78,6 +79,19 @@ def _fonts():
 
 def _image(result, scale=3):
     return render_png(result.get("chart_svg") or render_svg(result), scale=scale)
+
+
+def _diagrams(result):
+    """Allow engine-only callers to export the same process visuals as REST."""
+    diagrams = result.get("process_diagrams")
+    return diagrams if diagrams and all(diagram.get("svg") for diagram in diagrams) else build_process_diagrams(result)
+
+
+def _diagram_notes(diagram):
+    lines = [diagram["title"]]
+    for equation in diagram.get("equations", []):
+        lines.extend(str(equation[key]) for key in ("label", "formula", "substitution") if equation.get(key))
+    return lines
 
 
 def _summary(result):
@@ -218,9 +232,18 @@ def render_report(result: dict) -> bytes:
     chart = PDFImage(BytesIO(image), width=chart_w, height=chart_h)
     chart.hAlign = "CENTER"
     units = result["units"]
-    story = [chart, NextPageTemplate("body"), PageBreak(), p("State properties", heading),
+    story = [chart, NextPageTemplate("body")]
+    for diagram in _diagrams(result):
+        diagram_image = render_png(diagram["svg"], scale=3)
+        dw, dh = Image.open(BytesIO(diagram_image)).size
+        available_h = page_h - 79 - 43
+        fit = min(content_w / dw, available_h / dh)
+        drawing = PDFImage(BytesIO(diagram_image), width=dw * fit, height=dh * fit)
+        drawing.hAlign = "CENTER"
+        story.extend([PageBreak(), drawing])
+    story.extend([PageBreak(), p("State properties", heading),
              p(_plain(result["title"]), body),
-             p(f'{len(result["states"])} air states | {units["system"]} units | {_num(result["pressure"], 3)} {units["pressure"]}', small)]
+             p(f'{len(result["states"])} air states | {units["system"]} units | {_num(result["pressure"], 3)} {units["pressure"]}', small)])
     summaries = [[p(label, small), p(value, ParagraphStyle("stat", parent=heading, fontSize=20, leading=25)), p(unit, small)] for label, value, unit in _summary(result)]
     cards = Table([summaries], colWidths=[content_w / 3] * 3)
     cards.setStyle(TableStyle([("BACKGROUND", (0,0),(-1,-1),colors.HexColor("#"+PALE)),("BOX",(0,0),(-1,-1),0.5,colors.HexColor("#"+BORDER)),("VALIGN",(0,0),(-1,-1),"TOP"),("LEFTPADDING",(0,0),(-1,-1),14),("TOPPADDING",(0,0),(-1,-1),8),("BOTTOMPADDING",(0,0),(-1,-1),8)]))
@@ -341,6 +364,22 @@ def render_slides(result: dict) -> bytes:
     text(slide, f'Enthalpy: {units["enthalpy"]} (PsychroLib SI reference). Wet bulb: {units["temperature"]}. Specific volume: {units["specific_volume"]}.', .40, 7.25, 11.9, .16, 8, MUTED)
     text(slide, "1", 12.6, 7.25, .3, .16, 8, MUTED)
     slide.notes_slide.notes_text_frame.text = "\n".join(_basis(result) + _source_lines(result))
+    for diagram in _diagrams(result):
+        slide = prs.slides.add_slide(prs.slide_layouts[6])
+        slide.background.fill.solid(); slide.background.fill.fore_color.rgb = _rgb(WHITE)
+        slide.shapes.add_picture(BytesIO(logo), Inches(.55), Inches(.30), width=Inches(1.7))
+        text(slide, "PROCESS EQUATIONS", 9.7, .37, 3.1, .25, 11, INDIGO, True)
+        diagram_image = render_png(diagram["svg"], scale=3)
+        dw, dh = Image.open(BytesIO(diagram_image)).size
+        fit = min(12.23 / dw, 6.12 / dh)
+        width, height = dw * fit, dh * fit
+        picture = slide.shapes.add_picture(BytesIO(diagram_image),
+                                           Inches((13.333333 - width) / 2), Inches(.80 + (6.12 - height) / 2),
+                                           width=Inches(width), height=Inches(height))
+        picture._element.nvPicPr.cNvPr.set("descr", _clean("\n".join(_diagram_notes(diagram))))
+        text(slide, f'BuildVision Psychrometrics | {result.get("calculation_id", "")[:16]}', .55, 7.06, 10.7, .2, 9, MUTED)
+        text(slide, str(len(prs.slides)), 12.3, 7.06, .45, .2, 9, MUTED)
+        slide.notes_slide.notes_text_frame.text = "\n".join(_diagram_notes(diagram) + _basis(result) + _source_lines(result))
     for offset in range(0, len(result["states"]), 6):
         states = result["states"][offset:offset + 6]
         slide = new_slide("State properties" if len(result["states"]) <= 6 else f'Air states {offset + 1} to {offset + len(states)}', "STATE PROPERTIES")

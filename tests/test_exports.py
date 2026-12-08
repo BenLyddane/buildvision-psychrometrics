@@ -23,7 +23,7 @@ def process():
 def test_pdf_has_branding_properties_loads_and_traceable_basis(process):
     payload = render_report(process)
     reader = PdfReader(BytesIO(payload))
-    assert len(reader.pages) == 3
+    assert len(reader.pages) == 3 + len(process['process_diagrams'])
     assert float(reader.pages[0].mediabox.width) > 1100
     assert float(reader.pages[1].mediabox.width) < 850
     texts = [page.extract_text() for page in reader.pages]
@@ -37,7 +37,7 @@ def test_pdf_has_branding_properties_loads_and_traceable_basis(process):
 def test_slides_have_editable_tables_full_basis_and_high_resolution_chart(process):
     payload = render_slides(process)
     deck = Presentation(BytesIO(payload))
-    assert len(deck.slides) == 4
+    assert len(deck.slides) == 4 + len(process['process_diagrams'])
     table_text = '\n'.join(cell.text for slide in deck.slides for shape in slide.shapes if shape.has_table for row in shape.table.rows for cell in row.cells)
     assert 'Outdoor air' in table_text and '-54.42' in table_text
     assert 'g/kg dry air' in table_text
@@ -57,14 +57,15 @@ def test_twelve_long_labels_survive_pdf_and_slide_pagination():
     result = execute('states', CalculationRequest(states=states, dry_air_mass_flow=1,
         title='Long title for an unusually detailed and very specific engineering report in a building design study'))
     pdf = PdfReader(BytesIO(render_report(result)))
-    assert len(pdf.pages) == 5
-    assert 'Air state' in pdf.pages[2].extract_text()
-    assert all(len(page.extract_text()) > 200 for page in pdf.pages[1:])
+    diagram_count = len(result['process_diagrams'])
+    assert len(pdf.pages) == 5 + diagram_count
+    assert 'Air state' in pdf.pages[2 + diagram_count].extract_text()
+    assert all(len(page.extract_text()) > 200 for page in pdf.pages[1 + diagram_count:])
     extracted = ' '.join(' '.join(page.extract_text().split()) for page in pdf.pages)
     for i in range(12): assert f'Equipment state {i+1}:' in extracted
     assert 'café Δ' in extracted
     deck = Presentation(BytesIO(render_slides(result)))
-    assert len(deck.slides) == 6
+    assert len(deck.slides) == 6 + diagram_count
     table_text = '\n'.join(cell.text for slide in deck.slides for shape in slide.shapes if shape.has_table for row in shape.table.rows for cell in row.cells)
     for state in states: assert state['label'] in table_text
 

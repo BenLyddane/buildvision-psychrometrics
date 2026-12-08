@@ -4,7 +4,7 @@
   const unitTools = typeof window === 'undefined' ? require('./input-units.js') : window.PsychroInputUnits;
   const kinds = {sensible: 'Sensible heating or cooling', cooling_coil: 'Cooling coil', evaporative: 'Evaporative cooling', humidification: 'Isothermal humidification', wheel: 'Recovery wheel'};
   const fields = {sensible: ['target_dry_bulb'], cooling_coil: ['target_dry_bulb', 'relative_humidity'], evaporative: ['efficiency'], humidification: ['delta_humidity_ratio']};
-  const labels = {target_dry_bulb: 'Leaving dry bulb', relative_humidity: 'Leaving relative humidity', efficiency: 'Saturation effectiveness', delta_humidity_ratio: 'Moisture added', sensible_effectiveness: 'Sensible effectiveness', latent_effectiveness: 'Latent effectiveness', exhaust_flow_ratio: 'Exhaust / supply dry-air mass ratio'};
+  const labels = {target_dry_bulb: 'Leaving dry bulb', relative_humidity: 'Leaving relative humidity', efficiency: 'Saturation effectiveness', delta_humidity_ratio: 'Moisture added', sensible_effectiveness: 'Sensible wheel efficiency', latent_effectiveness: 'Latent wheel efficiency', exhaust_flow_ratio: 'Exhaust / supply dry-air mass ratio'};
   const stateLabels = {dry_bulb: 'Dry-bulb temperature', wet_bulb: 'Wet-bulb temperature', dew_point: 'Dew-point temperature', relative_humidity: 'Relative humidity', humidity_ratio: 'Humidity ratio', enthalpy: 'Enthalpy', specific_volume: 'Specific volume', density: 'Moist-air density'};
   const propertyNames = Object.keys(stateLabels);
   const notes = {
@@ -95,8 +95,48 @@
   }
   const escape = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
   const display = unitTools.format;
-  let editingStep=0;
-  let api, host, draft = null, source = null, dirty = false, busy = false, message = '', failed = false, unitChoices = [], operationRevision = 0;
+  let editingStep=0, exhaustMount=null, mountedExhaust=null, exhaustPlaceholder=null;
+  let api, host, draft = null, source = null, dirty = false, busy = false, message = '', failed = false, unitChoices = [], operationRevision = 0, editRevision = 0, autoTimer = null, lastContext = null;
+  function controlsEvent(name) {
+    const detail={host,stepIndex:editingStep,draft:copy(draft),dirty,busy};
+    document.dispatchEvent(new CustomEvent(`psychro:process-controls-${name}`, {detail}));
+    if(name==='after-render')document.dispatchEvent(new CustomEvent('psychro:process-controls-rendered', {detail}));
+  }
+  function restoreExhaust() {
+    if(mountedExhaust){
+      if(exhaustPlaceholder?.parentNode)exhaustPlaceholder.replaceWith(mountedExhaust);
+      else if(host)host.append(mountedExhaust);
+    }
+    mountedExhaust=null;exhaustPlaceholder=null;
+  }
+  function placeExhaust() {
+    if(!exhaustMount?.container?.isConnected||!draft)return false;
+    const index=exhaustMount.stepIndex??editingStep;
+    const fieldset=host.querySelector(`[data-process-exhaust-step="${index}"]`);
+    if(!fieldset)return false;
+    exhaustPlaceholder=document.createComment('Wheel exhaust controls');fieldset.before(exhaustPlaceholder);
+    mountedExhaust=fieldset;exhaustMount.container.append(fieldset);return true;
+  }
+  function mountWheelExhaust(container, stepIndex=null) {
+    if(container!=null&&container.nodeType!==1)throw new Error('Choose an element to contain the exhaust controls.');
+    if(stepIndex!=null&&(!Number.isInteger(stepIndex)||stepIndex<0))throw new Error('Choose a valid process step index.');
+    const wantedIndex=stepIndex??editingStep;
+    if(container&&exhaustMount?.container===container&&mountedExhaust?.parentNode===container&&Number(mountedExhaust.dataset.processExhaustStep)===wantedIndex){
+      exhaustMount.stepIndex=stepIndex;return true;
+    }
+    if(container==null&&!exhaustMount&&!mountedExhaust)return false;
+    restoreExhaust();exhaustMount=container?{container,stepIndex}:null;
+    return placeExhaust();
+  }
+  function selectStep(index) {
+    if(!draft||!Number.isInteger(index)||index<0||index>=draft.steps.length)return false;
+    if(editingStep!==index){editingStep=index;render();}
+    return true;
+  }
+  function controlRoots(){return [host,mountedExhaust].filter(Boolean);}
+  function findControl(selector){for(const root of controlRoots()){const found=root.querySelector(selector);if(found)return found;}return null;}
+  function allControls(selector){return [...new Set(controlRoots().flatMap(root=>[...root.querySelectorAll(selector)]))];}
+  function ownsEvent(event){return Boolean(draft&&event.target?.nodeType===1&&controlRoots().some(root=>root.contains(event.target)));}
   function active(snapshot) { return snapshot.mode === 'process' && snapshot.activeRecipe?.endpoint === '/api/simulate' ? snapshot.activeRecipe.inputs : null; }
   function sourceKey(recipe) { return recipe ? JSON.stringify({units: recipe.units, initial: recipe.initial, steps: recipe.steps}) : null; }
   function fieldUnit(field, index) {
@@ -114,24 +154,28 @@
   }
   function markEdited() {
     if (!dirty) api.checkpoint('Edit process steps');
-    dirty = true; message = 'Apply the process to update the air states and loads.'; failed = false;
+    dirty = true; editRevision++; message = 'Updating process…'; failed = false;
     api.invalidate?.(); updateStatus();
+    clearTimeout(autoTimer);autoTimer=setTimeout(()=>void apply({automatic:true}),250);
   }
   function updateStatus() {
     if (!host) return;
     const status = host.querySelector('.process-editor-status');
     if (status) { status.textContent = message; status.classList.toggle('is-error', failed); }
     const apply = host.querySelector('[data-process-apply]');
-    if (apply) { apply.disabled = busy || !draft?.steps.length; apply.textContent = busy ? 'Calculating…' : 'Apply Process'; }
+    if (apply) { apply.disabled = busy || !draft?.steps.length; apply.textContent = busy ? 'Calculating…' : 'Recalculate'; }
     host.classList.toggle('has-draft', dirty);
     host.setAttribute('aria-busy', String(busy));
+    document.dispatchEvent(new CustomEvent('psychro:process-status',{detail:{message:failed?message:busy?'Calculating process…':dirty?'Updating process…':'',error:failed}}));
   }
   function fieldMarkup(step, index, field) {
     const selected = fieldUnit(field, index), options = field === 'efficiency' ? ['%', 'fraction'] : unitTools.options(field);
     const bounds = field === 'efficiency' ? {min: 0, max: selected === '%' ? 100 : 1} : unitTools.bounds(field, selected);
     if (bounds.min != null) bounds.min = Math.floor(bounds.min * 100) / 100;
     if (bounds.max != null) bounds.max = Math.ceil(bounds.max * 100) / 100;
-    return `<label class="process-parameter"><span>${escape(labels[field])}</span><span class="process-parameter-value"><input type="number" step="any" inputmode="decimal" required value="${escape(display(toDisplay(step[field], field, selected)))}" ${bounds.min != null ? `min="${bounds.min}"` : ''} ${bounds.max != null ? `max="${bounds.max}"` : ''} data-process-field="${field}" data-step="${index}" aria-label="Step ${index + 1} ${escape(labels[field].toLowerCase())}"><select data-process-unit="${field}" data-step="${index}" aria-label="Step ${index + 1} ${escape(labels[field].toLowerCase())} unit">${options.map(option => `<option${option === selected ? ' selected' : ''}>${escape(option)}</option>`).join('')}</select></span></label>`;
+    const efficiency=['efficiency','sensible_effectiveness','latent_effectiveness'].includes(field);
+    const percent=Number.isFinite(step[field])?step[field]*100:0;
+    return `<label class="process-parameter${efficiency?' process-efficiency':''}"><span>${escape(labels[field])}</span><span class="process-parameter-value"><input type="number" step="any" inputmode="decimal" required value="${escape(display(toDisplay(step[field], field, selected)))}" ${bounds.min != null ? `min="${bounds.min}"` : ''} ${bounds.max != null ? `max="${bounds.max}"` : ''} data-process-field="${field}" data-step="${index}" aria-label="Step ${index + 1} ${escape(labels[field].toLowerCase())}"><select data-process-unit="${field}" data-step="${index}" aria-label="Step ${index + 1} ${escape(labels[field].toLowerCase())} unit">${options.map(option => `<option${option === selected ? ' selected' : ''}>${escape(option)}</option>`).join('')}</select></span>${efficiency?`<span class="efficiency-slider-row"><input type="range" min="0" max="100" step="0.1" value="${escape(percent)}" data-process-efficiency="${field}" data-step="${index}" aria-label="Step ${index+1} ${escape(labels[field].toLowerCase())} percent" aria-valuetext="${escape(display(percent))}%"><output data-process-percent="${field}" data-step="${index}">${escape(display(percent))}%</output></span><span class="efficiency-scale"><span>0%</span><span>100%</span></span>`:''}</label>`;
   }
   function exhaustUnit(property, index) {
     const chosen = unitChoices[index]?.[`exhaust_${property}`];
@@ -139,7 +183,7 @@
   }
   function exhaustMarkup(step, index) {
     const properties = propertyNames.filter(property => Object.hasOwn(step.exhaust || {}, property));
-    return `<fieldset class="process-wheel-exhaust"><legend>Exhaust entering air</legend><p>Choose any two independent known properties.</p>${properties.map((property, slot) => {
+    return `<fieldset class="process-wheel-exhaust" data-process-exhaust-step="${index}"><legend>Exhaust entering air</legend><p>Choose any two independent known properties.</p>${properties.map((property, slot) => {
       const unit = exhaustUnit(property, index), bounds = unitTools.bounds(property, unit);
       if (bounds.min != null) bounds.min = Math.floor(bounds.min * 100) / 100;
       if (bounds.max != null) bounds.max = Math.ceil(bounds.max * 100) / 100;
@@ -152,34 +196,49 @@
   }
   function render() {
     if (!host) return;
+    restoreExhaust();controlsEvent('before-render');
     host.hidden = !draft;
-    if (!draft) { host.replaceChildren(); return; }
+    if (!draft) { host.replaceChildren();controlsEvent('after-render');return; }
     host.innerHTML = `<div class="process-editor-heading"><h4>Process Steps</h4><span>${draft.steps.length} / 11</span></div><p class="process-editor-start">Starting air: <strong>${escape(draft.initial.label || 'Air state')}</strong>.</p>
       <div class="process-editor-list">${draft.steps.map((step, index) => `<fieldset class="process-editor-step"><legend>Step ${index + 1}</legend><div class="process-step-heading"><select data-process-kind data-step="${index}" aria-label="Step ${index + 1} process type">${Object.entries(kinds).map(([kind, label]) => `<option value="${kind}"${kind === step.kind ? ' selected' : ''}>${label}</option>`).join('')}</select><button type="button" data-process-remove="${index}" aria-label="Remove step ${index + 1}" ${draft.steps.length === 1 ? 'disabled title="A process needs at least one step."' : ''}>Remove</button></div><label class="process-parameter process-step-name"><span>Leaving state name <small>(optional)</small></span><input type="text" maxlength="64" value="${escape(step.label || '')}" placeholder="${escape(kinds[step.kind])}" data-process-label data-step="${index}" aria-label="Step ${index + 1} leaving state name"></label>${step.kind === 'wheel' ? wheelMarkup(step, index) : ''}${stepFields(step).map(field => fieldMarkup(step, index, field)).join('')}<p class="process-editor-note">${notes[step.kind]}</p></fieldset>`).join('')}</div>
       <div class="process-editor-actions"><button type="button" class="secondary-button" data-process-add ${draft.steps.length >= 11 ? 'disabled' : ''}>Add Step</button><button type="button" class="secondary-button" data-process-reset>${source ? 'Discard Edits' : 'Cancel'}</button><button type="button" class="primary-button" data-process-apply>Apply Process</button></div><p class="process-editor-status" role="status" aria-live="polite"></p>`;
     editingStep=Math.min(Math.max(0,editingStep),draft.steps.length-1);
     host.querySelectorAll('.process-editor-step').forEach((step,index)=>{step.hidden=index!==editingStep;});
-    host.querySelectorAll('input,select,button').forEach(control => { if (busy) control.disabled = true; });
-    updateStatus();
+    placeExhaust();updateStatus();controlsEvent('after-render');
   }
   function loadRecipe(recipe) {
     editingStep=Math.max(0,api.getSelectedIndex()-1);
     draft = copy(recipe); source = sourceKey(recipe); dirty = false; message = ''; failed = false;
     unitChoices = copy(api.getSnapshot().extras?.processFieldUnits || []);
   }
+  function contextKey(snapshot) {
+    return JSON.stringify({units:snapshot.units,initial:active(snapshot)?.initial,
+      atmosphereMode:snapshot.atmosphereMode,atmosphereValue:snapshot.atmosphereValue,
+      airflow:snapshot.extras?.airflow,massFlow:snapshot.extras?.airflow?null:snapshot.massFlow});
+  }
   function sync(snapshot = api.getSnapshot()) {
+    const recipe = active(snapshot), key = sourceKey(recipe), context=contextKey(snapshot);
+    const changedContext=lastContext!=null&&context!==lastContext;lastContext=context;
+    if(!recipe){
+      if(draft){operationRevision++;editRevision++;clearTimeout(autoTimer);busy=false;draft=null;source=null;dirty=false;message='';failed=false;render();}
+      return;
+    }
+    // An atmosphere, inlet or airflow edit can cancel the request before its
+    // result arrives. Keep that newest context with the pending process edits.
+    if(draft&&dirty&&changedContext){
+      const changedUnits=draft.units!==snapshot.units;
+      if(changedUnits)draft=unitTools.convertRecipe(draft,draft.units,snapshot.units);
+      draft.initial=copy(recipe.initial);source=key;editRevision++;failed=false;message='Updating process…';
+      clearTimeout(autoTimer);autoTimer=setTimeout(()=>void apply({automatic:true}),250);updateStatus();
+      if(changedUnits)render();
+    }
     if (busy) return;
-    const recipe = active(snapshot), key = sourceKey(recipe);
-    if (recipe) {
-      if (!draft || key !== source) {
-        if (draft && dirty && source) {
-          if (draft.units !== snapshot.units) draft = unitTools.convertRecipe(draft, draft.units, snapshot.units);
-          draft.initial = copy(recipe.initial); source = key;
-        } else loadRecipe(recipe);
-        render();
-      }
-    } else if (draft) {
-      draft = null; source = null; dirty = false; render();
+    if (!draft || key !== source) {
+      if (draft && dirty && source) {
+        if (draft.units !== snapshot.units) draft = unitTools.convertRecipe(draft, draft.units, snapshot.units);
+        draft.initial = copy(recipe.initial); source = key;
+      } else loadRecipe(recipe);
+      render();
     }
   }
   function priorTemperature(index) {
@@ -206,57 +265,87 @@
   function prepareRestore() {
     // Undo, saved setups and New replace the whole workspace. Only ordinary
     // live input/unit updates should preserve a draft's unsubmitted steps.
-    operationRevision++;
+    operationRevision++;editRevision++;clearTimeout(autoTimer);
     draft = null; source = null; dirty = false; busy = false;
-    message = ''; failed = false; unitChoices = [];
+    message = ''; failed = false; unitChoices = [];lastContext=null;
     render();
   }
-  async function apply() {
+  async function apply({automatic = false} = {}) {
+    clearTimeout(autoTimer);
     if (!draft || busy) return null;
-    for (const control of host.querySelectorAll('input')) if (!control.checkValidity()) {
-      const steps=[...host.querySelectorAll('.process-editor-step')];
-      const invalidStep=control.closest('.process-editor-step');
-      if(invalidStep){editingStep=steps.indexOf(invalidStep);steps.forEach(step=>{step.hidden=step!==invalidStep;});}
-      control.reportValidity();return null;
+    const sourceControls=document.querySelectorAll('#state-inputs input, #state-inputs select, #atmosphere-value, #mass-flow, #process-airflow-value');
+    for (const control of [...allControls('input'),...sourceControls]) if (!control.disabled && !control.checkValidity()) {
+      if (!automatic) {
+        const steps=[...host.querySelectorAll('.process-editor-step')],invalidStep=control.closest('.process-editor-step');
+        if(invalidStep){editingStep=steps.indexOf(invalidStep);steps.forEach(step=>{step.hidden=step!==invalidStep;});}
+        control.reportValidity();
+      }
+      message='Check the process inputs.';failed=true;updateStatus();return null;
     }
     let payload;
     try { payload = buildPayload(api.getSnapshot(), draft); }
     catch (error) { message = error.message; failed = true; updateStatus(); return null; }
-    const revision = ++operationRevision;
-    busy = true; message = 'Calculating process…'; failed = false; render();
+    const revision = ++operationRevision, submittedEdit = editRevision, selected = api.getSelectedIndex(), editor = editingStep;
+    busy = true; message = 'Calculating process…'; failed = false; updateStatus();
     try {
-      const result = await api.execute('/api/simulate', payload, {label: 'Apply process steps', record: !dirty});
+      const result = await api.execute('/api/simulate', payload, {label: 'Edit process steps', record: !dirty});
       if (revision !== operationRevision) return null;
-      if (result) { loadRecipe(api.getSnapshot().activeRecipe.inputs); message = 'Process calculated.'; }
+      if (result && submittedEdit === editRevision) {
+        loadRecipe(api.getSnapshot().activeRecipe.inputs);editingStep=editor;message='Updates automatically as you edit.';
+        api.selectState(Math.min(selected,result.states.length-1));
+      }
       return result;
-    } catch (error) { if (revision === operationRevision) { message = error.message || 'Check the process inputs.'; failed = true; } return null; }
-    finally { if (revision === operationRevision) { busy = false; render(); } }
+    } catch (error) {
+      if (revision === operationRevision && submittedEdit === editRevision && error.name !== 'AbortError') { message = error.message || 'Check the process inputs.'; failed = true; }
+      return null;
+    } finally {
+      if (revision === operationRevision) {
+        busy = false; updateStatus();
+        if (dirty && submittedEdit !== editRevision) { clearTimeout(autoTimer);autoTimer=setTimeout(()=>void apply({automatic:true}),150); }
+      }
+    }
+  }
+  function syncEfficiency(index, field) {
+    if(!['efficiency','sensible_effectiveness','latent_effectiveness'].includes(field))return;
+    const value=draft.steps[index][field],valid=value!==''&&value!=null&&Number.isFinite(value)&&value>=0&&value<=1;
+    const slider=host.querySelector(`[data-process-efficiency="${field}"][data-step="${index}"]`),output=host.querySelector(`[data-process-percent="${field}"][data-step="${index}"]`);
+    if(slider&&valid){slider.value=String(value*100);slider.setAttribute('aria-valuetext',`${display(value*100)}%`);}
+    if(output)output.textContent=valid?`${display(value*100)}%`:'Check value';
   }
   function setup() {
     if (host || !window.PsychroApp) return;
     api = window.PsychroApp;
     const inputs = document.getElementById('state-inputs'); if (!inputs) return;
     host = document.createElement('section'); host.id = 'process-parameter-editor'; host.className = 'process-parameter-editor'; host.hidden = true; host.setAttribute('aria-label', 'Process step settings'); inputs.after(host);
-    host.addEventListener('input', event => {
-      const field = event.target.dataset.processField, index = Number(event.target.dataset.step);
+    document.addEventListener('input', event => {
+      if(!ownsEvent(event))return;
+      const sliderField=event.target.dataset.processEfficiency,field = sliderField||event.target.dataset.processField, index = Number(event.target.dataset.step);
       if (field) {
-        try { const value = fromDisplay(event.target.value, field, fieldUnit(field, index)); markEdited(); draft.steps[index][field] = value; event.target.setCustomValidity(''); }
-        catch (error) { event.target.setCustomValidity(error.message); message = error.message; failed = true; updateStatus(); }
+        markEdited();
+        try {
+          const value = sliderField?Number(event.target.value)/100:fromDisplay(event.target.value, field, fieldUnit(field, index));
+          draft.steps[index][field] = value;event.target.setCustomValidity('');
+          if(sliderField){const numeric=host.querySelector(`[data-process-field="${field}"][data-step="${index}"]`);numeric.value=display(toDisplay(value,field,fieldUnit(field,index)));numeric.setCustomValidity('');}
+          syncEfficiency(index,field);
+        } catch (error) { draft.steps[index][field]='';event.target.setCustomValidity(error.message); message = error.message; failed = true; updateStatus(); }
       } else if (event.target.dataset.exhaustValue) {
         const property = event.target.dataset.exhaustValue;
+        markEdited();
         try {
-          const value = unitTools.convert(event.target.value, property, exhaustUnit(property, index), unitTools.nativeUnit(property, draft.units));
-          markEdited(); draft.steps[index].exhaust[property] = value; event.target.setCustomValidity('');
-        } catch (error) { event.target.setCustomValidity(error.message); message = error.message; failed = true; updateStatus(); }
+          const raw=event.target.value,value=raw.trim()===''?'':unitTools.convert(raw, property, exhaustUnit(property, index), unitTools.nativeUnit(property, draft.units));
+          draft.steps[index].exhaust[property] = value; event.target.setCustomValidity('');
+        } catch (error) { draft.steps[index].exhaust[property]='';event.target.setCustomValidity(error.message); message = error.message; failed = true; updateStatus(); }
       } else if (event.target.hasAttribute('data-process-label')) { markEdited(); draft.steps[index].label = event.target.value; }
     });
-    host.addEventListener('focusout', event => {
+    document.addEventListener('focusout', event => {
+      if(!ownsEvent(event))return;
       const field = event.target.dataset.processField, property = event.target.dataset.exhaustValue, index = Number(event.target.dataset.step);
       if (!event.target.validity?.valid) return;
       if (field) event.target.value = display(toDisplay(draft.steps[index][field], field, fieldUnit(field, index)));
       else if (property) event.target.value = display(unitTools.convert(draft.steps[index].exhaust[property], property, unitTools.nativeUnit(property, draft.units), exhaustUnit(property, index)));
     });
-    host.addEventListener('change', event => {
+    document.addEventListener('change', event => {
+      if(!ownsEvent(event))return;
       const index = Number(event.target.dataset.step), field = event.target.dataset.processUnit;
       if (field) { unitChoices[index] = {...unitChoices[index], [field]: event.target.value}; api.setExtra('processFieldUnits', unitChoices); render(); host.querySelector(`[data-process-unit="${field}"][data-step="${index}"]`)?.focus(); }
       else if (event.target.hasAttribute('data-process-kind')) { markEdited(); draft.steps[index] = {...defaultStep(event.target.value, priorTemperature(index), draft.units), label: draft.steps[index].label || ''}; unitChoices[index] = {}; render(); }
@@ -268,23 +357,24 @@
       } else if (event.target.dataset.exhaustUnit) {
         const property = event.target.dataset.exhaustUnit;
         unitChoices[index] = {...unitChoices[index], [`exhaust_${property}`]: event.target.value};
-        api.setExtra('processFieldUnits', unitChoices); render(); host.querySelector(`[data-exhaust-unit="${property}"][data-step="${index}"]`)?.focus();
+        api.setExtra('processFieldUnits', unitChoices); render(); findControl(`[data-exhaust-unit="${property}"][data-step="${index}"]`)?.focus();
       } else if (event.target.dataset.exhaustProperty) {
         const property = event.target.dataset.exhaustProperty, next = event.target.value, step = draft.steps[index];
         try {
           const result = api.getResult(), previous = result?.inputs?.steps[index]?.exhaust;
           const resolved = result?.units?.system === draft.units && previous && propertyNames.every(name => previous[name] === step.exhaust[name]) ? result.segments[index]?.wheel?.exhaust_inlet : null;
           const replacement = replaceExhaustProperty(step.exhaust, property, next, resolved);
-          markEdited(); step.exhaust = replacement; render(); host.querySelector(`[data-exhaust-value="${next}"][data-step="${index}"]`)?.focus();
+          markEdited(); step.exhaust = replacement; render(); findControl(`[data-exhaust-value="${next}"][data-step="${index}"]`)?.focus();
         } catch (error) { event.target.value = property; message = error.message; failed = true; updateStatus(); }
       }
     });
-    host.addEventListener('click', event => {
-      const button = event.target.closest('button'); if (!button || busy) return;
+    document.addEventListener('click', event => {
+      if(!ownsEvent(event))return;
+      const button = event.target.closest('button'); if (!button) return;
       if (button.hasAttribute('data-process-add')) appendStep();
       else if (button.hasAttribute('data-process-remove')) { markEdited(); const index = Number(button.dataset.processRemove); draft.steps.splice(index, 1); unitChoices.splice(index, 1); render(); }
       else if (button.hasAttribute('data-process-apply')) void apply();
-      else if (button.hasAttribute('data-process-reset')) { const recipe = active(api.getSnapshot()); if (recipe) loadRecipe(recipe); else { draft = null; dirty = false; } render(); api.refresh(); }
+      else if (button.hasAttribute('data-process-reset')) { operationRevision++;editRevision++;busy=false;clearTimeout(autoTimer);const recipe = active(api.getSnapshot()); if (recipe) loadRecipe(recipe); else { draft = null; dirty = false; } render(); api.refresh(); }
     });
     document.getElementById('process-form')?.addEventListener('submit', event => {
       if (!dirty || !draft) return; event.preventDefault(); event.stopImmediatePropagation(); void apply();
@@ -293,6 +383,6 @@
     api.on('selection',()=>{if(draft&&!busy){editingStep=Math.max(0,api.getSelectedIndex()-1);render();}});
     sync();
   }
-  window.PsychroProcessControls = {open, apply, prepareRestore, isDirty: () => dirty, defaultStep, validateWheelStep};
+  window.PsychroProcessControls = {open, apply, prepareRestore, isDirty: () => dirty, isBusy:()=>busy, getDraft:()=>copy(draft), getSelectedStep:()=>editingStep, selectStep, mountWheelExhaust, defaultStep, validateWheelStep};
   if (window.PsychroApp) setup(); else document.addEventListener('psychro:ready', setup, {once: true});
 })();

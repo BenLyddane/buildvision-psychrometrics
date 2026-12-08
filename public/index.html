@@ -29,7 +29,11 @@
   <link rel="stylesheet" href="/baseline-compare.css?v=20261207-wheel1">
   <script defer src="/input-units.js?v=20261207-decimals2"></script>
   <link rel="stylesheet" href="/state-chain.css?v=20261207-tabs1">
-  <script defer src="/methodology.js?v=20261207-decimals2"></script>
+  <script defer src="/equation-format.js?v=20261207-conversion1"></script>
+  <script defer src="/equation-results.js?v=20261207-conversion1"></script>
+  <link rel="stylesheet" href="/process-visuals.css?v=20261207-visual1">
+  <script defer src="/process-visuals.js?v=20261207-visual1"></script>
+  <script defer src="/methodology.js?v=20261207-visual1"></script>
   <script defer src="/chart-workspace.js?v=20261207-wheel1"></script>
   <script defer src="/chart-interactions.js?v=20261207-decimals2"></script>
   <script defer src="/workspace-layout.js?v=20261207-decimals2"></script>
@@ -47,12 +51,17 @@
   <script defer src="/compact-header.js?v=20261207-wheel1"></script>
   <script defer src="/baseline-compare.js?v=20261207-wheel1"></script>
   <script defer src="/mobile-workspace.js?v=20261207-wheel1"></script>
-  <link rel="stylesheet" href="/process-controls.css?v=20261207-wheel1">
-  <script defer src="/process-controls.js?v=20261207-decimals2"></script>
+  <link rel="stylesheet" href="/process-controls.css?v=20261207-visual1">
+  <script defer src="/process-controls.js?v=20261207-visual1"></script>
   <link rel="stylesheet" href="/wheel-results.css?v=20261207-wheel1">
   <script defer src="/wheel-results.js?v=20261207-decimals2"></script>
-  <script defer src="/app.js?v=20261207-picker1"></script>
+  <script defer src="/atmosphere-controls.js?v=20261207-1"></script>
+  <script defer src="/process-workspace.js?v=20261207-1"></script>
+  <script defer src="/app.js?v=20261207-visual1"></script>
   <link rel="stylesheet" href="/mobile-workspace.css?v=20261207-wheel1">
+  <link rel="stylesheet" href="/equations-workspace.css?v=20261207-compact1">
+  <link rel="stylesheet" href="/atmosphere-controls.css?v=20261207-1">
+  <link rel="stylesheet" href="/process-workspace.css?v=20261207-1">
 </head>
 <body>
 <svg class="icon-sprite" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"><defs>
@@ -94,7 +103,7 @@
             <div><h3>Psychrometric chart</h3><p class="chart-subtitle">Pressure <span id="pressure-caption" class="mono">14.696 psi</span></p></div>
             <div class="chart-actions">
               <span id="calculation-status" class="calculation-status" role="status"><span class="status-dot"></span>Ready to calculate</span>
-              <details class="export-menu"><summary><svg class="icon"><use href="#i-download"/></svg><span>Export</span></summary><div class="export-options"><div class="export-menu-title">BUILDVISION EXPORTS</div><button type="button" class="export-action" data-export="png" disabled>High-Resolution PNG <span>3×</span></button><button type="button" id="download-svg" disabled>Vector Chart <span>SVG</span></button><button type="button" class="export-action" data-export="pdf" disabled>Calculation Report <span>PDF</span></button><button type="button" class="export-action" data-export="pptx" disabled>Presentation <span>PPTX</span></button><button type="button" class="export-action" data-export="share" disabled>Copy Interactive Link <svg class="icon"><use href="#i-copy"/></svg></button></div></details>
+              <details class="export-menu"><summary><svg class="icon"><use href="#i-download"/></svg><span>Export</span></summary><div class="export-options"><div class="export-menu-title">BUILDVISION EXPORTS</div><button type="button" class="export-action" data-export="png" disabled>High-Resolution PNG <span>3×</span></button><button type="button" class="export-action" data-export="process-svg" disabled hidden>Process Diagram <span>SVG</span></button><button type="button" class="export-action" data-export="process-png" disabled hidden>Process Diagram <span>PNG</span></button><button type="button" id="download-svg" disabled>Vector Chart <span>SVG</span></button><button type="button" class="export-action" data-export="pdf" disabled>Calculation Report <span>PDF</span></button><button type="button" class="export-action" data-export="pptx" disabled>Presentation <span>PPTX</span></button><button type="button" class="export-action" data-export="share" disabled>Copy Interactive Link <svg class="icon"><use href="#i-copy"/></svg></button></div></details>
               <button type="button" class="chart-control-button" data-chart-fullscreen aria-pressed="false"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3M3 16v3a2 2 0 0 0 2 2h3m8 0h3a2 2 0 0 0 2-2v-3"/></svg><span data-fullscreen-label>Full Screen</span></button>
             </div>
           </div>

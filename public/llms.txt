@@ -10,7 +10,7 @@ Public deterministic psychrometrics, powered by PsychroLib 2.5.0.
 
 Tools: calculate_state, calculate_process, simulate_process, mix_air,
 search_locations, get_location_conditions, list_presets, get_preset,
-explain_parameter, get_equations, calculate_equation, convert_equation_inputs, export_calculation.
+explain_parameter, get_equations, calculate_equation, convert_equation_inputs, export_calculation, export_equation.
 
 Provide exactly two independent air properties: dry bulb, wet bulb, dew point,
 relative humidity, humidity ratio, enthalpy, specific volume, or moist-air density.
@@ -22,6 +22,15 @@ dry-air mass flow for heat loads. Inspect returned units and assumptions.
 Tools return structured calculation results, a PNG image, and links to
 interactive psychrometric charts, SVG, PNG, PDF reports, and PowerPoint slides.
 Keep sources and engineering assumptions when reusing outputs.
+
+Process results include physical equipment diagrams with inlet/outlet streams,
+transfer rates, and substituted equations in process_diagrams. Show the returned
+process image as well as the psychrometric chart. Process SVG and PNG links are
+process_diagram_url and process_diagram_png_url. Reports and slides include these
+diagrams. Use export_calculation visual="process" for SVG/PNG equipment diagrams.
+calculate_equation process calculators return these visuals too; diagram_units
+selects SI or IP independently of input_units and output_units. export_equation
+returns the SVG or PNG for a validated equation-calculator request.
 
 Location database: 40 weather stations, 200 historical ASHRAE 2009 design
 conditions distributed in public EnergyPlus DDY files. This is not current

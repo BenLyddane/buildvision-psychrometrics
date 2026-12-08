@@ -4,13 +4,16 @@ import base64
 import binascii
 import hashlib
 import json
+import math
 from pathlib import Path
 from typing import Literal
+from xml.etree import ElementTree
 
 import resvg_py
 from pydantic import BaseModel, ConfigDict
 
 from psychro.charts import render_svg
+from psychro.process_visuals import build_process_diagrams, render_process_svg
 from psychro.engine import (
     CalculationRequest,
     MixingRequest,
@@ -73,18 +76,43 @@ def execute(mode: Mode, inputs: BaseModel, base_url: str = "", include_svg: bool
     })
     if include_svg:
         result["chart_svg"] = render_svg(result)
+    diagrams = build_process_diagrams(result)
+    if diagrams:
+        result["process_diagrams"] = diagrams
+        result["process_diagram_url"] = f"{base_url.rstrip('/')}/charts/{token}.process.svg"
+        result["process_diagram_png_url"] = f"{base_url.rstrip('/')}/charts/{token}.process.png?scale=3"
+        if include_svg:
+            result["process_diagram_svg"] = render_process_svg(result)
+        else:
+            result["process_diagrams"] = [{key: value for key, value in diagram.items() if key != "svg"} for diagram in diagrams]
     return result
 
 
-def render_png(svg: str, scale: int = 1) -> bytes:
+def png_geometry(svg: str, scale: int = 1) -> tuple[float, int, int]:
+    """Return bounded raster zoom and pixel dimensions for a generated SVG."""
     # Enforce the raster cost ceiling at the shared boundary, including callers
     # outside REST/MCP parameter validation. Pixel memory grows as scale squared.
     if type(scale) is not int or not 1 <= scale <= 3:
         raise ValueError("PNG scale must be an integer from 1 to 3.")
+    # Bound raster memory for tall, multi-step diagrams while retaining all steps.
+    root = ElementTree.fromstring(svg)
+    box = root.get("viewBox", "").split()
+    if len(box) == 4:
+        width, height = float(box[2]), float(box[3])
+    else:
+        width, height = float(root.get("width", 1)), float(root.get("height", 1))
+    if not all(math.isfinite(value) and value > 0 for value in (width, height)):
+        raise ValueError("SVG dimensions must be finite and positive.")
+    zoom = min(scale, math.sqrt(24_000_000 / (width * height)))
+    return zoom, max(1, math.ceil(width * zoom)), max(1, math.ceil(height * zoom))
+
+
+def render_png(svg: str, scale: int = 1) -> bytes:
+    zoom, _, _ = png_geometry(svg, scale)
     # Pin the font and renderer; do not depend on the host's installed fonts.
     return resvg_py.svg_to_bytes(
         svg_string=svg,
-        zoom=scale,
+        zoom=zoom,
         skip_system_fonts=True,
         font_files=[str(FONT)],
         font_family="Inter",

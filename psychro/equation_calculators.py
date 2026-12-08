@@ -6,21 +6,25 @@ input schema and a fixed Python function. PsychroLib stays in SI globally.
 from __future__ import annotations
 
 import math
-from typing import Callable
+from typing import Callable, Literal
 
 import psychrolib as psy
 from pydantic import BaseModel, ConfigDict, Field
 
 from .engine import ENGINE, STATE_PROPERTIES, calculate_process, calculate_state, mix_air, simulate_process
 from .glossary import DEFINITIONS
+from .process_visuals import build_process_diagrams, render_process_svg
 
 PSY_SOURCE = {"label": "PsychroLib 2.5.0 equations and API", "url": "https://psychrometrics.github.io/psychrolib/api_docs.html"}
 WHEEL_SOURCE = {"label": "EnergyPlus air-to-air sensible-effectiveness reference", "url": "https://bigladdersoftware.com/epx/docs/26-1/engineering-reference/heat-exchangers.html"}
 TRANE_SOURCE = {"label": "Trane RT-PRC121F-EN, p. 36: air heat-capacity formulas (1.085 and 4.5)", "url": "https://elibrary.tranetechnologies.com/public/commercial-hvac/Literature/Product%20Catalog/RT-PRC121F-EN_01242026.pdf"}
+HYDRONIC_SOURCE = {"label": "Caleffi: hydronic heat transfer, flow and temperature difference", "url": "https://www.caleffi.com/en-us/blog/5-physical-operating-conditions-hydronic-systems"}
+WATER_TONS_SOURCE = {"label": "Trane: HVAC Myths and Realities, water tonnage relation", "url": "https://www.trane.com/content/dam/Trane/Commercial/global/products-systems/education-training/continuing-education-gbci-aia-pdh/HVAC%20Myths%20and%20Realities/APP-CMC062-EN_handout.pdf"}
 BTUH_PER_KW = 3412.14163312794
 LB_PER_KG = 2.2046226218487757
 CFM_PER_M3_S = 2118.880003289315
 VOLUME_IP_FACTOR = 16.01846337396014
+M3_PER_US_GALLON = .003785411784
 CALCULATORS: list[dict] = []
 _HANDLERS: dict[str, Callable] = {}
 _CATALOG: dict[str, dict] = {}
@@ -32,6 +36,11 @@ def _display_number(value: float) -> str:
         return f"{value:.2e}"
     text = f"{value:.2f}".rstrip("0").rstrip(".")
     return "0" if text == "-0" else text
+
+
+def _display_operand(value: float, unit: str = "") -> str:
+    text = f"{_display_number(value)} {unit}".strip()
+    return f"({text})" if value < 0 or unit else text
 
 
 class _EquationInputsRequest(BaseModel):
@@ -47,6 +56,8 @@ class _EquationInputsRequest(BaseModel):
 class EquationCalculationRequest(_EquationInputsRequest):
     output_units: dict[str, str] = Field(default_factory=dict, max_length=32,
                                        description="Selected unit for each result key. Omitted results retain their native unit.")
+    diagram_units: Literal["SI", "IP"] | None = Field(default=None,
+        description="Unit system for the physical process diagram. Omitted diagrams use the calculator's native system.")
 
 
 class EquationInputConversionRequest(_EquationInputsRequest):
@@ -74,6 +85,11 @@ _UNIT_FAMILIES = {
     "specific_volume": {"m³/kg dry air": (1.0, 0.0), "ft³/lb dry air": (1 / VOLUME_IP_FACTOR, 0.0)},
     "density": {"kg/m³": (1.0, 0.0), "lb/ft³": (VOLUME_IP_FACTOR, 0.0)},
     "dry_air_density": {"kg dry air/m³": (1.0, 0.0), "lb dry air/ft³": (VOLUME_IP_FACTOR, 0.0)},
+    "liquid_volume_flow": {"US GPM": (M3_PER_US_GALLON / 60, 0.0), "L/s": (.001, 0.0),
+                           "L/min": (.001 / 60, 0.0), "m³/h": (1 / 3600, 0.0), "m³/s": (1.0, 0.0)},
+    "liquid_density": {"lb/US gal": (1 / LB_PER_KG / M3_PER_US_GALLON, 0.0),
+                       "kg/m³": (1.0, 0.0), "kg/L": (1000.0, 0.0), "lb/ft³": (VOLUME_IP_FACTOR, 0.0)},
+    "specific_heat": {"Btu/(lb·°F)": (4.1868, 0.0), "kJ/(kg·K)": (1.0, 0.0), "J/(kg·K)": (.001, 0.0)},
 }
 _PREFERRED_UNITS = {
     "temperature": {"SI": "°C", "IP": "°F"},
@@ -89,11 +105,15 @@ _PREFERRED_UNITS = {
     "specific_volume": {"SI": "m³/kg dry air", "IP": "ft³/lb dry air"},
     "density": {"SI": "kg/m³", "IP": "lb/ft³"},
     "dry_air_density": {"SI": "kg dry air/m³", "IP": "lb dry air/ft³"},
+    "liquid_volume_flow": {"SI": "L/s", "IP": "US GPM"},
+    "liquid_density": {"SI": "kg/m³", "IP": "lb/US gal"},
+    "specific_heat": {"SI": "kJ/(kg·K)", "IP": "Btu/(lb·°F)"},
 }
 
 
 def _unit_metadata(key: str, native_unit: str) -> dict:
-    quantity = "temperature_difference" if key == "delta_temperature" else next(
+    quantity = {"delta_temperature": "temperature_difference", "gpm": "liquid_volume_flow",
+                "fluid_density": "liquid_density"}.get(key) or next(
         name for name, family in _UNIT_FAMILIES.items() if name != "temperature_difference" and native_unit in family)
     family = _UNIT_FAMILIES[quantity]
     native_scale, native_offset = family[native_unit]
@@ -108,6 +128,12 @@ def _unit_metadata(key: str, native_unit: str) -> dict:
 
 
 def _physical_help(key: str, quantity: str) -> tuple[str | None, str]:
+    if quantity == "liquid_volume_flow":
+        return None, "Liquid volume passing through the circuit per unit time. US GPM means US gallons per minute, not Imperial gallons."
+    if quantity == "liquid_density":
+        return None, "Liquid mass per unit volume at the mean operating temperature. For glycol mixtures, use the manufacturer's value for the actual concentration and temperature."
+    if quantity == "specific_heat":
+        return None, "Heat required to raise one unit of liquid mass by one degree. Use the fluid manufacturer's value at the mean operating temperature and actual glycol concentration."
     if key in ("sensible_effectiveness", "latent_effectiveness"):
         return None, ("Operating effectiveness on the minimum entering heat-capacity-rate basis. "
                       "Both streams use their own entering moisture-dependent heat capacity."
@@ -181,7 +207,7 @@ def _register(id, equation_id, title, inputs, formula, use_when, assumptions=Non
     metadata = dict(id=id, equation_id=equation_id, title=title, inputs=inputs, formula=formula,
                     use_when=use_when, description=use_when, explanation=use_when,
                     assumptions=assumptions or [], unit_system=unit_system, method=method,
-                    approximate=method == "approximation", sources=sources if sources is not None else [PSY_SOURCE])
+                    approximate=method in {"approximation", "fluid_balance"}, sources=sources if sources is not None else [PSY_SOURCE])
     CALCULATORS.append(metadata)
     _CATALOG[id] = metadata
     def decorate(function):
@@ -190,11 +216,18 @@ def _register(id, equation_id, title, inputs, formula, use_when, assumptions=Non
     return decorate
 
 
-def _out(key, label, value, unit):
+def _out(key, label, value, unit, *, equivalent_to=None, conversion_input=None):
     if not math.isfinite(value):
         raise ValueError("The inputs do not produce a finite result.")
-    return dict(key=key, label=label, value=value, unit=unit,
-                native_value=value, native_unit=unit, **_unit_metadata(key, unit))
+    row = dict(key=key, label=label, value=value, unit=unit,
+               native_value=value, native_unit=unit, **_unit_metadata(key, unit))
+    # Explicit relationships let clients choose useful alternate display units
+    # without merging distinct physical quantities that happen to be equal.
+    if equivalent_to is not None:
+        row["equivalent_to"] = equivalent_to
+    if conversion_input is not None:
+        row["conversion_input"] = conversion_input
+    return row
 
 
 def _state(values, moisture="relative_humidity"):
@@ -209,8 +242,9 @@ def _state_outputs(state, prefix=""):
 
 
 def _heat_outputs(value_btuh, label="Heat rate"):
-    return [_out("heat_btuh", label, value_btuh, "Btu/h"), _out("heat_kw", label, value_btuh / BTUH_PER_KW, "kW"),
-            _out("refrigeration_tons", "Heat-rate equivalent", value_btuh / 12000, "refrigeration tons")]
+    return [_out("heat_btuh", label, value_btuh, "Btu/h"),
+            _out("heat_kw", label, value_btuh / BTUH_PER_KW, "kW", equivalent_to="heat_btuh"),
+            _out("refrigeration_tons", "Heat-rate equivalent", value_btuh / 12000, "refrigeration tons", equivalent_to="heat_btuh")]
 
 
 @_register("vapor-pressure-from-rh", "relative-humidity", "Vapor pressure from relative humidity", [_temperature(), _rh()],
@@ -242,7 +276,7 @@ def _humidity_from_vapor(v):
         raise ValueError("Water-vapor partial pressure must be below total absolute pressure.")
     w = psy.GetHumRatioFromVapPres(v["vapor_pressure"] * 1000, v["pressure"] * 1000)
     state = calculate_state({"dry_bulb": v["dry_bulb"], "humidity_ratio": w}, pressure_pa=v["pressure"] * 1000)
-    return [_out("humidity_ratio", "Humidity ratio", state["humidity_ratio"], "kg/kg dry air"), _out("humidity_gkg", "Humidity ratio", state["humidity_ratio"] * 1000, "g/kg dry air"), _out("humidity_grains", "Humidity ratio", state["humidity_ratio"] * 7000, "grains/lb dry air")], None
+    return [_out("humidity_ratio", "Humidity ratio", state["humidity_ratio"], "kg/kg dry air"), _out("humidity_gkg", "Humidity ratio", state["humidity_ratio"] * 1000, "g/kg dry air", equivalent_to="humidity_ratio"), _out("humidity_grains", "Humidity ratio", state["humidity_ratio"] * 7000, "grains/lb dry air", equivalent_to="humidity_ratio")], None
 
 
 @_register("vapor-pressure-from-humidity-ratio", "humidity-ratio", "Vapor pressure from humidity ratio", [_temperature(), _w(), _pressure()],
@@ -260,7 +294,7 @@ def _vapor_from_humidity(v):
 def _enthalpy(v):
     state = _state(v, "humidity_ratio")
     h = state["enthalpy"]
-    return [_out("enthalpy", "Enthalpy", h, "kJ/kg dry air"), _out("enthalpy_ip", "Enthalpy (SI reference)", h / 2.326, "Btu/lb dry air")], f"h = 1.006 × {_display_number(v['dry_bulb'])} + {_display_number(state['humidity_ratio'])} × (2501 + 1.86 × {_display_number(v['dry_bulb'])}) = {_display_number(h)} kJ/kg"
+    return [_out("enthalpy", "Enthalpy", h, "kJ/kg dry air"), _out("enthalpy_ip", "Enthalpy (SI reference)", h / 2.326, "Btu/lb dry air", equivalent_to="enthalpy")], f"h = 1.006 × {_display_number(v['dry_bulb'])} + {_display_number(state['humidity_ratio'])} × (2501 + 1.86 × {_display_number(v['dry_bulb'])}) = {_display_number(h)} kJ/kg"
 
 
 @_register("humidity-ratio-from-enthalpy", "enthalpy", "Humidity ratio from enthalpy", [_temperature(), _input("enthalpy", "Moist-air enthalpy", "h", "kJ/kg dry air", 50.322, None, None), _pressure()],
@@ -280,21 +314,21 @@ def _temperature_from_enthalpy(v):
 def _volume(v):
     state = _state(v)
     mass = v["volume_flow"] / state["specific_volume"]
-    return [_out("specific_volume", "Specific volume", state["specific_volume"], "m³/kg dry air"), _out("density", "Moist-air density", state["density"], "kg/m³"), _out("dry_air_density", "Dry-air density", 1 / state["specific_volume"], "kg dry air/m³"), _out("dry_air_mass_flow", "Dry-air mass flow", mass, "kg/s"), _out("mass_flow_ip", "Dry-air mass flow", mass * LB_PER_KG * 60, "lb/min"), _out("cfm", "Actual volume flow", v["volume_flow"] * CFM_PER_M3_S, "CFM")], f"ṁda = {_display_number(v['volume_flow'])} / {_display_number(state['specific_volume'])} = {_display_number(mass)} kg/s"
+    return [_out("specific_volume", "Specific volume", state["specific_volume"], "m³/kg dry air"), _out("density", "Moist-air density", state["density"], "kg/m³"), _out("dry_air_density", "Dry-air density", 1 / state["specific_volume"], "kg dry air/m³"), _out("dry_air_mass_flow", "Dry-air mass flow", mass, "kg/s"), _out("mass_flow_ip", "Dry-air mass flow", mass * LB_PER_KG * 60, "lb/min", equivalent_to="dry_air_mass_flow"), _out("cfm", "Actual volume flow", v["volume_flow"] * CFM_PER_M3_S, "CFM")], f"ṁda = {_display_number(v['volume_flow'])} / {_display_number(state['specific_volume'])} = {_display_number(mass)} kg/s"
 
 
 @_register("dew-point-from-state", "dew-point", "Dew point from an air state", _state_fields(),
            "pws(Tdp) = (RH / 100) pws(T)", "Find the temperature where cooling at constant moisture reaches saturation.", ["Below the water triple point PsychroLib uses saturation over ice. Zero humidity uses its numerical moisture floor."])
 def _dew_point(v):
     state = _state(v)
-    return [_out("dew_point", "Reported dew/frost point", state["dew_point"], "°C"), _out("dew_point_f", "Reported dew/frost point", state["dew_point"] * 1.8 + 32, "°F")], None
+    return [_out("dew_point", "Reported dew/frost point", state["dew_point"], "°C"), _out("dew_point_f", "Reported dew/frost point", state["dew_point"] * 1.8 + 32, "°F", equivalent_to="dew_point")], None
 
 
 @_register("wet-bulb-from-state", "wet-bulb", "Wet bulb from an air state", _state_fields(),
            "Solve the PsychroLib thermodynamic wet-bulb balance for Twb at T, W, P", "Find thermodynamic wet bulb from dry bulb, relative humidity, and pressure.", ["Wet bulb accounts for liquid-water or ice enthalpy and is not exactly a constant-enthalpy property."])
 def _wet_bulb(v):
     state = _state(v)
-    return [_out("wet_bulb", "Thermodynamic wet bulb", state["wet_bulb"], "°C"), _out("wet_bulb_f", "Thermodynamic wet bulb", state["wet_bulb"] * 1.8 + 32, "°F")], None
+    return [_out("wet_bulb", "Thermodynamic wet bulb", state["wet_bulb"], "°C"), _out("wet_bulb_f", "Thermodynamic wet bulb", state["wet_bulb"] * 1.8 + 32, "°F", equivalent_to="wet_bulb")], None
 
 
 @_register("humidity-from-wet-bulb", "wet-bulb", "Air state from dry bulb and wet bulb", [_temperature(), _temperature("wet_bulb", "Wet-bulb temperature", 18), _pressure()],
@@ -307,7 +341,7 @@ def _from_wet_bulb(v):
            "pws = exp[L(T + 273.15)] using PsychroLib's ice/liquid coefficient branches", "Calculate the saturation pressure at a dry-bulb temperature.", ["Ice branch at T ≤ 0.01 °C; liquid-water branch above 0.01 °C."])
 def _saturation(v):
     p = psy.GetSatVapPres(v["dry_bulb"])
-    return [_out("saturation_pa", "Saturation vapor pressure", p, "Pa"), _out("saturation_kpa", "Saturation vapor pressure", p / 1000, "kPa"), _out("saturation_psi", "Saturation vapor pressure", p / 6894.757293168, "psi")], None
+    return [_out("saturation_pa", "Saturation vapor pressure", p, "Pa"), _out("saturation_kpa", "Saturation vapor pressure", p / 1000, "kPa", equivalent_to="saturation_pa"), _out("saturation_psi", "Saturation vapor pressure", p / 6894.757293168, "psi", equivalent_to="saturation_pa")], None
 
 
 @_register("standard-atmosphere-pressure", "pressure", "Pressure from elevation", [_input("elevation", "Elevation above sea level", "z", "m", 1609.344, -500, 5500)],
@@ -316,7 +350,7 @@ def _pressure_from_elevation(v):
     p = psy.GetStandardAtmPressure(v["elevation"])
     if not 50000 <= p <= 120000:
         raise ValueError("The elevation implies pressure outside the service range of 50–120 kPa.")
-    return [_out("pressure_kpa", "Standard atmospheric pressure", p / 1000, "kPa"), _out("pressure_psi", "Standard atmospheric pressure", p / 6894.757293168, "psi"), _out("elevation_ft", "Elevation", v["elevation"] / .3048, "ft")], None
+    return [_out("pressure_kpa", "Standard atmospheric pressure", p / 1000, "kPa"), _out("pressure_psi", "Standard atmospheric pressure", p / 6894.757293168, "psi", equivalent_to="pressure_kpa"), _out("elevation_ft", "Elevation", v["elevation"] / .3048, "ft")], None
 
 
 def _two_state_fields():
@@ -333,7 +367,7 @@ def _load_rows(result):
 def _state_loads(v):
     result = calculate_process({"pressure": v["pressure"], "dry_air_mass_flow": v["dry_air_mass_flow"], "states": [{"dry_bulb": v["entering_temperature"], "relative_humidity": v["entering_rh"]}, {"dry_bulb": v["leaving_temperature"], "relative_humidity": v["leaving_rh"]}]})
     h1, h2 = [state["enthalpy"] for state in result["states"]]
-    return _load_rows(result), f"Qtotal = {_display_number(v['dry_air_mass_flow'])} × ({_display_number(h2)} − {_display_number(h1)}) = {_display_number(result['segments'][0]['total_load'])} kW"
+    return _load_rows(result), f"Qtotal = {_display_number(v['dry_air_mass_flow'])} × ({_display_number(h2)} − {_display_number(h1)}) = {_display_number(result['segments'][0]['total_load'])} kW", result
 
 
 @_register("actual-cfm-heat-loads", "loads", "Heat loads from actual CFM and air states", [
@@ -349,15 +383,15 @@ def _actual_cfm_loads(v):
     result = calculate_process({"units": "IP", "pressure": v["pressure"], "dry_air_mass_flow": mass,
                                "states": [{"dry_bulb": v["entering_temperature"], "relative_humidity": v["entering_rh"]}, {"dry_bulb": v["leaving_temperature"], "relative_humidity": v["leaving_rh"]}]})
     rows = [_out("dry_air_mass_flow", "Dry-air mass flow", mass, "lb/min"), _out("entering_specific_volume", "Entering specific volume", entering["specific_volume"], "ft³/lb dry air"), *_load_rows(result)]
-    rows.append(_out("total_load_kw", "Total air-stream heat rate", result["segments"][0]["total_load"] / BTUH_PER_KW, "kW"))
-    return rows, f"ṁda = {_display_number(v['cfm'])} / {_display_number(entering['specific_volume'])} = {_display_number(mass)} lb/min; Qtotal = {_display_number(result['segments'][0]['total_load'])} Btu/h"
+    rows.append(_out("total_load_kw", "Total air-stream heat rate", result["segments"][0]["total_load"] / BTUH_PER_KW, "kW", equivalent_to="total_load"))
+    return rows, f"ṁda = {_display_number(v['cfm'])} / {_display_number(entering['specific_volume'])} = {_display_number(mass)} lb/min; Qtotal = {_display_number(result['segments'][0]['total_load'])} Btu/h", result
 
 
 @_register("moisture-mass-balance", "moisture-balance", "Moisture transfer from dry-air mass flow", [_mass(), _w("entering_humidity_ratio", "Entering humidity ratio", .012), _w("leaving_humidity_ratio", "Leaving humidity ratio", .008)],
            "ṁwater,net = 3600 ṁda(W₂ − W₁)", "Calculate net vapor addition, condensate removal, and water addition from moisture-ratio differences.", ["Positive net moisture is addition to the air. The supplied humidity ratios are treated as known valid state properties."], method="balance")
 def _moisture(v):
     water = 3600 * v["dry_air_mass_flow"] * (v["leaving_humidity_ratio"] - v["entering_humidity_ratio"])
-    return [_out("net_moisture", "Net moisture added", water, "kg/h"), _out("condensate", "Moisture removed", max(0, -water), "kg/h"), _out("water_added", "Moisture added", max(0, water), "kg/h"), _out("net_moisture_ip", "Net moisture added", water * LB_PER_KG, "lb/h")], f"ṁwater = 3600 × {_display_number(v['dry_air_mass_flow'])} × ({_display_number(v['leaving_humidity_ratio'])} − {_display_number(v['entering_humidity_ratio'])}) = {_display_number(water)} kg/h"
+    return [_out("net_moisture", "Net moisture added", water, "kg/h"), _out("condensate", "Moisture removed", max(0, -water), "kg/h"), _out("water_added", "Moisture added", max(0, water), "kg/h"), _out("net_moisture_ip", "Net moisture added", water * LB_PER_KG, "lb/h", equivalent_to="net_moisture")], f"ṁwater = 3600 × {_display_number(v['dry_air_mass_flow'])} × ({_display_number(v['leaving_humidity_ratio'])} − {_display_number(v['entering_humidity_ratio'])}) = {_display_number(water)} kg/h"
 
 
 @_register("adiabatic-air-mixing", "mixing", "Mix two air streams", [
@@ -369,12 +403,12 @@ def _moisture(v):
            "Wmix = fA WA + (1−fA)WB; hmix = fA hA + (1−fA)hB", "Find the equilibrium air state from adiabatic mixing on a dry-air mass basis.", ["The inputs describe two separate streams at one pressure. Fractions are on a dry-air mass basis. Supersaturated mixtures are rejected."])
 def _mix(v):
     result = mix_air({"stream_a": {"dry_bulb": v["entering_temperature"], "relative_humidity": v["entering_rh"]}, "stream_b": {"dry_bulb": v["leaving_temperature"], "relative_humidity": v["leaving_rh"]}, "fraction_a": v["fraction_a"], "pressure": v["pressure"]})
-    return _state_outputs(result["states"][2], "mixed_"), None
+    return _state_outputs(result["states"][2], "mixed_"), None, result
 
 
 def _process_rows(v, step):
     result = simulate_process({"initial": {"dry_bulb": v["dry_bulb"], "relative_humidity": v["relative_humidity"]}, "steps": [step], "pressure": v["pressure"], "dry_air_mass_flow": v["dry_air_mass_flow"]})
-    return [*_state_outputs(result["states"][-1], "leaving_"), *_load_rows(result)], None
+    return [*_state_outputs(result["states"][-1], "leaving_"), *_load_rows(result)], None, result
 
 
 @_register("sensible-treatment", "processes", "Sensible heating or cooling", [*_state_fields(), _temperature("target_temperature", "Leaving dry bulb", 35), _mass()],
@@ -479,7 +513,7 @@ def _wheel_calculation(v, wheel_type):
                     f"= {_display_number(wheel['total_load'])} kW; "
                     f"ṁwater,s = 3600 × {_display_number(supply_mass)} × ({_display_number(supply_out['humidity_ratio'])} − {_display_number(supply['humidity_ratio'])}) "
                     f"= {_display_number(wheel['moisture_transfer_rate'])} kg/h")
-    return rows, substitution
+    return rows, substitution, result
 
 
 @_register("dry-wheel", "wheel", "Dry sensible heat-recovery wheel", _wheel_fields(),
@@ -497,29 +531,37 @@ def _enthalpy_wheel(v):
 
 
 @_register("temperature-unit-conversion", "conversions", "Temperature conversion", [_input("temperature_c", "Temperature", "T", "°C", 25, -273.15, 10000)],
-           "T°F = 1.8 T°C + 32; TK = T°C + 273.15", "Convert a Celsius temperature to Fahrenheit and kelvin.", ["A temperature interval converts without the 32-degree offset."], unit_system="SI → IP", method="unit_conversion", sources=[])
+           "T°F = 1.8 T°C + 32; TK = T°C + 273.15", "Convert temperature between Celsius, Fahrenheit, kelvin, and Rankine.", ["A temperature interval converts without the 32-degree offset."], unit_system="SI ↔ IP", method="unit_conversion", sources=[])
 def _temperature_conversion(v):
-    return [_out("fahrenheit", "Temperature", v["temperature_c"] * 1.8 + 32, "°F"), _out("kelvin", "Absolute temperature", v["temperature_c"] + 273.15, "K")], None
+    return [_out("fahrenheit", "Temperature", v["temperature_c"] * 1.8 + 32, "°F", conversion_input="temperature_c"),
+            _out("kelvin", "Temperature", v["temperature_c"] + 273.15, "K", equivalent_to="fahrenheit", conversion_input="temperature_c")], None
 
 
 @_register("humidity-unit-conversion", "conversions", "Humidity-ratio conversion", [_w()],
-           "Wg/kg = 1000 W; Wgrains/lb = 7000 W; Wlb/lb = Wkg/kg", "Convert moisture ratio between engineering reporting units.", ["These are mass ratios, not relative humidity."], unit_system="SI / IP", method="unit_conversion", sources=[])
+           "Wg/kg = 1000 W; Wgrains/lb = 7000 W; Wlb/lb = Wkg/kg", "Convert moisture ratio between kg/kg, lb/lb, g/kg, and grains/lb in either direction.", ["These are mass ratios, not relative humidity."], unit_system="SI ↔ IP", method="unit_conversion", sources=[])
 def _humidity_conversion(v):
-    return [_out("g_per_kg", "Humidity ratio", v["humidity_ratio"] * 1000, "g/kg dry air"), _out("grains_per_lb", "Humidity ratio", v["humidity_ratio"] * 7000, "grains/lb dry air"), _out("lb_per_lb", "Humidity ratio", v["humidity_ratio"], "lb/lb dry air")], None
+    return [_out("g_per_kg", "Humidity ratio", v["humidity_ratio"] * 1000, "g/kg dry air", conversion_input="humidity_ratio"),
+            _out("grains_per_lb", "Humidity ratio", v["humidity_ratio"] * 7000, "grains/lb dry air", equivalent_to="g_per_kg", conversion_input="humidity_ratio"),
+            _out("lb_per_lb", "Humidity ratio", v["humidity_ratio"], "lb/lb dry air", equivalent_to="g_per_kg", conversion_input="humidity_ratio")], None
 
 
 @_register("pressure-elevation-conversion", "conversions", "Pressure and elevation conversion", [_input("pressure_kpa", "Absolute pressure", "P", "kPa", 101.325, .001, 100000), _input("elevation_m", "Elevation", "z", "m", 1000, -10000, 100000)],
-           "Ppsi = PkPa × 1000 / 6894.757293168; zft = zm / 0.3048", "Convert supplied pressure and elevation independently between SI and IP.", ["This converts units only. It does not infer pressure from elevation."], unit_system="SI → IP", method="unit_conversion", sources=[])
+           "Ppsi = PkPa × 1000 / 6894.757293168; zft = zm / 0.3048", "Convert supplied pressure and elevation independently in either direction between SI and IP.", ["This converts units only. It does not infer pressure from elevation."], unit_system="SI ↔ IP", method="unit_conversion", sources=[])
 def _pressure_conversion(v):
-    return [_out("pressure_psi", "Absolute pressure", v["pressure_kpa"] * 1000 / 6894.757293168, "psi"), _out("pressure_pa", "Absolute pressure", v["pressure_kpa"] * 1000, "Pa"), _out("elevation_ft", "Elevation", v["elevation_m"] / .3048, "ft")], None
+    return [_out("pressure_psi", "Absolute pressure", v["pressure_kpa"] * 1000 / 6894.757293168, "psi", conversion_input="pressure_kpa"),
+            _out("pressure_pa", "Absolute pressure", v["pressure_kpa"] * 1000, "Pa", equivalent_to="pressure_psi", conversion_input="pressure_kpa"),
+            _out("elevation_ft", "Elevation", v["elevation_m"] / .3048, "ft", conversion_input="elevation_m")], None
 
 
 @_register("energy-airflow-unit-conversion", "conversions", "Energy, mass flow, and volume flow conversion", [
     _input("heat_kw", "Heat rate", "Q̇", "kW", 10, -1e9, 1e9), _input("enthalpy", "Enthalpy", "h", "kJ/kg dry air", 50, -10000, 100000),
     _input("mass_flow", "Dry-air mass flow", "ṁda", "kg/s", 1, 0, 1e6), _input("volume_flow", "Volume flow", "V̇", "m³/s", 1, 0, 1e6)],
-    "QBtu/h = 3412.141633 QkW; hBtu/lb = hkJ/kg / 2.326; ṁlb/min = 132.2773573 ṁkg/s; CFM = 2118.880003 V̇m³/s", "Convert common heat and airflow units without assuming air density.", ["Btu/lb enthalpy preserves the SI reference. Mass flow and volume flow are independently supplied and are not assumed equivalent."], unit_system="SI → IP", method="unit_conversion", sources=[])
+    "QBtu/h = 3412.141633 QkW; hBtu/lb = hkJ/kg / 2.326; ṁlb/min = 132.2773573 ṁkg/s; CFM = 2118.880003 V̇m³/s", "Convert common heat and airflow units in either direction between SI and IP without assuming air density.", ["Btu/lb enthalpy preserves the SI reference. Mass flow and volume flow are independently supplied and are not assumed equivalent."], unit_system="SI ↔ IP", method="unit_conversion", sources=[])
 def _flow_conversion(v):
-    return [_out("heat_btuh", "Heat rate", v["heat_kw"] * BTUH_PER_KW, "Btu/h"), _out("enthalpy_btulb", "Enthalpy (SI reference)", v["enthalpy"] / 2.326, "Btu/lb dry air"), _out("mass_flow_lbmin", "Dry-air mass flow", v["mass_flow"] * LB_PER_KG * 60, "lb/min"), _out("cfm", "Volume flow", v["volume_flow"] * CFM_PER_M3_S, "CFM")], None
+    return [_out("heat_btuh", "Heat rate", v["heat_kw"] * BTUH_PER_KW, "Btu/h", conversion_input="heat_kw"),
+            _out("enthalpy_btulb", "Enthalpy (SI reference)", v["enthalpy"] / 2.326, "Btu/lb dry air", conversion_input="enthalpy"),
+            _out("mass_flow_lbmin", "Dry-air mass flow", v["mass_flow"] * LB_PER_KG * 60, "lb/min", conversion_input="mass_flow"),
+            _out("cfm", "Volume flow", v["volume_flow"] * CFM_PER_M3_S, "CFM", conversion_input="volume_flow")], None
 
 
 CFM_INPUT = _input("cfm", "Airflow", "CFM", "ft³/min", 1000, 0, 1000000, "Airflow used with the stated standard-air approximation.")
@@ -531,7 +573,7 @@ SHORTCUT_SIGN = "Differences are leaving minus entering. Positive adds heat or m
            ["1.085 is a fixed standard-air coefficient. For example, nominal density 0.075 lb/ft³ × nominal specific heat 0.241111 Btu/(lb·°F) × 60 min/h gives approximately 1.085. These are fixed assumptions, not state-derived properties.", "The coefficient does not correct for actual temperature, humidity, or altitude.", SHORTCUT_SIGN, "This is an HVAC approximation, not a PsychroLib state calculation."], unit_system="IP", method="approximation", sources=[TRANE_SOURCE])
 def _hvac_sensible(v):
     q = 1.085 * v["cfm"] * v["delta_temperature"]
-    return _heat_outputs(q, "Signed sensible heat"), f"Qsensible = 1.085 × {_display_number(v['cfm'])} × {_display_number(v['delta_temperature'])} = {_display_number(q)} Btu/h"
+    return _heat_outputs(q, "Signed sensible heat"), f"Qsensible = 1.085 × {_display_number(v['cfm'])} × {_display_operand(v['delta_temperature'])} = {_display_number(q)} Btu/h"
 
 
 @_register("hvac-total-cfm", "hvac-total", "Total heat: 4.5 × CFM × Δh", [CFM_INPUT, _input("delta_enthalpy", "Enthalpy difference", "Δh", "Btu/lb dry air", 10, -1000, 1000, "Leaving minus entering enthalpy. Both values must use the same enthalpy reference.")],
@@ -539,7 +581,7 @@ def _hvac_sensible(v):
            ["Assumes dry-air density is exactly 0.075 lb dry air/ft³, so hourly dry-air mass is CFM × 60 × 0.075. Actual density varies with state and pressure.", "Both enthalpies must share the same reference; do not mix customary IP and SI-reference enthalpy values.", SHORTCUT_SIGN, "This fixed-density shortcut is not a PsychroLib state calculation."], unit_system="IP", method="approximation", sources=[TRANE_SOURCE])
 def _hvac_total(v):
     q = 4.5 * v["cfm"] * v["delta_enthalpy"]
-    return _heat_outputs(q, "Signed total heat"), f"Qtotal = (60 × 0.075) × {_display_number(v['cfm'])} × {_display_number(v['delta_enthalpy'])} = {_display_number(q)} Btu/h"
+    return _heat_outputs(q, "Signed total heat"), f"Qtotal = (60 × 0.075) × {_display_number(v['cfm'])} × {_display_operand(v['delta_enthalpy'])} = {_display_number(q)} Btu/h"
 
 
 @_register("hvac-latent-cfm", "hvac-latent", "Latent heat: 0.68 × CFM × Δgrains", [CFM_INPUT, _input("delta_grains", "Moisture difference", "Δgrains", "grains/lb dry air", 20, -3500, 3500, "Leaving minus entering water-vapor mass ratio in the selected unit. This is not relative humidity.")],
@@ -547,7 +589,7 @@ def _hvac_total(v):
            ["Uses fixed dry-air density 0.075 lb/ft³ and approximate latent heat 1060 Btu/lb water. Their coefficient is 0.075 × 60 × 1060 / 7000 = 0.6814286, rounded here to 0.68.", "Latent heat depends on the chosen thermodynamic model and temperature. This estimate does not equal the exact engine's total-minus-sensible decomposition.", SHORTCUT_SIGN, "This is an HVAC approximation derived from the declared density, latent heat, and unit conversions; it is not a PsychroLib state calculation."], unit_system="IP", method="approximation", sources=[])
 def _hvac_latent(v):
     q = .68 * v["cfm"] * v["delta_grains"]
-    return _heat_outputs(q, "Signed latent heat"), f"Qlatent ≈ 0.68 × {_display_number(v['cfm'])} × {_display_number(v['delta_grains'])} = {_display_number(q)} Btu/h"
+    return _heat_outputs(q, "Signed latent heat"), f"Qlatent ≈ 0.68 × {_display_number(v['cfm'])} × {_display_operand(v['delta_grains'])} = {_display_number(q)} Btu/h"
 
 
 @_register("hvac-moisture-cfm", "hvac-moisture", "Moisture transfer from CFM and grains", [CFM_INPUT, _input("delta_grains", "Moisture difference", "Δgrains", "grains/lb dry air", -20, -3500, 3500, "Leaving minus entering humidity ratio in the selected unit. Negative means moisture removal.")],
@@ -555,7 +597,65 @@ def _hvac_latent(v):
            ["Assumes dry-air density 0.075 lb/ft³; 7000 grains = 1 lb. The coefficient follows from these declared assumptions and unit conversions. Use actual-state airflow calculations when density correction matters.", "Positive net rate means moisture added; negative means removed. This is a mass-balance approximation and does not size a condensate drain."], unit_system="IP", method="approximation", sources=[])
 def _hvac_moisture(v):
     water = 4.5 * v["cfm"] * v["delta_grains"] / 7000
-    return [_out("net_moisture_lbh", "Net moisture added", water, "lb/h"), _out("net_moisture_kgh", "Net moisture added", water / LB_PER_KG, "kg/h"), _out("moisture_removed", "Moisture removed", max(0, -water), "lb/h"), _out("moisture_added", "Moisture added", max(0, water), "lb/h")], f"ṁwater = 4.5 × {_display_number(v['cfm'])} × {_display_number(v['delta_grains'])} / 7000 = {_display_number(water)} lb/h"
+    return [_out("net_moisture_lbh", "Net moisture added", water, "lb/h"), _out("net_moisture_kgh", "Net moisture added", water / LB_PER_KG, "kg/h", equivalent_to="net_moisture_lbh"), _out("moisture_removed", "Moisture removed", max(0, -water), "lb/h"), _out("moisture_added", "Moisture added", max(0, water), "lb/h")], f"ṁwater = 4.5 × {_display_number(v['cfm'])} × {_display_operand(v['delta_grains'])} / 7000 = {_display_number(water)} lb/h"
+
+
+def _with_explanation(field, explanation):
+    return dict(field, help_key=None, explanation=explanation,
+                description=explanation + " " + field["role"])
+
+
+LIQUID_HEAT_HELP = "The rate of sensible heat transfer into the liquid. Positive values heat the liquid; negative values cool it."
+LIQUID_DELTA = _with_explanation(
+    _input("delta_temperature", "Water temperature difference", "ΔT", "°F", 10, -300, 300,
+           "Leaving liquid temperature minus entering liquid temperature. Negative when the liquid is cooled."),
+    "The liquid temperature change across the equipment. A temperature difference uses no absolute-temperature offset.")
+GPM_INPUT = _input("gpm", "Water flow", "GPM", "US GPM", 24, 0, 1_000_000,
+                   "Liquid flow in US gallons per minute or the selected metric unit.")
+WATER_ASSUMPTIONS = [
+    "Liquid water only. The rounded coefficient 500 uses approximately 8.33 lb/US gal × 1 Btu/(lb·°F) × 60 min/h, representative of water near 60°F.",
+    "Density and specific heat vary with temperature. For glycol mixtures or other fluid properties, use the liquid heat calculator with supplied density and specific heat.",
+    "ΔT is leaving minus entering liquid temperature. Positive heat warms the liquid; negative heat cools it. A cooling coil warms its chilled water while cooling the air.",
+    "Steady sensible heat transfer with no freezing, boiling or other phase change. Refrigeration tons are a signed heat-rate equivalent at 12,000 Btu/h per ton, not an equipment selection.",
+]
+
+
+@_register("hvac-water-gpm", "hvac-water", "Water heat: 500 × GPM × ΔT", [GPM_INPUT, LIQUID_DELTA],
+           "Q = 500 × GPM × ΔT", "Estimate water-side heat transfer, required water flow, or temperature difference for chilled-water and hot-water circuits.",
+           WATER_ASSUMPTIONS, unit_system="IP", method="approximation", sources=[HYDRONIC_SOURCE])
+def _hvac_water(v):
+    q = 500 * v["gpm"] * v["delta_temperature"]
+    return _heat_outputs(q, "Signed water heat"), f"Q = 500 × {_display_number(v['gpm'])} × {_display_operand(v['delta_temperature'])} = {_display_number(q)} Btu/h"
+
+
+@_register("hvac-water-tons", "hvac-water-tons", "Water tonnage: GPM × ΔT / 24", [GPM_INPUT, LIQUID_DELTA],
+           "tons = GPM × ΔT / 24", "Estimate water-side refrigeration tons, GPM, or temperature difference. At a 10°F water rise, 2.4 GPM transfers one ton.",
+           [*WATER_ASSUMPTIONS, "24 = 12,000 / 500. This is the same fixed-water approximation expressed in refrigeration tons."],
+           unit_system="IP", method="approximation", sources=[HYDRONIC_SOURCE, WATER_TONS_SOURCE])
+def _hvac_water_tons(v):
+    tons = v["gpm"] * v["delta_temperature"] / 24
+    return _heat_outputs(tons * 12000, "Signed water heat"), f"tons = {_display_number(v['gpm'])} × {_display_operand(v['delta_temperature'])} / 24 = {_display_number(tons)} refrigeration tons"
+
+
+@_register("hydronic-fluid-heat", "hydronic-fluid-heat", "Liquid heat: 60 × ρ × cp × GPM × ΔT", [
+    dict(GPM_INPUT, label="Liquid flow"), dict(LIQUID_DELTA, label="Liquid temperature difference"),
+    _input("fluid_density", "Liquid density", "ρ", "lb/US gal", 8.33, .000001, None),
+    _input("specific_heat", "Liquid specific heat", "cp", "Btu/(lb·°F)", 1, .000001, None)],
+    "Q = 60 × ρ × cp × GPM × ΔT", "Solve for heat transfer, liquid flow, temperature difference, density, or specific heat when the other four values are known.",
+    ["Supply liquid properties at the mean operating temperature and actual concentration. Defaults illustrate water only; no glycol concentration or fluid property model is applied.",
+     "Density is in lb/US gal and specific heat in Btu/(lb·°F) in the native formula. 60 converts minutes to hours. In SI, Q (kW) = ρ (kg/m³) × V̇ (m³/s) × cp (kJ/(kg·K)) × ΔT (K).",
+     "Assumes steady flow and constant mean liquid properties, with no freezing, boiling or other phase change.",
+     "ΔT is leaving minus entering liquid temperature. Positive heat warms the liquid; negative heat cools it. Tonnage is a heat-rate equivalent, not an equipment selection."],
+    unit_system="IP", method="fluid_balance", sources=[HYDRONIC_SOURCE])
+def _hydronic_fluid_heat(v):
+    q = 60 * v["fluid_density"] * v["specific_heat"] * v["gpm"] * v["delta_temperature"]
+    substitution = (f"Q = 60 × {_display_number(v['fluid_density'])} × {_display_number(v['specific_heat'])} × "
+                    f"{_display_number(v['gpm'])} × {_display_operand(v['delta_temperature'])} = {_display_number(q)} Btu/h")
+    return _heat_outputs(q, "Signed liquid heat"), substitution
+
+
+for _id in ("hvac-water-gpm", "hvac-water-tons", "hydronic-fluid-heat"):
+    _CATALOG[_id]["approximation_label"] = "Fluid estimate" if _id == "hydronic-fluid-heat" else "Water estimate"
 
 
 def _add_state_group(calculator_id, group_id, label, default_properties, key_map=None, prefix=""):
@@ -642,6 +742,8 @@ def _add_solve_options(calculator_id, result_field, variables, formulas, handler
 def _quotient(numerator, denominator):
     if denominator == 0:
         raise ValueError("These inputs do not determine a unique result because the divisor is zero. Choose another input combination.")
+    if not math.isfinite(denominator):
+        raise ValueError("These inputs do not produce a finite divisor. Reduce the input magnitudes.")
     result = numerator / denominator
     if not math.isfinite(result):
         raise ValueError("These inputs do not produce a finite result.")
@@ -659,25 +761,40 @@ def _bounded_output(field, value):
     return [_out(field["key"], field["label"], value, field["unit"])], None
 
 
-def _add_product_solver(calculator_id, coefficient, result_key, result_label, result_unit):
+def _add_product_solver(calculator_id, coefficient, result_key, result_label, result_unit, coefficient_expression=None,
+                        result_symbol=None, result_explanation=None):
     definition = _CATALOG[calculator_id]
-    first, second = definition["inputs"]
-    result = _input(result_key, result_label, "Q" if result_unit == "Btu/h" else "ṁwater", result_unit,
-                    coefficient * first["default"] * second["default"], None, None)
+    variables = definition["inputs"]
+    coefficient_text = coefficient_expression or f"{coefficient:g}"
+    result = _input(result_key, result_label, result_symbol or ("Q" if result_unit == "Btu/h" else "ṁwater"), result_unit,
+                    coefficient * math.prod(field["default"] for field in variables), None, None)
+    if result_explanation:
+        result = _with_explanation(result, result_explanation)
     def inverse(values, target):
-        field, known = (first, second) if target == first["key"] else (second, first)
-        value = _quotient(values[result_key], coefficient * values[known["key"]])
-        return _bounded_output(field, value)
-    _add_solve_options(calculator_id, result, [first, second], {
-        first["key"]: f"{first['symbol']} = {result['symbol']} / ({coefficient:g} × {second['symbol']})",
-        second["key"]: f"{second['symbol']} = {result['symbol']} / ({coefficient:g} × {first['symbol']})",
-    }, inverse)
+        field = next(field for field in variables if field["key"] == target)
+        known = [other for other in variables if other["key"] != target]
+        value = _quotient(values[result_key], coefficient * math.prod(values[other["key"]] for other in known))
+        rows, _ = _bounded_output(field, value)
+        denominator = " × ".join([coefficient_text, *[_display_operand(values[other["key"]], other["unit"]) for other in known]])
+        substitution = (f"{field['symbol']} = {_display_operand(values[result_key], result_unit)} / "
+                        f"({denominator}) = "
+                        f"{_display_number(rows[0]['value'])} {field['unit']}")
+        return rows, substitution
+    formulas = {}
+    for field in variables:
+        denominator = " × ".join([coefficient_text, *[other["symbol"] for other in variables if other["key"] != field["key"]]])
+        formulas[field["key"]] = f"{field['symbol']} = {result['symbol']} / ({denominator})"
+    _add_solve_options(calculator_id, result, variables, formulas, inverse)
 
 
 _add_product_solver("hvac-sensible-cfm", 1.085, "heat_btuh", "Sensible heat rate", "Btu/h")
 _add_product_solver("hvac-total-cfm", 4.5, "heat_btuh", "Total heat rate", "Btu/h")
 _add_product_solver("hvac-latent-cfm", .68, "heat_btuh", "Latent heat rate", "Btu/h")
-_add_product_solver("hvac-moisture-cfm", 4.5 / 7000, "net_moisture_lbh", "Net moisture added", "lb/h")
+_add_product_solver("hvac-moisture-cfm", 4.5 / 7000, "net_moisture_lbh", "Net moisture added", "lb/h", "(4.5 / 7000)")
+_add_product_solver("hvac-water-gpm", 500, "heat_btuh", "Water heat rate", "Btu/h", result_explanation=LIQUID_HEAT_HELP)
+_add_product_solver("hvac-water-tons", 1 / 24, "refrigeration_tons", "Water tonnage", "refrigeration tons", "(1 / 24)",
+                    result_symbol="tons", result_explanation=LIQUID_HEAT_HELP + " One refrigeration ton equals 12,000 Btu/h.")
+_add_product_solver("hydronic-fluid-heat", 60, "heat_btuh", "Liquid heat rate", "Btu/h", result_explanation=LIQUID_HEAT_HELP)
 
 
 def _selected_definition(request):
@@ -803,7 +920,9 @@ def calculate_equation(request: EquationCalculationRequest | dict) -> dict:
     definition, normalized, effective_units = _normalize_inputs(request)
     handler_values, resolved_states = _resolve_state_inputs(definition, normalized)
     handler = _INVERSE_HANDLERS.get((request.calculator_id, request.solve_for), _HANDLERS[request.calculator_id])
-    rows, substitution = handler(handler_values)
+    calculated = handler(handler_values)
+    rows, substitution = calculated[:2]
+    process_result = calculated[2] if len(calculated) == 3 else None
     if substitution is None:
         values = "; ".join(f"{field['symbol']} = {_display_number(normalized[field['key']])} {field['unit']}" for field in definition["inputs"])
         outputs = "; ".join(f"{row['label']} = {_display_number(row['value'])} {row['unit']}" for row in rows)
@@ -821,8 +940,8 @@ def calculate_equation(request: EquationCalculationRequest | dict) -> dict:
             if not math.isfinite(row["value"]):
                 raise ValueError(f"{row['label']} does not convert to a finite value.")
             row["unit"] = unit
-    engine = dict(ENGINE) if definition["method"] == "psychrolib" else {"name": {"approximation": "Fixed-coefficient HVAC approximation", "unit_conversion": "Explicit unit conversion", "balance": "Dry-air mass balance"}[definition["method"]], "version": "1.0.0"}
-    return {"calculator_id": definition["id"], "equation_id": definition["equation_id"], "title": definition["title"],
+    engine = dict(ENGINE) if definition["method"] == "psychrolib" else {"name": {"approximation": "Fixed-coefficient HVAC approximation", "unit_conversion": "Explicit unit conversion", "balance": "Dry-air mass balance", "fluid_balance": "Liquid sensible heat balance"}[definition["method"]], "version": "1.0.0"}
+    result = {"calculator_id": definition["id"], "equation_id": definition["equation_id"], "title": definition["title"],
             "solve_for": request.solve_for or definition.get("default_solve_for"), "resolved_states": resolved_states,
             "unit_system": definition["unit_system"], "method": definition["method"], "approximate": definition["approximate"],
             "formula": definition["formula"], "substitution": substitution, "inputs": dict(request.inputs),
@@ -830,3 +949,8 @@ def calculate_equation(request: EquationCalculationRequest | dict) -> dict:
             "output_units": dict(request.output_units), "effective_output_units": {row["key"]: row["unit"] for row in rows},
             "normalized_inputs": normalized, "normalized_input_units": {field["key"]: field["unit"] for field in definition["inputs"]},
             "results": rows, "assumptions": list(definition["assumptions"]), "sources": list(definition["sources"]), "engine": engine}
+    if process_result is not None:
+        result["diagram_units"] = request.diagram_units or process_result["units"]["system"]
+        result["process_diagrams"] = build_process_diagrams(process_result, unit_system=request.diagram_units)
+        result["process_diagram_svg"] = render_process_svg(process_result, unit_system=request.diagram_units)
+    return result
