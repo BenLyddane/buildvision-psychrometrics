@@ -13,8 +13,8 @@
     heating: {name: 'Sensible heating', label: 'Heated air', note: 'Raise temperature while keeping humidity ratio constant.', fields: ['temperature']},
     sensible: {name: 'Sensible temperature change', label: 'Leaving air', note: 'Change temperature while keeping humidity ratio constant.', fields: ['temperature']},
     evaporative: {name: 'Evaporative cooling', label: 'Evaporatively cooled air', note: 'Cool and add moisture at constant enthalpy.', fields: ['efficiency']},
-    dry_wheel: {name: 'Dry sensible wheel', label: 'Dry wheel supply outlet', note: 'Recover sensible heat without transferring moisture. Return/supply inlet ratio uses dry-air mass, not CFM. Both outlets must remain at or below saturation.', fields: ['sensible_effectiveness', 'exhaust_flow_ratio']},
-    enthalpy_wheel: {name: 'Enthalpy wheel', label: 'Enthalpy wheel supply outlet', note: 'Recover sensible heat and transfer water vapor between separate air streams. Return/supply inlet ratio uses dry-air mass, not CFM.', fields: ['sensible_effectiveness', 'latent_effectiveness', 'exhaust_flow_ratio']},
+    dry_wheel: {name: 'Dry sensible wheel', label: 'Dry wheel supply outlet', note: 'Recover sensible heat without transferring moisture. Return/outside inlet ratio uses dry-air mass, not CFM. Both outlets must remain at or below saturation.', fields: ['sensible_effectiveness', 'exhaust_flow_ratio']},
+    enthalpy_wheel: {name: 'Enthalpy wheel', label: 'Enthalpy wheel supply outlet', note: 'Recover sensible heat and transfer water vapor between separate air streams. Return/outside inlet ratio uses dry-air mass, not CFM.', fields: ['sensible_effectiveness', 'latent_effectiveness', 'exhaust_flow_ratio']},
     humidification: {name: 'Isothermal humidification', label: 'Humidified air', note: 'Add moisture while keeping dry-bulb temperature constant.', fields: ['moisture']}
   };
   let api, host, panel, quickActions, kindSelect, fields, contextText, note, errorText, submit, closeButton, mixSelect;
@@ -78,7 +78,7 @@
 
   function fieldProperty(name) {
     if (name.startsWith('exhaust_') && airProperties.some(([key]) => key === name.slice(8))) return name.slice(8);
-    const properties = {sensible_effectiveness: 'sensible_effectiveness', latent_effectiveness: 'latent_effectiveness', exhaust_flow_ratio: 'exhaust_flow_ratio', temperature: 'dry_bulb', rh: 'relative_humidity', efficiency: 'relative_humidity', moisture: 'humidity_ratio'};
+    const properties = {sensible_effectiveness: 'sensible_effectiveness', latent_effectiveness: 'latent_effectiveness', total_effectiveness: 'total_effectiveness', exhaust_volume_flow: 'exhaust_volume_flow', exhaust_flow_ratio: 'exhaust_flow_ratio', temperature: 'dry_bulb', rh: 'relative_humidity', efficiency: 'relative_humidity', moisture: 'humidity_ratio'};
     if (!Object.hasOwn(properties, name)) throw new Error('Choose a supported process input.');
     return properties[name];
   }
@@ -94,7 +94,19 @@
 
   function normalizeValues(kind, values, selectedUnits, system) {
     if (!Object.hasOwn(definitions, kind)) throw new Error('Choose a treatment step.');
-    const normalized = Object.fromEntries(definitions[kind].fields.map(name => {
+    let names = definitions[kind].fields;
+    if (isWheel(kind)) {
+      if (values.total_effectiveness != null) {
+        if (kind !== 'enthalpy_wheel') throw inputError('Total effectiveness requires an enthalpy wheel.', ['action', 'total_effectiveness']);
+        if (values.sensible_effectiveness != null || values.latent_effectiveness != null) throw inputError('Choose total effectiveness or separate sensible and latent effectiveness, not both.', ['action', 'total_effectiveness']);
+        names = ['total_effectiveness', 'exhaust_flow_ratio'];
+      }
+      if (values.exhaust_volume_flow != null) {
+        if (values.exhaust_flow_ratio != null) throw inputError('Choose return inlet airflow or a mass flow ratio, not both.', ['action', 'exhaust_volume_flow']);
+        names = names.map(name => name === 'exhaust_flow_ratio' ? 'exhaust_volume_flow' : name);
+      }
+    }
+    const normalized = Object.fromEntries(names.map(name => {
       const target = fieldBasis(name, system);
       return [name, convertField(values[name], name, selectedUnits[name] || target, target)];
     }));
@@ -155,11 +167,23 @@
     }
     if (isWheel(kind)) {
       step.kind = 'wheel'; step.wheel_type = kind === 'dry_wheel' ? 'dry' : 'enthalpy';
-      step.sensible_effectiveness = numeric(values.sensible_effectiveness, 'sensible effectiveness', path('sensible_effectiveness'));
-      step.exhaust_flow_ratio = numeric(values.exhaust_flow_ratio, 'return/supply inlet dry-air mass ratio', path('exhaust_flow_ratio'));
-      if (step.exhaust_flow_ratio < .000001 || step.exhaust_flow_ratio > 1000000) throw inputError('Return/supply inlet dry-air mass ratio must be between 0.000001 and 1,000,000.', path('exhaust_flow_ratio'));
-      if (step.wheel_type === 'enthalpy') step.latent_effectiveness = numeric(values.latent_effectiveness, 'latent effectiveness', path('latent_effectiveness'));
-      for (const name of ['sensible_effectiveness', 'latent_effectiveness']) if (step[name] != null && (step[name] < 0 || step[name] > 1)) throw inputError('Wheel effectiveness must be between 0 and 100%.', path(name));
+      if (values.total_effectiveness != null) {
+        if (step.wheel_type !== 'enthalpy') throw inputError('Total effectiveness requires an enthalpy wheel.', path('wheel_type'), path('total_effectiveness'));
+        if (values.sensible_effectiveness != null || values.latent_effectiveness != null) throw inputError('Choose total effectiveness or separate sensible and latent effectiveness, not both.', path('total_effectiveness'), path('sensible_effectiveness'), path('latent_effectiveness'));
+        step.total_effectiveness = numeric(values.total_effectiveness, 'total effectiveness', path('total_effectiveness'));
+      } else {
+        step.sensible_effectiveness = numeric(values.sensible_effectiveness, 'sensible effectiveness', path('sensible_effectiveness'));
+        if (step.wheel_type === 'enthalpy') step.latent_effectiveness = numeric(values.latent_effectiveness, 'latent effectiveness', path('latent_effectiveness'));
+      }
+      if (values.exhaust_volume_flow != null) {
+        if (values.exhaust_flow_ratio != null) throw inputError('Choose return inlet airflow or a mass flow ratio, not both.', path('exhaust_volume_flow'), path('exhaust_flow_ratio'));
+        step.exhaust_volume_flow = numeric(values.exhaust_volume_flow, 'return inlet airflow', path('exhaust_volume_flow'));
+        if (step.exhaust_volume_flow <= 0) throw inputError('Return inlet airflow must be greater than zero.', path('exhaust_volume_flow'));
+      } else {
+        step.exhaust_flow_ratio = numeric(values.exhaust_flow_ratio, 'return/supply inlet dry-air mass ratio', path('exhaust_flow_ratio'));
+        if (step.exhaust_flow_ratio < .000001 || step.exhaust_flow_ratio > 1000000) throw inputError('Return/supply inlet dry-air mass ratio must be between 0.000001 and 1,000,000.', path('exhaust_flow_ratio'));
+      }
+      for (const name of ['sensible_effectiveness', 'latent_effectiveness', 'total_effectiveness']) if (step[name] != null && (step[name] < 0 || step[name] > 1)) throw inputError('Wheel effectiveness must be between 0 and 100%.', path(name));
       const keys = Object.keys(values.exhaust || {});
       if (keys.length !== 2 || keys.some(key => !airProperties.some(([property]) => property === key)) || (keys.includes('dew_point') && keys.includes('humidity_ratio'))) throw inputError('Choose two independent return air properties.', path('exhaust'));
       step.exhaust = {label: 'Return air inlet', ...Object.fromEntries(keys.map(key => [key, numeric(values.exhaust[key], `return air ${key.replaceAll('_', ' ')}`, path('exhaust', key))]))};
@@ -239,6 +263,26 @@
     });
     wrapper.append(input, suffix);
     label.append(caption, wrapper);
+    if (name.endsWith('_effectiveness')) {
+      const row = document.createElement('span'); row.className = 'efficiency-slider-row';
+      const slider = document.createElement('input');
+      slider.type = 'range'; slider.min = '0'; slider.max = '100'; slider.step = '.1';
+      slider.setAttribute('aria-label', `${title} percent`);
+      const output = document.createElement('output');
+      const sync = () => {
+        const raw = unitTools.readDisplayValue(input);
+        const percent = raw === '' ? NaN : convertField(raw, name, suffix.value, '%');
+        const valid = Number.isFinite(percent) && percent >= 0 && percent <= 100;
+        if (valid) { slider.value = String(percent); slider.setAttribute('aria-valuetext', `${unitTools.format(percent)}%`); }
+        output.textContent = valid ? `${unitTools.format(percent)}%` : 'Check value';
+      };
+      input.addEventListener('input', () => { try { sync(); } catch { output.textContent = 'Check value'; } });
+      suffix.addEventListener('change', sync);
+      slider.addEventListener('input', () => {
+        unitTools.setDisplayValue(input, convertField(slider.value, name, '%', suffix.value)); sync(); setError();
+      });
+      row.append(slider, output); label.append(row); sync();
+    }
     fields.append(label);
     return label;
   }
@@ -322,9 +366,56 @@
       if (definition.fields.includes('moisture')) addField('moisture', 'Moisture increase', defaults.moisture, ip ? 'grains/lb' : 'g/kg');
       if (isWheel(openKind)) {
         renderExhaust(context);
-        addField('sensible_effectiveness', 'Sensible effectiveness', defaults.sensible_effectiveness, '%');
-        if (openKind === 'enthalpy_wheel') addField('latent_effectiveness', 'Latent effectiveness', defaults.latent_effectiveness, '%');
-        addField('exhaust_flow_ratio', 'Return / supply inlet dry-air mass', defaults.exhaust_flow_ratio, 'ratio');
+        const efficiencyGroup = document.createElement('div'); efficiencyGroup.className = 'wheel-exhaust-fields';
+        const efficiencyValues = {sensible_effectiveness: defaults.sensible_effectiveness, latent_effectiveness: defaults.latent_effectiveness, total_effectiveness: defaults.sensible_effectiveness};
+        let effectivenessMode = 'separate';
+        const drawEffectiveness = () => {
+          efficiencyGroup.replaceChildren();
+          const names = effectivenessMode === 'total' ? ['total_effectiveness'] : ['sensible_effectiveness', ...(openKind === 'enthalpy_wheel' ? ['latent_effectiveness'] : [])];
+          for (const name of names) {
+            const title = {sensible_effectiveness: 'Sensible effectiveness', latent_effectiveness: 'Latent effectiveness', total_effectiveness: 'Total effectiveness'}[name];
+            efficiencyGroup.append(addField(name, title, efficiencyValues[name], '%'));
+          }
+          if (effectivenessMode === 'total') {
+            const explanation = document.createElement('p'); explanation.className = 'process-step-note';
+            explanation.textContent = 'Uses the same effectiveness for moisture transfer to estimate both outlet states.';
+            efficiencyGroup.append(explanation);
+          }
+        };
+        if (openKind === 'enthalpy_wheel') {
+          const label = document.createElement('label'); label.className = 'process-step-field process-step-field-wide';
+          const caption = document.createElement('span'); caption.textContent = 'Effectiveness input';
+          const select = document.createElement('select'); select.setAttribute('aria-label', 'Effectiveness input');
+          select.add(new Option('Sensible and latent', 'separate')); select.add(new Option('Total effectiveness', 'total'));
+          select.addEventListener('change', () => {
+            for (const input of efficiencyGroup.querySelectorAll('[data-process-value]')) {
+              const unit = input.parentElement.querySelector('select').value;
+              try { efficiencyValues[input.dataset.processValue] = convertField(unitTools.readDisplayValue(input), input.dataset.processValue, unit, '%'); } catch { efficiencyValues[input.dataset.processValue] = ''; }
+            }
+            effectivenessMode = select.value; drawEffectiveness(); setError();
+          });
+          label.append(caption, select); fields.append(label);
+        }
+        fields.append(efficiencyGroup); drawEffectiveness();
+        const flowLabel = document.createElement('label'); flowLabel.className = 'process-step-field process-step-field-wide';
+        const flowCaption = document.createElement('span'); flowCaption.textContent = 'Return inlet flow';
+        const flowSelect = document.createElement('select'); flowSelect.setAttribute('aria-label', 'Return inlet flow input');
+        flowSelect.add(new Option('Actual airflow', 'volume')); flowSelect.add(new Option('Dry-air mass ratio', 'ratio'));
+        const mass = sourceMassFlow(context.result, context.index);
+        let flowBasis = mass == null ? 'ratio' : 'volume'; flowSelect.value = flowBasis;
+        const flowValues = {exhaust_flow_ratio: defaults.exhaust_flow_ratio, exhaust_volume_flow: mass == null ? '' : mass * state.specific_volume};
+        const flowGroup = document.createElement('div'); flowGroup.className = 'wheel-exhaust-fields';
+        const drawFlow = () => {
+          flowGroup.replaceChildren();
+          const name = flowBasis === 'volume' ? 'exhaust_volume_flow' : 'exhaust_flow_ratio';
+          flowGroup.append(addField(name, flowBasis === 'volume' ? 'Return inlet airflow' : 'Return / outside inlet dry-air mass', flowValues[name], flowBasis === 'volume' ? unitTools.nativeUnit(name, snapshot.units) : 'ratio'));
+        };
+        flowSelect.addEventListener('change', () => {
+          const input = flowGroup.querySelector('[data-process-value]'), name = input.dataset.processValue;
+          try { flowValues[name] = convertField(unitTools.readDisplayValue(input), name, input.parentElement.querySelector('select').value, fieldBasis(name, snapshot.units)); } catch { flowValues[name] = ''; }
+          flowBasis = flowSelect.value; drawFlow(); setError();
+        });
+        flowLabel.append(flowCaption, flowSelect); fields.append(flowLabel, flowGroup); drawFlow();
       }
       note.textContent = definition.note;
     }

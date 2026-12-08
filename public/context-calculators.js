@@ -94,8 +94,11 @@
       if(mass!=null && result.kind==='mixing' && fromIndex<2 && result.mixing){mass*=fromIndex===0?result.mixing.fraction_a:result.mixing.fraction_b;}
       const volume=mass!=null?mass*first.specific_volume:null;
       const pairs={dry_bulb:[first.dry_bulb,temperatureUnit],temperature_c:[first.dry_bulb,temperatureUnit],wet_bulb:[first.wet_bulb,temperatureUnit],relative_humidity:[first.relative_humidity,'%'],humidity_ratio:[first.humidity_ratio,ip?'lb/lb dry air':'kg/kg dry air'],enthalpy:[first.enthalpy,enthalpyUnit],pressure:[result.pressure,pressureUnit],pressure_kpa:[result.pressure,pressureUnit],entering_temperature:[first.dry_bulb,temperatureUnit],entering_rh:[first.relative_humidity,'%'],entering_humidity_ratio:[first.humidity_ratio,ip?'lb/lb dry air':'kg/kg dry air']};
-      if(pair)Object.assign(pairs,{leaving_temperature:[pair.dry_bulb,temperatureUnit],leaving_rh:[pair.relative_humidity,'%'],leaving_humidity_ratio:[pair.humidity_ratio,ip?'lb/lb dry air':'kg/kg dry air'],delta_temperature:[pair.dry_bulb-first.dry_bulb,temperatureUnit],delta_enthalpy:[pair.enthalpy-first.enthalpy,enthalpyUnit],delta_grains:[(pair.humidity_ratio-first.humidity_ratio)*7000,'grains/lb dry air']});
+      if(pair)Object.assign(pairs,{target_temperature:[pair.dry_bulb,temperatureUnit],leaving_temperature:[pair.dry_bulb,temperatureUnit],leaving_rh:[pair.relative_humidity,'%'],leaving_humidity_ratio:[pair.humidity_ratio,ip?'lb/lb dry air':'kg/kg dry air'],delta_temperature:[pair.dry_bulb-first.dry_bulb,temperatureUnit],delta_enthalpy:[pair.enthalpy-first.enthalpy,enthalpyUnit],delta_grains:[(pair.humidity_ratio-first.humidity_ratio)*7000,'grains/lb dry air']});
       if(mass!=null){pairs.dry_air_mass_flow=[mass,massUnit];pairs.mass_flow=[mass,massUnit];pairs.volume_flow=[volume,ip?'CFM':'m³/s'];pairs.cfm=[volume,ip?'CFM':'m³/s'];pairs.supply_airflow=[volume,ip?'CFM':'m³/s'];}
+      const selectedStep=toIndex===fromIndex+1?result.inputs?.steps?.[fromIndex]:null;
+      if(id==='direct-evaporative-cooling'&&selectedStep?.kind==='evaporative')pairs.efficiency=[selectedStep.efficiency,'fraction'];
+      if(id==='isothermal-humidification'&&selectedStep?.kind==='humidification')pairs.humidity_increase=[selectedStep.delta_humidity_ratio,ip?'lb/lb dry air':'kg/kg dry air'];
       let inputFields=calculator.inputs;
       if (['dry-wheel','enthalpy-wheel'].includes(id)) {
         const prior = result.segments?.find(segment => segment.from === fromIndex && segment.wheel)?.wheel;
@@ -104,10 +107,15 @@
           pairs.leaving_temperature=[prior.exhaust_inlet.dry_bulb,temperatureUnit];pairs.leaving_rh=[prior.exhaust_inlet.relative_humidity,'%'];
           if (prior.exhaust_dry_air_mass_flow != null) pairs.exhaust_airflow=[prior.exhaust_dry_air_mass_flow*prior.exhaust_inlet.specific_volume,ip?'CFM':'m³/s'];
           pairs.sensible_effectiveness=[prior.sensible_effectiveness,'fraction'];pairs.latent_effectiveness=[prior.latent_effectiveness,'fraction'];
+          const totalField=calculator.optional_inputs?.find(field=>field.key==='total_effectiveness');
+          if(id==='enthalpy-wheel'&&prior.effectiveness_mode==='total'&&totalField){
+            pairs.total_effectiveness=[prior.total_effectiveness,'fraction'];
+            inputFields=inputFields.filter(field=>field.key!=='latent_effectiveness').map(field=>field.key==='sensible_effectiveness'?totalField:field);
+          }
           const volumeField=calculator.optional_inputs?.find(field=>field.key==='purge_volume_flow');
           if(result.inputs?.steps?.[fromIndex]?.purge_volume_flow!=null&&volumeField){
             pairs.purge_volume_flow=[prior.purge_volume_flow,ip?'CFM':'m³/s'];
-            inputFields=calculator.inputs.map(field=>field.key==='purge_fraction'?volumeField:field);
+            inputFields=inputFields.map(field=>field.key==='purge_fraction'?volumeField:field);
           }
         } else if (pair && mass != null) {
           let exhaustMass = result.state_dry_air_mass_flows?.[toIndex]??result.dry_air_mass_flow;
@@ -117,7 +125,7 @@
       }
       const snapshot=api.getSnapshot();
       if(snapshot.atmosphereMode==='elevation'&&String(snapshot.atmosphereValue).trim()!==''){pairs.elevation=[Number(snapshot.atmosphereValue),ip?'ft':'m'];pairs.elevation_m=pairs.elevation;}
-      if(result.kind==='mixing'&&fromIndex===0&&toIndex===1&&result.mixing?.fraction_a!=null)pairs.fraction_a=[result.mixing.fraction_a,'fraction'];
+      if(result.kind==='mixing'&&[fromIndex,toIndex].every(index=>index===0||index===1)&&fromIndex!==toIndex&&result.mixing?.fraction_a!=null)pairs.fraction_a=[fromIndex===0?result.mixing.fraction_a:result.mixing.fraction_b??1-result.mixing.fraction_a,'fraction'];
       const inputs={},input_units={};
       for(const field of inputFields){
         const source=pairs[field.key],allowed=field.units?.length?field.units:[field.unit];
@@ -133,7 +141,7 @@
         input_units[field.key]=allowed.includes(field.preferred_units?.[result.units.system])?field.preferred_units[result.units.system]:field.unit;
       }
       const usesPair=calculator.inputs.some(field=>['leaving_temperature','leaving_rh','leaving_humidity_ratio','delta_temperature','delta_enthalpy','delta_grains'].includes(field.key));
-      return{inputs,input_units,system:result.units.system,context:`Using ${first.label}${usesPair&&pair?` → ${pair.label}`:''}. ${Object.values(inputs).some(value=>value==='')?'Enter the remaining values.':'Values copied from the current calculation.'}`};
+      return{inputs,input_units,...(['dry-wheel','enthalpy-wheel'].includes(id)?{wheel_points:{supply:'inlet',exhaust:'inlet'}}:{}),system:result.units.system,context:`Using ${first.label}${usesPair&&pair?` → ${pair.label}`:''}. ${Object.values(inputs).some(value=>value==='')?'Enter the remaining values.':'Values copied from the current calculation.'}`};
     }
     async function open(id,options={}){
       const request=++openRequest;

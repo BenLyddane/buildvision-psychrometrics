@@ -121,19 +121,33 @@
     }
     return nearest;
   }
-  if (typeof module !== 'undefined' && module.exports) module.exports = {parsePolyline, clipPolyline, nearestOnPolyline, nearestCurve};
+  function chartZoomSlot(container) {
+    return ['chart-view','shared-chart'].includes(container.id) ? container.closest('.chart-workspace')?.querySelector('[data-chart-zoom]') : null;
+  }
+  function scopeChartSvg(markup,prefix) {
+    const ids=new Map();
+    let scoped=String(markup||'').replace(/(\s)id=(["'])([^"']+)\2/g,(_,space,quote,id)=>{
+      const next=prefix+id;ids.set(id,next);return `${space}id=${quote}${next}${quote}`;
+    });
+    scoped=scoped.replace(/url\(\s*(["']?)#([^)'"\s]+)\1\s*\)/g,(value,quote,id)=>ids.has(id)?`url(${quote}#${ids.get(id)}${quote})`:value);
+    scoped=scoped.replace(/\b((?:xlink:)?href)=(["'])#([^"']+)\2/g,(value,attribute,quote,id)=>ids.has(id)?`${attribute}=${quote}#${ids.get(id)}${quote}`:value);
+    return scoped.replace(/\b(aria-labelledby|aria-describedby)=(["'])([^"']*)\2/g,(_,attribute,quote,references)=>`${attribute}=${quote}${references.split(/\s+/).map(id=>ids.get(id)||id).join(' ')}${quote}`);
+  }
+  if (typeof module !== 'undefined' && module.exports) module.exports = {parsePolyline, clipPolyline, nearestOnPolyline, nearestCurve, chartZoomSlot, scopeChartSvg};
   if (typeof window === 'undefined') return;
   const escape = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const number = (value, decimals = 2) => Number(value).toLocaleString('en-US', {maximumFractionDigits: Math.min(decimals, 2)});
   let chartInstance = 0;
   window.initChart = function initChart(container, result, previousView = null) {
     if (!container || !result) throw new Error('A container and calculation result are required.');
+    const displayStates = result.chart_states || result.states;
     container.replaceChildren();
     const root = document.createElement('div');
     root.className = 'chart-interactive';
     const stage2d = document.createElement('div');
     stage2d.className = 'chart-stage';
-    stage2d.innerHTML = result.chart_svg || '';
+    const chartPrefix=`chart-${++chartInstance}-`;
+    stage2d.innerHTML = scopeChartSvg(result.chart_svg,chartPrefix);
     const stage3d = document.createElement('div');
     stage3d.hidden = true;
     const tooltip = document.createElement('div');
@@ -147,7 +161,7 @@
     let selected = -1;
     let activeReference = null, highlighted = [];
     const svg = stage2d.querySelector('svg');
-    const plot = svg?.querySelector('#chart-plot');
+    const plot = svg?.querySelector(`#${chartPrefix}chart-plot`);
     if (plot) {
       const {left,top,width,height}=plot.dataset;
       const geometry=[left,top,width,height].map(Number);
@@ -191,8 +205,7 @@
     zoomHint.className = 'chart-zoom-hint';
     zoomHint.textContent = 'Zoom in to pan the chart';
     viewControls.append(zoomLabel, zoomTools, fitButton);
-    const panel = container.closest('.chart-workspace');
-    const zoomSlot = panel?.querySelector('[data-chart-zoom]');
+    const zoomSlot = chartZoomSlot(container);
     (zoomSlot || root).prepend(viewControls);
     stage2d.tabIndex = 0;
     stage2d.setAttribute('role', 'region');
@@ -268,7 +281,7 @@
     stateTabs.setAttribute('role','group');
     stateTabs.setAttribute('aria-label','Select air state');
     const colors = ['#4a3aff','#0891b2','#8b5cf6','#d97706','#059669','#db2777','#2563eb','#dc2626','#7c3aed','#0d9488','#64748b','#c026d3'];
-    result.states.forEach((state,index)=>{
+    displayStates.forEach((state,index)=>{
       const button=document.createElement('button');
       button.type='button';button.className='chart-state-chip';
       const color=stage2d.querySelector(`[data-state-index="${index}"] [data-state-marker]`)?.getAttribute('fill') || colors[index%colors.length];
@@ -283,16 +296,17 @@
     inspector.append(stateTabs,stateValues);
     root.append(inspector);
     function updateInspector(index) {
-      const state=result.states[index];
+      const state=displayStates[index];
+      inspector.dataset.chartStateIndex=String(index);
       stateTabs.querySelectorAll('button').forEach((button,i)=>button.setAttribute('aria-pressed',String(i===index)));
       if(!state){stateValues.replaceChildren();return;}
       const units=result.units || {}, ip=units.system==='IP';
       const values=[['dry_bulb','Dry bulb',state.dry_bulb,units.temperature,1],['wet_bulb','Wet bulb',state.wet_bulb,units.temperature,1],['relative_humidity','Relative humidity',state.relative_humidity,'%',1],['dew_point','Dew point',state.dew_point,units.temperature,1],['humidity_ratio','Humidity ratio',state.humidity_ratio*(ip?7000:1000),ip?'gr/lb':'g/kg',2],['enthalpy','Enthalpy',state.enthalpy,ip?'Btu/lb':'kJ/kg',2]];
-      stateValues.innerHTML=values.map(([key,label,value,unit,digits])=>`<div><dt data-property-info="${key}">${escape(label)}</dt><dd>${number(value,digits)} <span>${escape(unit)}</span></dd></div>`).join('');
+      stateValues.innerHTML=values.map(([key,label,value,unit,digits])=>`<div><dt data-property-info="${key}">${escape(label)}</dt><dd data-copy-value="${value}" data-copy-unit="${escape(unit)}">${number(value,digits)} <span>${escape(unit)}</span></dd></div>`).join('');
     }
     const format = (label, value) => `<div class="tooltip-row"><span>${escape(label)}</span><span>${escape(value)}</span></div>`;
     function tooltipContent(index) {
-      const state = result.states[index], units = result.units || {};
+      const state = displayStates[index], units = result.units || {};
       if (!state) return '';
       return `<strong>${escape(state.label)}</strong>` +
         format('Dry bulb', `${number(state.dry_bulb)} ${units.temperature || '°C'}`) +
@@ -331,7 +345,7 @@
     }
     function hide() { tooltip.hidden = true; clearHighlight(); }
     function selectState(index, dispatch = false) {
-      if (!Number.isInteger(index) || index < -1 || index >= result.states.length) return;
+      if (!Number.isInteger(index) || index < -1 || index >= displayStates.length) return;
       selected = index;
       updateInspector(index);
       if (view === '3d') three?.selectState?.(index);
@@ -340,8 +354,13 @@
         node.classList.toggle('is-selected',active);
         node.setAttribute('aria-pressed',String(active));
       });
-      if (dispatch) container.dispatchEvent(new CustomEvent('chart-state-select', {bubbles:true, detail:{index}}));
+      container.dispatchEvent(new CustomEvent('chart-inspector-change', {bubbles:true, detail:{index}}));
+      if (dispatch && index < result.states.length) container.dispatchEvent(new CustomEvent('chart-state-select', {bubbles:true, detail:{index}}));
     }
+    stage3d.addEventListener('chart-display-state-select', event => {
+      event.stopPropagation();
+      selectState(event.detail.index, true);
+    });
     // A finger can select within a 44px target even when the SVG is scaled down.
     // Resolve the closest marker so adjacent hit areas do not mask each other.
     stage2d.addEventListener('click', event => {
@@ -453,11 +472,11 @@
       if (line && !node.dataset.parameter) { node.dataset.parameter = line.dataset.parameter; node.dataset.value = line.dataset.value; }
     });
     const geometry = plot ? Object.fromEntries(Object.entries(plot.dataset).map(([key,value]) => [key,Number(value)])) : null;
-    const envelope = svg?.querySelector('#air-envelope path');
+    const envelope = svg?.querySelector(`#${chartPrefix}air-envelope path`);
     const saturationEdge = envelope ? parsePolyline(envelope.getAttribute('d')).slice(1,-2) : null;
     const curves = Array.from(stage2d.querySelectorAll('path[data-family], path[data-parameter="process"]'), node => {
       const points = parsePolyline(node.getAttribute('d'));
-      const airClipped = Boolean(node.closest('[clip-path="url(#air-envelope)"]'));
+      const airClipped = Boolean(node.closest(`[clip-path="url(#${chartPrefix}air-envelope)"]`));
       return {node, points:geometry ? clipPolyline(points,geometry,airClipped ? saturationEdge : null) : points, visible:true};
     });
     function matchingReferences(node) {
@@ -474,8 +493,8 @@
       const y = geometry.top + geometry.height * (1 - Number(node.dataset.humidityRatioSi) / geometry.humidityRatioMax);
       const group = document.createElementNS('http://www.w3.org/2000/svg','g');
       group.classList.add('chart-reference-guide');
-      group.setAttribute('clip-path','url(#plot-clip)');
-      group.innerHTML = `<g clip-path="url(#air-envelope)"><path class="is-chart-highlighted" d="M${geometry.left},${y} H${geometry.left + geometry.width}" fill="none"/></g>`;
+      group.setAttribute('clip-path',`url(#${chartPrefix}plot-clip)`);
+      group.innerHTML = `<g clip-path="url(#${chartPrefix}air-envelope)"><path class="is-chart-highlighted" d="M${geometry.left},${y} H${geometry.left + geometry.width}" fill="none"/></g>`;
       plot.append(group);
     }
     function showReference(node, event) {
@@ -550,7 +569,7 @@
         stage3d.hidden = false;
         if (!threePromise) {
           stage3d.innerHTML = '<div class="chart-empty"><span class="chart-loader"></span><span>Opening the 3D air process.</span></div>';
-          threePromise = import('/chart-three.js').then(async module => {
+          threePromise = import('/chart-three.js?v=20261207-process-review3').then(async module => {
             if (destroyed) return;
             stage3d.replaceChildren();
             three = await module.createThreeChart(stage3d, result);
@@ -594,7 +613,7 @@
       svg.setAttribute('viewBox',box.join(' '));
     }
     help.open=Boolean(previousView?.reading);
-    selectState(Math.max(0,Math.min(result.states.length-1,previousView?.selected || 0)));
+    selectState(Math.max(0,Math.min(displayStates.length-1,previousView?.selected || 0)));
     function getViewState() {
       const box=svg?.getAttribute('viewBox').split(/\s+/).map(Number);
       return {zoomLevel,selected,reading:help.open,x:zoomLevel>1?(box[0]-baseBox[0])/(baseBox[2]-box[2]):0,y:zoomLevel>1?(box[1]-baseBox[1])/(baseBox[3]-box[3]):0};

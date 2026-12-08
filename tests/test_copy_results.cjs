@@ -82,3 +82,62 @@ test('manual copy handles Tab and Escape before fullscreen handlers and restores
   assert.equal(h.document.activeElement, h.source);
   assert.equal(h.key('Escape').stopped, false);
 });
+
+test('copy state follows the selected wheel exhaust point in the chart inspector', async () => {
+  const h = copyWorkspace();
+  const exhaust = {...h.result.states[0], label: 'Exhaust outlet', dry_bulb: 92.123456789, humidity_ratio: .0145678912345};
+  h.result.chart_states = [...h.result.states, {...exhaust, label: 'Return inlet'}, exhaust];
+  h.workspace.querySelector = selector => selector === '.chart-state-inspector' ? {dataset: {chartStateIndex: '2'}} : null;
+  await h.copy();
+  assert.match(h.copies[0], /Air state\tExhaust outlet/);
+  assert.match(h.copies[0], /Dry bulb\t92\.123456789\t°F/);
+  assert.match(h.copies[0], /Humidity ratio\t101\.975238641\tgrains\/lb dry air/);
+});
+
+function extractors() {
+  const source = fs.readFileSync(require.resolve('../public/copy-results.js'), 'utf8');
+  const context = {};
+  vm.runInNewContext(source.slice(source.indexOf('  const clean ='), source.indexOf('  function stateText()'))
+    + '\nglobalThis.cellText = cellText;globalThis.tableText = tableText;', context);
+  return context;
+}
+function cell(text, {raw, nestedRaw, unit, selectedUnit} = {}) {
+  return {dataset: {...(raw == null ? {} : {copyValue: String(raw)}), ...(unit ? {copyUnit: unit} : {})},
+    querySelector: () => nestedRaw == null ? null : {dataset: {copyValue: String(nestedRaw)}},
+    querySelectorAll: () => selectedUnit ? [{selectedOptions: [{textContent: selectedUnit}]}] : [],
+    cloneNode: () => ({textContent: text, querySelectorAll: () => []}),
+  };
+}
+
+test('property and inspector copies keep raw precision in the displayed unit', () => {
+  const {cellText} = extractors();
+  assert.equal(cellText(cell('0.01 kg/kglb/lbg/kggrains/lb', {nestedRaw: .009880991523996, selectedUnit: 'kg/kg'})), '0.009880991524 kg/kg');
+  assert.equal(cellText(cell('0 gr/lb', {raw: .0007, unit: 'gr/lb'})), '0.0007 gr/lb');
+  assert.equal(cellText(cell('75.12 °F', {raw: 75.123456789, unit: '°F'})), '75.123456789 °F');
+});
+
+test('copied tables preserve numeric precision, selected units, and safe state labels', () => {
+  const {tableText} = extractors();
+  const table = {rows: [
+    {cells: [cell('Air state'), cell('Humidity ratio', {selectedUnit: 'kg/kg'}), cell('Enthalpy', {selectedUnit: 'J/kg'})]},
+    {cells: [cell('=Project supply'), cell('0.01', {raw: .009880991523996}), cell('-1,234.57', {raw: -1234.567891234})]},
+  ]};
+  assert.equal(tableText(table), "Air state\tHumidity ratio kg/kg\tEnthalpy J/kg\n'=Project supply\t0.009880991524\t-1234.56789123");
+});
+
+test('chart inspector publishes selection and raw values for wheel-point copies', () => {
+  const source = fs.readFileSync(require.resolve('../public/chart-interactions.js'), 'utf8');
+  const update = source.slice(source.indexOf('    function updateInspector('), source.indexOf('    const format =', source.indexOf('    function updateInspector(')));
+  const inspector = {dataset: {}}, stateValues = {}, stateTabs = {querySelectorAll: () => []};
+  const state = {dry_bulb: 75.123456789, wet_bulb: 60, relative_humidity: 35, dew_point: 40, humidity_ratio: 1e-7, enthalpy: 30};
+  const context = {inspector, stateValues, stateTabs, displayStates: [{}, {}, state], result: {units: {system: 'IP', temperature: '°F'}}, escape: String, number: value => String(Math.round(value * 100) / 100)};
+  vm.runInNewContext(update + '\nupdateInspector(2);', context);
+  assert.equal(inspector.dataset.chartStateIndex, '2');
+  assert.match(stateValues.innerHTML, /data-copy-value="75\.123456789" data-copy-unit="°F"/);
+  assert.match(stateValues.innerHTML, /data-copy-value="0\.0007" data-copy-unit="gr\/lb"/);
+  const select = source.slice(source.indexOf('    function selectState('), source.indexOf("    stage3d.addEventListener", source.indexOf('    function selectState(')));
+  const events = [];
+  vm.runInNewContext(select + '\nselectState(2,true);', {...context, updateInspector() {}, selected: 0, view: '2d', stage2d: {querySelectorAll: () => []},
+    container: {dispatchEvent: event => events.push(event)}, result: {states: [{}, {}]}, CustomEvent: class {constructor(type, options) {this.type = type;Object.assign(this, options);}}});
+  assert.equal(events.length, 1);assert.equal(events[0].type, 'chart-inspector-change');assert.equal(events[0].detail.index, 2);
+});

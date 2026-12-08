@@ -32,6 +32,38 @@
       return [{...row, unit, value: (native - conversion.offset) / conversion.scale}];
     });
   }
+  function groupResults(result, rows) {
+    const stations = [
+      ['outside_air', 'Outside air', 'OA', 'supply'], ['supply_outlet', 'Supply outlet', 'SA', 'supply'],
+      ['return_air', 'Return air', 'RA', 'return'], ['exhaust_outlet', 'Exhaust outlet', 'EA', 'return'],
+      ['stream_a', 'Stream A', 'A', 'supply'], ['stream_b', 'Stream B', 'B', 'return'],
+      ['entering', 'Entering air', 'IN', 'supply'], ['leaving', 'Leaving air', 'OUT', 'return'],
+      ['mixed', 'Mixed air', 'MIX', 'mixed'],
+    ];
+    if(!result.process_diagrams?.length&&!rows.some(row=>stations.some(([prefix])=>row.key.startsWith(`${prefix}_`))))return [{id:'results',label:'',rows}];
+    const groups = new Map();
+    const flowStations = {supply_dry_air_mass_flow:'outside_air',exhaust_dry_air_mass_flow:'return_air'};
+    for(const row of rows){
+      const station=stations.find(([prefix])=>row.key.startsWith(`${prefix}_`)||flowStations[row.key]===prefix);
+      let id,label,badge='',tone='balance',status='';
+      if(station){
+        [id,label,badge,tone]=station;
+        if(result.wheel_points){
+          const known=id===(result.wheel_points.supply==='outlet'?'supply_outlet':'outside_air')||id===(result.wheel_points.exhaust==='outlet'?'exhaust_outlet':'return_air');
+          status=known?'Known point':'Calculated point';
+        }
+      }else if(row.key.startsWith('purge_')){id='purge';label='Purge allowance';}
+      else if(/moisture|water|condensate/.test(row.key)){id='moisture';label='Moisture transfer';}
+      else if(row.quantity==='heat_rate'||/load|heat|recovery/.test(row.key)){id='heat';label='Heat transfer';}
+      else if(/flow|fraction|volume/.test(row.key)){id='airflow';label='Airflow and balance';}
+      else{id='process';label='Process results';}
+      if(!groups.has(id))groups.set(id,{id,label,badge,tone,status,rows:[]});
+      const displayLabel=station&&row.label.includes(':')?row.label.slice(row.label.indexOf(':')+1).trim():row.label;
+      groups.get(id).rows.push({...row,display_label:displayLabel.charAt(0).toUpperCase()+displayLabel.slice(1)});
+    }
+    const order=[...stations.map(([id])=>id),'airflow','heat','moisture','purge','process'];
+    return [...groups.values()].sort((a,b)=>order.indexOf(a.id)-order.indexOf(b.id));
+  }
   const coefficient = value => String(Number(value.toPrecision(12)));
   function conversionExpression(row, sourceUnit, operand) {
     const source = affine(row, sourceUnit), target = affine(row, row.unit);
@@ -60,7 +92,7 @@
     });
     return {formula: formula.join('; '), substitution: substitution.join('; ')};
   }
-  const api = {displayedResults, conversionPresentation, sameUnit};
+  const api = {displayedResults, groupResults, conversionPresentation, sameUnit};
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else window.PsychroEquationResults = api;
 })();

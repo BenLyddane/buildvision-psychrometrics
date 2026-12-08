@@ -4,7 +4,7 @@
   const unitTools = typeof window === 'undefined' ? require('./input-units.js') : window.PsychroInputUnits;
   const kinds = {sensible: 'Sensible heating or cooling', cooling_coil: 'Cooling coil', evaporative: 'Evaporative cooling', humidification: 'Isothermal humidification', wheel: 'Recovery wheel'};
   const fields = {sensible: ['target_dry_bulb'], cooling_coil: ['target_dry_bulb', 'relative_humidity'], evaporative: ['efficiency'], humidification: ['delta_humidity_ratio']};
-  const labels = {target_dry_bulb: 'Leaving dry bulb', relative_humidity: 'Leaving relative humidity', efficiency: 'Saturation effectiveness', delta_humidity_ratio: 'Moisture added', sensible_effectiveness: 'Sensible effectiveness', latent_effectiveness: 'Latent effectiveness', exhaust_flow_ratio: 'Return / supply inlet dry-air mass ratio', exhaust_volume_flow: 'Return inlet airflow', purge_fraction: 'Purge percentage', purge_volume_flow: 'Purge airflow'};
+  const labels = {target_dry_bulb: 'Leaving dry bulb', relative_humidity: 'Leaving relative humidity', efficiency: 'Saturation effectiveness', delta_humidity_ratio: 'Moisture added', sensible_effectiveness: 'Sensible effectiveness', latent_effectiveness: 'Latent effectiveness', total_effectiveness: 'Total effectiveness', exhaust_flow_ratio: 'Return / outside inlet dry-air mass ratio', exhaust_volume_flow: 'Return inlet airflow', purge_fraction: 'Purge percentage', purge_volume_flow: 'Purge airflow'};
   const stateLabels = {dry_bulb: 'Dry-bulb temperature', wet_bulb: 'Wet-bulb temperature', dew_point: 'Dew-point temperature', relative_humidity: 'Relative humidity', humidity_ratio: 'Humidity ratio', enthalpy: 'Enthalpy', specific_volume: 'Specific volume', density: 'Moist-air density'};
   const propertyNames = Object.keys(stateLabels);
   const notes = {
@@ -12,7 +12,7 @@
     cooling_coil: 'Specify leaving temperature and humidity. The coil can remove heat and moisture.',
     evaporative: 'Effectiveness sets the approach to saturation at constant enthalpy.',
     humidification: 'Temperature stays constant. External heat supplies the added vapor enthalpy.',
-    wheel: 'Return air passes to the exhaust outlet and exchanges heat and, for an enthalpy wheel, moisture with the supply air. The flow ratio uses dry-air mass, not volume. Both leaving states must remain at or below saturation.',
+    wheel: 'Return air passes to the exhaust outlet and exchanges heat and, for an enthalpy wheel, moisture with the outside air. The flow ratio uses dry-air mass, not volume. Both leaving states must remain at or below saturation.',
   };
   const copy = value => JSON.parse(JSON.stringify(value));
   function inputError(message, ...paths) {
@@ -70,11 +70,30 @@
     return {...defaultStep(kind, temperature, system, enteringState), label};
   }
   function stepFields(step) {
-    return step.kind === 'wheel' ? ['sensible_effectiveness', ...(step.wheel_type === 'enthalpy' ? ['latent_effectiveness'] : []), step.exhaust_volume_flow != null ? 'exhaust_volume_flow' : 'exhaust_flow_ratio', step.purge_volume_flow != null ? 'purge_volume_flow' : 'purge_fraction'] : fields[step.kind];
+    return step.kind === 'wheel' ? [...(step.total_effectiveness != null ? ['total_effectiveness'] : ['sensible_effectiveness', ...(step.wheel_type === 'enthalpy' ? ['latent_effectiveness'] : [])]), step.exhaust_volume_flow != null ? 'exhaust_volume_flow' : 'exhaust_flow_ratio', step.purge_volume_flow != null ? 'purge_volume_flow' : 'purge_fraction'] : fields[step.kind];
+  }
+  function replaceWheelEffectiveness(step, mode) {
+    if (!['total', 'separate'].includes(mode)) throw new Error('Choose total effectiveness or sensible and latent effectiveness.');
+    if (mode === 'total' && step.wheel_type !== 'enthalpy') throw new Error('Total effectiveness requires an enthalpy wheel.');
+    const result = {...step};
+    if (mode === 'total') {
+      result.total_effectiveness ??= result.sensible_effectiveness ?? .75;
+      delete result.sensible_effectiveness; delete result.latent_effectiveness;
+    } else {
+      result.sensible_effectiveness ??= result.total_effectiveness ?? .75;
+      if (result.wheel_type === 'enthalpy') result.latent_effectiveness ??= result.total_effectiveness ?? .65;
+      else delete result.latent_effectiveness;
+      delete result.total_effectiveness;
+    }
+    return result;
   }
   function validateWheelStep(step, system = 'SI', index = 0) {
     const path = (...keys) => ['steps', index, ...keys];
     if (!['dry', 'enthalpy'].includes(step.wheel_type)) throw inputError(`Step ${index + 1}: choose a dry or enthalpy wheel.`, path('wheel_type'));
+    if (step.total_effectiveness != null) {
+      if (step.wheel_type !== 'enthalpy') throw inputError('Total effectiveness requires an enthalpy wheel.', path('wheel_type'), path('total_effectiveness'));
+      if (step.sensible_effectiveness != null || step.latent_effectiveness != null) throw inputError('Choose total effectiveness or separate sensible and latent effectiveness, not both.', path('total_effectiveness'), path('sensible_effectiveness'), path('latent_effectiveness'));
+    }
     const exhaust = step.exhaust;
     if (!exhaust || typeof exhaust !== 'object') throw inputError(`Step ${index + 1}: enter the return air inlet state.`, path('exhaust'));
     const supplied = propertyNames.filter(property => exhaust[property] != null);
@@ -148,7 +167,7 @@
     return payload;
   }
   if (typeof document === 'undefined') {
-    if (typeof module !== 'undefined') module.exports = {defaultStep, replaceStepKind, buildPayload, validateWheelStep, replaceExhaustProperty};
+    if (typeof module !== 'undefined') module.exports = {defaultStep, replaceStepKind, buildPayload, validateWheelStep, replaceExhaustProperty, replaceWheelEffectiveness};
     return;
   }
   const escape = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
@@ -200,7 +219,7 @@
   function fieldUnit(field, index) {
     const options = field === 'efficiency' ? ['%', 'fraction'] : unitTools.options(field);
     const chosen = unitChoices[index]?.[field];
-    return options.includes(chosen) ? chosen : ['efficiency', 'sensible_effectiveness', 'latent_effectiveness', 'purge_fraction'].includes(field) ? '%' : field === 'delta_humidity_ratio' ? draft.units === 'IP' ? 'grains/lb' : 'g/kg' : unitTools.nativeUnit(field, draft.units);
+    return options.includes(chosen) ? chosen : ['efficiency', 'sensible_effectiveness', 'latent_effectiveness', 'total_effectiveness', 'purge_fraction'].includes(field) ? '%' : field === 'delta_humidity_ratio' ? draft.units === 'IP' ? 'grains/lb' : 'g/kg' : unitTools.nativeUnit(field, draft.units);
   }
   function toDisplay(value, field, unit) {
     if (value === '' || value == null) return '';
@@ -232,7 +251,7 @@
     const bounds = field === 'efficiency' ? {min: 0, max: selected === '%' ? 100 : 1} : unitTools.bounds(field, selected);
     if (bounds.min != null) bounds.min = Math.floor(bounds.min * 100) / 100;
     if (bounds.max != null) bounds.max = Math.ceil(bounds.max * 100) / 100;
-    const efficiency=['efficiency','sensible_effectiveness','latent_effectiveness'].includes(field);
+    const efficiency=['efficiency','sensible_effectiveness','latent_effectiveness','total_effectiveness'].includes(field);
     const percent=Number.isFinite(step[field])?step[field]*100:0;
     return `<label class="process-parameter${efficiency?' process-efficiency':''}"><span>${escape(labels[field])}</span><span class="process-parameter-value"><input type="number" step="any" inputmode="decimal" required value="${escape(display(toDisplay(step[field], field, selected)))}" ${bounds.min != null ? `min="${bounds.min}"` : ''} ${bounds.max != null ? `max="${bounds.max}"` : ''} data-process-field="${field}" data-step="${index}" aria-label="Step ${index + 1} ${escape(labels[field].toLowerCase())}"><select data-process-unit="${field}" data-step="${index}" aria-label="Step ${index + 1} ${escape(labels[field].toLowerCase())} unit">${options.map(option => `<option${option === selected ? ' selected' : ''}>${escape(option)}</option>`).join('')}</select></span>${efficiency?`<span class="efficiency-slider-row"><input type="range" min="0" max="100" step="0.1" value="${escape(percent)}" data-process-efficiency="${field}" data-step="${index}" aria-label="Step ${index+1} ${escape(labels[field].toLowerCase())} percent" aria-valuetext="${escape(display(percent))}%"><output data-process-percent="${field}" data-step="${index}">${escape(display(percent))}%</output></span><span class="efficiency-scale"><span>0%</span><span>100%</span></span>`:''}</label>`;
   }
@@ -244,12 +263,12 @@
     const step = draft?.steps[index], result = resolvedResult || api.getResult(), wheel = result?.segments?.[index]?.wheel;
     if (!step || step.kind !== 'wheel') return;
     if ((step.exhaust_volume_flow != null ? 'volume' : 'ratio') === basis) return;
-    if ((!resolvedResult && !api.isFresh()) || !wheel || result.units.system !== draft.units) throw new Error('Complete the air conditions and supply airflow before changing the return inlet flow input.');
+    if ((!resolvedResult && !api.isFresh()) || !wheel || result.units.system !== draft.units) throw new Error('Complete the air conditions and outside airflow before changing the return inlet flow input.');
     let value;
     const snapshot = api.getSnapshot(), flow = window.PsychroFlow;
     let supplyConfig = null;
     if (basis === 'volume') {
-      if (!(wheel.exhaust_dry_air_mass_flow > 0)) throw new Error('Enter supply airflow before setting actual return inlet airflow.');
+      if (!(wheel.exhaust_dry_air_mass_flow > 0)) throw new Error('Enter outside airflow before setting actual return inlet airflow.');
       value = wheel.exhaust_dry_air_mass_flow * wheel.exhaust_inlet.specific_volume;
       const config = flow.configFor(snapshot);
       const firstAbsolute = draft.steps.findIndex(item => item.kind === 'wheel');
@@ -275,7 +294,7 @@
     }).join('')}<div class="process-wheel-airflow"><label class="process-wheel-property-name"><span>Return inlet flow</span><select data-wheel-flow-basis data-step="${index}" aria-label="Step ${index + 1} return inlet flow"><option value="volume"${step.exhaust_volume_flow != null ? ' selected' : ''}>Actual airflow</option><option value="ratio"${step.exhaust_volume_flow == null ? ' selected' : ''}>Dry-air mass ratio</option></select></label>${fieldMarkup(step, index, step.exhaust_volume_flow != null ? 'exhaust_volume_flow' : 'exhaust_flow_ratio')}<p>Actual airflow is measured at this return air inlet. Each inlet uses its own air density.</p></div></fieldset>`;
   }
   function wheelMarkup(step, index) {
-    return `<label class="process-parameter process-wheel-type"><span>Wheel type</span><select data-wheel-type data-step="${index}" aria-label="Step ${index + 1} wheel type"><option value="dry"${step.wheel_type === 'dry' ? ' selected' : ''}>Dry wheel (sensible only)</option><option value="enthalpy"${step.wheel_type === 'enthalpy' ? ' selected' : ''}>Enthalpy wheel (sensible + latent)</option></select></label>${exhaustMarkup(step, index)}`;
+    return `<label class="process-parameter process-wheel-type"><span>Wheel type</span><select data-wheel-type data-step="${index}" aria-label="Step ${index + 1} wheel type"><option value="dry"${step.wheel_type === 'dry' ? ' selected' : ''}>Dry wheel (sensible only)</option><option value="enthalpy"${step.wheel_type === 'enthalpy' ? ' selected' : ''}>Enthalpy wheel (sensible + latent)</option></select></label>${exhaustMarkup(step, index)}${step.wheel_type === 'enthalpy' ? `<label class="process-parameter process-wheel-type"><span>Effectiveness input</span><select data-wheel-effectiveness-mode data-step="${index}" aria-label="Step ${index + 1} effectiveness input"><option value="separate"${step.total_effectiveness == null ? ' selected' : ''}>Sensible and latent</option><option value="total"${step.total_effectiveness != null ? ' selected' : ''}>Total effectiveness</option></select></label>${step.total_effectiveness != null ? '<p class="process-editor-note">Uses the same effectiveness for moisture transfer to estimate both outlet states.</p>' : ''}` : ''}`;
   }
   function purgeMarkup(step, index) {
     const volume = step.purge_volume_flow != null;
@@ -434,7 +453,7 @@
     }
   }
   function syncEfficiency(index, field) {
-    if(!['efficiency','sensible_effectiveness','latent_effectiveness'].includes(field))return;
+    if(!['efficiency','sensible_effectiveness','latent_effectiveness','total_effectiveness'].includes(field))return;
     const value=draft.steps[index][field],valid=value!==''&&value!=null&&Number.isFinite(value)&&value>=0&&value<=1;
     const slider=host.querySelector(`[data-process-efficiency="${field}"][data-step="${index}"]`),output=host.querySelector(`[data-process-percent="${field}"][data-step="${index}"]`);
     if(slider&&valid){slider.value=String(value*100);slider.setAttribute('aria-valuetext',`${display(value*100)}%`);}
@@ -484,11 +503,17 @@
         try { changeWheelFlowBasis(index, event.target.value); render(); findControl(`[data-wheel-flow-basis][data-step="${index}"]`)?.focus(); }
         catch (error) { event.target.value = draft.steps[index].exhaust_volume_flow != null ? 'volume' : 'ratio';reportError(error,[event.target]); }
       }
+      else if (event.target.hasAttribute('data-wheel-effectiveness-mode')) {
+        try {
+          const step = replaceWheelEffectiveness(draft.steps[index], event.target.value);
+          markEdited(); draft.steps[index] = step; render();
+          host.querySelector(`[data-wheel-effectiveness-mode][data-step="${index}"]`)?.focus();
+        } catch (error) { reportError(error, [event.target]); }
+      }
       else if (event.target.hasAttribute('data-process-kind')) { const step=replaceStepKind(draft.steps[index],event.target.value,priorTemperature(index),draft.units,priorState(index));markEdited();draft.steps[index]=step;unitChoices[index]={};api.setExtra('processFieldUnits',unitChoices);render(); }
       else if (event.target.hasAttribute('data-wheel-type')) {
         markEdited(); draft.steps[index].wheel_type = event.target.value;
-        if (event.target.value === 'dry') delete draft.steps[index].latent_effectiveness;
-        else draft.steps[index].latent_effectiveness ??= .65;
+        draft.steps[index] = replaceWheelEffectiveness(draft.steps[index], event.target.value === 'enthalpy' && draft.steps[index].total_effectiveness != null ? 'total' : 'separate');
         render(); host.querySelector(`[data-wheel-type][data-step="${index}"]`)?.focus();
       } else if (event.target.dataset.exhaustUnit) {
         const property = event.target.dataset.exhaustUnit;

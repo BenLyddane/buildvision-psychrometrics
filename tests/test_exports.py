@@ -37,7 +37,7 @@ def test_pdf_has_branding_properties_loads_and_traceable_basis(process):
 def test_slides_have_editable_tables_full_basis_and_high_resolution_chart(process):
     payload = render_slides(process)
     deck = Presentation(BytesIO(payload))
-    assert len(deck.slides) == 4 + len(process['process_diagrams'])
+    assert len(deck.slides) == 5 + len(process['process_diagrams'])
     table_text = '\n'.join(cell.text for slide in deck.slides for shape in slide.shapes if shape.has_table for row in shape.table.rows for cell in row.cells)
     assert 'Outdoor air' in table_text and '-54.42' in table_text
     assert 'g/kg dry air' in table_text
@@ -65,7 +65,7 @@ def test_twelve_long_labels_survive_pdf_and_slide_pagination():
     for i in range(12): assert f'Equipment state {i+1}:' in extracted
     assert 'café Δ' in extracted
     deck = Presentation(BytesIO(render_slides(result)))
-    assert len(deck.slides) == 6 + diagram_count
+    assert len(deck.slides) == 8 + diagram_count
     table_text = '\n'.join(cell.text for slide in deck.slides for shape in slide.shapes if shape.has_table for row in shape.table.rows for cell in row.cells)
     for state in states: assert state['label'] in table_text
 

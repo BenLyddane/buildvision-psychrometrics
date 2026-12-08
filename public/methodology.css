@@ -151,6 +151,15 @@
 }
 
 /* Known-property and equation target selection. */
+.calculator-explorer .equation-wheel-station,.calculator-explorer .equation-wheel-effectiveness{align-items:center;padding-top:10px}
+.calculator-explorer .equation-wheel-station>label,.calculator-explorer .equation-wheel-effectiveness>label{font-size:12px;font-weight:500;color:#334155}
+.calculator-explorer .equation-wheel-station>select,.calculator-explorer .equation-wheel-effectiveness>select{max-width:100%;min-height:40px;border:1px solid #abbbff;border-radius:6px;background-color:#fff;color:#3f31de;font:500 12px/1.5 Inter,system-ui,sans-serif;padding:9px 30px 9px 10px;cursor:pointer}
+.calculator-explorer .equation-wheel-station>span,.calculator-explorer .equation-wheel-effectiveness>span{flex-basis:100%}
+.equation-psychrometric-chart{grid-column:1/-1;min-width:0;padding:18px 0}
+.equation-psychrometric-chart>h4{font-size:14px;font-weight:500;margin:0 0 6px;color:#334155}
+.equation-psychrometric-chart>p{font-size:12px;line-height:1.6;color:#64748b;margin:0 0 14px}
+.equation-psychrometric-chart .chart-stage>svg{display:block;width:100%;height:auto}
+@media(max-width:760px),(pointer:coarse){.calculator-explorer .equation-wheel-station>select,.calculator-explorer .equation-wheel-effectiveness>select{font-size:16px;min-height:44px;width:100%}}
 .calculator-explorer .equation-state-heading{grid-column:1/-1;display:flex;align-items:baseline;flex-wrap:wrap;gap:5px 12px;padding-top:3px;border-bottom:1px solid #e2e8f0;padding-bottom:9px}
 .calculator-explorer .equation-state-heading strong{font-size:12px;font-weight:500;color:#334155}
 .calculator-explorer .equation-state-heading span{font-size:11px;color:#64748b;line-height:1.5}

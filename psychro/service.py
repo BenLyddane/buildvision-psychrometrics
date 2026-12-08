@@ -13,7 +13,7 @@ from xml.etree import ElementTree
 import resvg_py
 from pydantic import BaseModel, ConfigDict
 
-from psychro.charts import render_svg
+from psychro.charts import chart_display_data, render_svg
 from psychro.process_visuals import build_process_diagrams, render_process_svg
 from psychro.engine import (
     CalculationRequest,
@@ -79,6 +79,8 @@ def decode_chart(token: str) -> tuple[Mode, BaseModel]:
 
 def execute(mode: Mode, inputs: BaseModel, base_url: str = "", include_svg: bool = True) -> dict:
     result = CALCULATORS[mode](inputs)
+    if any(segment.get("wheel") for segment in result.get("segments", [])):
+        result.update(chart_display_data(result))
     if inputs.chart_options is not None:
         result["chart_options"] = inputs.chart_options.model_dump()
     token, digest = encode_chart(mode, inputs)

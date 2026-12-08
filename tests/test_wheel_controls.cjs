@@ -231,3 +231,49 @@ test('actual purge converts across system changes without changing physical flow
   assert.deepEqual(units.bounds('purge_fraction','%'),{unit:'%',min:0,max:100,exclusiveMax:true});
   assert.equal(units.bounds('purge_volume_flow','CFM').exclusiveMin,undefined);
 });
+
+test('total effectiveness switches modes without submitting stale separate inputs', () => {
+  const {replaceWheelEffectiveness} = require('../public/process-controls.js');
+  const original = defaultStep('wheel', 35, 'SI'), before = structuredClone(original);
+  const total = replaceWheelEffectiveness(original, 'total');
+  assert.equal(total.total_effectiveness, .75);
+  assert.ok(!Object.hasOwn(total, 'sensible_effectiveness'));
+  assert.ok(!Object.hasOwn(total, 'latent_effectiveness'));
+  assert.deepEqual(original, before);
+  const payload = buildPayload(snapshot, recipe({...total, total_effectiveness: .7123456789}));
+  assert.equal(payload.steps[0].total_effectiveness, .7123456789);
+  assert.ok(!Object.hasOwn(payload.steps[0], 'sensible_effectiveness'));
+  assert.ok(!Object.hasOwn(payload.steps[0], 'latent_effectiveness'));
+  const separate = replaceWheelEffectiveness(total, 'separate');
+  assert.equal(separate.sensible_effectiveness, .75);
+  assert.equal(separate.latent_effectiveness, .75);
+  assert.ok(!Object.hasOwn(separate, 'total_effectiveness'));
+  const dry = replaceWheelEffectiveness({...total, wheel_type: 'dry'}, 'separate');
+  assert.equal(dry.sensible_effectiveness, .75);
+  assert.ok(!Object.hasOwn(dry, 'total_effectiveness'));
+  assert.ok(!Object.hasOwn(dry, 'latent_effectiveness'));
+  assert.throws(() => replaceWheelEffectiveness(dry, 'total'), /enthalpy wheel/);
+});
+
+test('total effectiveness validates its range and exclusive input contract', () => {
+  const {replaceWheelEffectiveness} = require('../public/process-controls.js');
+  const total = replaceWheelEffectiveness(defaultStep('wheel', 35, 'SI'), 'total');
+  for (const bad of ['', ' ', null, undefined, true, NaN, Infinity, -.01, 1.01]) {
+    assert.throws(() => validateWheelStep({...total, total_effectiveness: bad}));
+  }
+  for (const bound of [0, 1]) assert.equal(validateWheelStep({...total, total_effectiveness: bound}).total_effectiveness, bound);
+  for (const field of ['sensible_effectiveness', 'latent_effectiveness']) {
+    assert.throws(() => validateWheelStep({...total, [field]: 0}), /not both/);
+  }
+  assert.throws(() => validateWheelStep({...total, wheel_type: 'dry'}), /enthalpy wheel/);
+});
+
+test('total effectiveness keeps its fraction and precision across display and SI/IP changes', () => {
+  const {replaceWheelEffectiveness} = require('../public/process-controls.js');
+  const original = recipe({...replaceWheelEffectiveness(defaultStep('wheel', 35, 'SI'), 'total'), total_effectiveness: .7123456789});
+  near(units.convert(71.23456789, 'total_effectiveness', '%', 'fraction'), .7123456789);
+  assert.deepEqual(units.bounds('total_effectiveness', '%'), {unit: '%', min: 0, max: 100});
+  const ip = units.convertRecipe(original, 'SI', 'IP');
+  assert.equal(ip.steps[0].total_effectiveness, original.steps[0].total_effectiveness);
+  assert.equal(buildPayload(snapshot, ip).steps[0].total_effectiveness, original.steps[0].total_effectiveness);
+});

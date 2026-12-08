@@ -165,3 +165,35 @@ test('wheel requests preserve elevation and optional mass flow and reject stale 
   assert.throws(() => buildRequest('dry_wheel', values, {...ctx, index: 10}), /Calculate the current/);
   assert.throws(() => buildRequest('dry_wheel', values, {...ctx, result: {...ctx.result, units: {system: 'IP'}}}), /Calculate the current/);
 });
+
+test('total wheel actions accept one effectiveness and independent return airflow in every unit', () => {
+  for (const system of ['SI', 'IP']) for (const flowUnit of units.options('exhaust_volume_flow')) {
+    const raw = {total_effectiveness: 71.23456789, exhaust_volume_flow: units.convert(.8, 'exhaust_volume_flow', 'm³/s', flowUnit), exhaust_dry_bulb: 24, exhaust_relative_humidity: 50};
+    const normalized = normalizeValues('enthalpy_wheel', raw, {total_effectiveness: '%', exhaust_volume_flow: flowUnit, exhaust_dry_bulb: '°C'}, system);
+    const ctx = context(system), request = buildRequest('enthalpy_wheel', normalized, ctx), wheel = request.steps[0];
+    near(wheel.total_effectiveness, .7123456789);
+    near(wheel.exhaust_volume_flow, units.convert(.8, 'exhaust_volume_flow', 'm³/s', units.nativeUnit('exhaust_volume_flow', system)));
+    assert.ok(!Object.hasOwn(wheel, 'sensible_effectiveness'));
+    assert.ok(!Object.hasOwn(wheel, 'latent_effectiveness'));
+    assert.ok(!Object.hasOwn(wheel, 'exhaust_flow_ratio'));
+    assert.equal(request.dry_air_mass_flow, ctx.result.dry_air_mass_flow);
+  }
+});
+
+test('wheel actions reject total/separate and flow-basis conflicts instead of ignoring fields', () => {
+  const total = {total_effectiveness: .7, exhaust_volume_flow: .8, exhaust: values.exhaust};
+  for (const field of ['sensible_effectiveness', 'latent_effectiveness']) {
+    assert.throws(() => buildRequest('enthalpy_wheel', {...total, [field]: 0}, context('SI')), /not both/);
+    assert.throws(() => normalizeValues('enthalpy_wheel', {...total, [field]: 0}, {}, 'SI'), /not both/);
+  }
+  assert.throws(() => buildRequest('dry_wheel', total, context('SI')), /enthalpy wheel/);
+  assert.throws(() => normalizeValues('dry_wheel', total, {}, 'SI'), /enthalpy wheel/);
+  assert.throws(() => buildRequest('enthalpy_wheel', {...total, exhaust_flow_ratio: 1}, context('SI')), /not both/);
+  assert.throws(() => normalizeValues('enthalpy_wheel', {...total, exhaust_flow_ratio: 1}, {}, 'SI'), /not both/);
+  for (const bad of ['', ' ', null, undefined, true, NaN, Infinity, -.1, 1.1]) {
+    assert.throws(() => buildRequest('enthalpy_wheel', {...total, total_effectiveness: bad}, context('SI')));
+  }
+  for (const bad of ['', ' ', null, undefined, true, NaN, Infinity, 0, -.1]) {
+    assert.throws(() => buildRequest('enthalpy_wheel', {...total, exhaust_volume_flow: bad}, context('SI')));
+  }
+});

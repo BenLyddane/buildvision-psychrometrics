@@ -253,10 +253,10 @@ def test_mixing_draws_two_distinct_inlet_paths_with_the_solved_shares():
 def test_wheel_has_separate_supply_and_return_roles_and_a_circular_rotor():
     diagram, = build_process_diagrams(solved('enthalpy_wheel'))
     streams = {stream['id']: stream for stream in diagram['streams']}
-    assert streams['supply_inlet']['label'] == 'Supply inlet'
-    assert streams['supply_outlet']['label'] == 'Supply outlet'
-    assert streams['exhaust_inlet']['label'] == 'Return air inlet'
-    assert streams['exhaust_outlet']['label'] == 'Exhaust outlet'
+    assert streams['supply_inlet']['label'] == 'Outside air (OA)'
+    assert streams['supply_outlet']['label'] == 'Supply outlet (SA)'
+    assert streams['exhaust_inlet']['label'] == 'Return air inlet (RA)'
+    assert streams['exhaust_outlet']['label'] == 'Exhaust outlet (EA)'
     root = ET.fromstring(diagram['svg'])
     assert any(float(node.attrib.get('r', 0)) >= 120 for node in root.iter('{http://www.w3.org/2000/svg}circle'))
     assert 'separately' in diagram['description']

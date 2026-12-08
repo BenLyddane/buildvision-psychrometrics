@@ -142,3 +142,24 @@
 }
 
 .equation-purge-heading select{max-width:240px;min-height:36px;font:inherit}
+
+/* Keep station inputs, air-state results and transfer totals visually distinct. */
+#equations .equation-input-grid .equation-efficiency{order:0}
+#equations .equation-result-groups{display:grid;gap:18px;min-width:0}
+#equations .equation-result-group{--stream-color:#64748b;min-width:0;border:1px solid #dce2eb;border-top:3px solid var(--stream-color);border-radius:7px;background:#fff;overflow:hidden}
+#equations .equation-result-group[data-stream-tone=supply]{--stream-color:#4a3aff}
+#equations .equation-result-group[data-stream-tone=return]{--stream-color:#0e7490}
+#equations .equation-result-group[data-stream-tone=mixed]{--stream-color:#7c3aed}
+#equations .equation-result-group>header{display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:12px 14px;background:#f8fafc;border-bottom:1px solid #e2e8f0}
+#equations .equation-result-group h6{font-size:14px;line-height:1.5;color:#1e293b;margin:0;font-weight:600}
+#equations .equation-point-badge{font:600 10px/1.5 Inter,sans-serif;letter-spacing:.04em;color:var(--stream-color);border:1px solid currentColor;border-radius:4px;padding:2px 5px;background:#fff}
+#equations .equation-point-status{font-size:10px;color:#64748b;margin-left:auto}
+#equations .equation-result-group>.equation-result-values{padding:14px;gap:14px 18px;grid-template-columns:repeat(auto-fit,minmax(min(150px,100%),1fr))}
+#equations .equation-result-group .equation-result-values>div{padding:0;border:0}
+#equations .equation-result-group .equation-result-values output{font-size:19px;color:#334155}
+#equations .equation-psychrometric-chart{order:2;grid-column:1/-1}
+#equations .equation-psychrometric-chart[hidden]{display:none}
+@container equation-detail (min-width:1000px){
+  #equations .has-process-visual>.equation-psychrometric-chart{grid-column:2;grid-row:4}
+  #equations .has-process-visual>.equation-reference-detail{grid-row:5}
+}

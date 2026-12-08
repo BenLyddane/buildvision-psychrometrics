@@ -48,9 +48,11 @@ convert location values before using them in an IP request. Heating records have
 Use calculate_state for a single point or calculate_process for a list of explicitly specified states.
 Use simulate_process for sensible, cooling-coil, evaporative, isothermal humidification or recovery-wheel sequences.
 Wheel steps accept wheel_type='dry' or 'enthalpy', exhaust with two independent properties, sensible_effectiveness,
-and exhaust_flow_ratio on a dry-air mass basis (default 1). Enthalpy wheels also require latent_effectiveness.
+and exhaust_flow_ratio on a dry-air mass basis (default 1). Enthalpy wheels accept either separate
+sensible_effectiveness and latent_effectiveness, or total_effectiveness alone. Never combine the two input modes.
 Effectiveness values are fractions from 0 to 1. Wheel exhaust inlet/outlet states and signed transfers are in segments[].wheel.
-Wheel efficiency means operating sensible effectiveness and, for enthalpy wheels, separate latent effectiveness.
+Total effectiveness uses minimum dry-air mass flow and inlet enthalpy difference. Total mode assumes moisture
+effectiveness equals total effectiveness to estimate both outlet states; it is not independent latent performance.
 Use mix_air for two streams with a dry-air mass fraction. Inspect returned assumptions and units.
 Use list_presets then get_preset for explicit example inputs in either unit system. Replace examples with project inputs.
 Use explain_parameter for chart reading help and get_equations for the equations, conventions and sources.
@@ -115,7 +117,8 @@ def tool_result(mode, inputs, ctx, include_image):
 
 def _compact_visuals(result):
     """Keep equations and stream values in context without duplicating SVG markup."""
-    compact = {key: value for key, value in result.items() if key != "process_diagram_svg"}
+    compact = {key: value for key, value in result.items()
+               if key not in {"process_diagram_svg", "psychrometric_chart_svg", "psychrometric_chart_result"}}
     if "process_diagrams" in compact:
         compact["process_diagrams"] = [{key: value for key, value in diagram.items() if key != "svg"}
                                        for diagram in compact["process_diagrams"]]
@@ -136,7 +139,7 @@ def process_tool(request: CalculationRequest, ctx: Context, include_image: bool 
 
 @mcp.tool(name="simulate_process", annotations=READ_ONLY)
 def simulate_tool(request: ProcessRequest, ctx: Context, include_image: bool = True) -> CallToolResult:
-    """Build a process from an initial state and steps: sensible (target_dry_bulb), cooling_coil (target_dry_bulb + relative_humidity), evaporative (efficiency 0-1), humidification (isothermal delta_humidity_ratio), wheel (wheel_type dry/enthalpy, exhaust air state, sensible_effectiveness, exhaust_flow_ratio; enthalpy also requires latent_effectiveness). Wheel effectiveness is 0-1, ratio uses dry-air mass, and both exhaust states and conserved transfers are returned in segments[].wheel."""
+    """Build a process from an initial state and steps: sensible (target_dry_bulb), cooling_coil (target_dry_bulb + relative_humidity), evaporative (efficiency 0-1), humidification (isothermal delta_humidity_ratio), wheel (wheel_type dry/enthalpy, exhaust air state, exhaust_flow_ratio; dry uses sensible_effectiveness, enthalpy uses separate sensible_effectiveness + latent_effectiveness or total_effectiveness alone). Total mode assumes moisture effectiveness equals total effectiveness to estimate both outlet states. Wheel effectiveness is 0-1, ratio uses dry-air mass, and both exhaust states and conserved transfers are returned in segments[].wheel."""
     return tool_result("process", request, ctx, include_image)
 
 
@@ -223,6 +226,10 @@ def equation_calculation_tool(request: EquationCalculationRequest, include_image
     For calculators with state_groups, select exactly two independent properties per group using each property's
     key from the catalog. Dry bulb is optional. For calculators with solve_for_options, request.solve_for selects
     the unknown variable; supply that option's listed inputs. Omit solve_for to retain the default calculation.
+    Wheel calculators accept wheel_points with supply and exhaust set independently to 'inlet' or 'outlet'.
+    Enter each stream's actual airflow at its selected known station. The other two stations are calculated.
+    Enthalpy wheels accept total_effectiveness alone or separate sensible_effectiveness and latent_effectiveness.
+    Total mode assumes the same effectiveness for moisture transfer; it is a one-value estimate.
     Input values must be finite numbers; unknown/missing inputs, incompatible units and invalid states are rejected.
     Returns results with units, original and normalized inputs, formula, substitution, assumptions and sources.
     Preserve those flags: standard-air HVAC shortcuts (1.085 × CFM × delta-T, 4.5 × CFM × delta-h, and

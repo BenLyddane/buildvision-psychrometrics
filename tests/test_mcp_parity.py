@@ -37,7 +37,8 @@ def structured(result):
 
 def without_svg(result):
     """MCP returns structured processes plus images, without duplicate SVG markup."""
-    result = {key: value for key, value in result.items() if key != "process_diagram_svg"}
+    result = {key: value for key, value in result.items()
+              if key not in {"process_diagram_svg", "psychrometric_chart_svg", "psychrometric_chart_result"}}
     if "process_diagrams" in result:
         result["process_diagrams"] = [{key: value for key, value in diagram.items() if key != "svg"}
                                        for diagram in result["process_diagrams"]]
@@ -122,6 +123,7 @@ def test_every_equation_calculator_matches_shared_evaluator(calculator):
     assert actual["approximate"] == calculator["approximate"]
     assert actual["substitution"] and actual["formula"]
     assert all(row["unit"] for row in actual["results"])
+    assert "<svg" not in json.dumps(actual), "Chart markup belongs in the browser renderer, not the tool's numeric response."
 
 
 @pytest.mark.parametrize("calculator", CALCULATORS, ids=lambda item: item["id"])

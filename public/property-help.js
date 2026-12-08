@@ -21,7 +21,7 @@
     if (select.matches(propertySelectors)) return window.PsychroEducation?.definitions[select.value];
     if (select.hasAttribute('data-wheel-type')) return {title: 'Wheel type', explanation: select.value === 'dry'
       ? 'A dry wheel transfers sensible heat between supply and exhaust air. It changes temperature without transferring water vapor.'
-      : 'An enthalpy wheel transfers both sensible heat and moisture between supply and exhaust air. Sensible and latent effectiveness describe the two transfers.'};
+      : 'An enthalpy wheel transfers both sensible heat and moisture between supply and exhaust air. Choose separate sensible and latent effectiveness, or one total effectiveness. Total mode assumes the same effectiveness for moisture transfer to estimate both outlet states.'};
     if (select.hasAttribute('data-process-kind')) return {title: 'Process type', explanation: 'Choose the treatment performed at this step. Each treatment uses its own settings to calculate the next air state from the entering air.'};
     const item = controlHelp[select.id] || controlHelp[select.getAttribute('aria-label')];
     return item && {title: item[0], explanation: item[1]};

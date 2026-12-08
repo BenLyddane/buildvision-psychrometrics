@@ -37,7 +37,7 @@
     check(object(value) && ['SI','IP'].includes(value.units));
     requestState(value.initial);
     check(Array.isArray(value.steps) && value.steps.length >= 1 && value.steps.length <= 11);
-    const numbers = ['target_dry_bulb','relative_humidity','efficiency','delta_humidity_ratio','sensible_effectiveness','latent_effectiveness','exhaust_flow_ratio','exhaust_volume_flow','purge_fraction','purge_volume_flow'];
+    const numbers = ['target_dry_bulb','relative_humidity','efficiency','delta_humidity_ratio','sensible_effectiveness','latent_effectiveness','total_effectiveness','exhaust_flow_ratio','exhaust_volume_flow','purge_fraction','purge_volume_flow'];
     for (const step of value.steps) {
       check(object(step) && ['sensible','cooling_coil','evaporative','humidification','wheel'].includes(step.kind));
       if (step.label != null) check(typeof step.label === 'string' && step.label.length <= 64);
@@ -109,6 +109,10 @@
       if (calculator.state_pairs != null) {
         check(object(calculator.state_pairs));
         Object.values(calculator.state_pairs).forEach(values => check(Array.isArray(values) && values.length === 2 && pair(...values)));
+      }
+      if (calculator.wheel_points != null) {
+        check(['dry-wheel','enthalpy-wheel'].includes(calculator.id) && object(calculator.wheel_points));
+        check(Object.keys(calculator.wheel_points).length === 2 && ['supply','exhaust'].every(key => ['inlet','outlet'].includes(calculator.wheel_points[key])));
       }
       if (calculator.solve_for != null) check(typeof calculator.solve_for === 'string' && /^[a-z0-9_]{1,100}$/.test(calculator.solve_for));
     }

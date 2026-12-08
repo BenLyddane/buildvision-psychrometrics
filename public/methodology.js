@@ -13,27 +13,47 @@
     if(solveOption)return solveOption.inputs;
     const groups=calculator.state_groups||[],emitted=new Set();
     const basis=calculator.input_basis,selectedBasis=basis?.options.find(option=>option.key===(saved.input_basis?.[basis.id]||basis.default));
-    return calculator.inputs.flatMap(original=>{
+    const effectiveness=calculator.effectiveness_basis,selectedEffectiveness=effectiveness?.options.find(option=>option.key===(saved.effectiveness_basis||effectiveness.default));
+    let emittedEffectiveness=false;
+    const fields=calculator.inputs.flatMap(original=>{
+      if(effectiveness?.options.some(option=>option.fields.includes(original.key))){
+        if(emittedEffectiveness)return[];
+        emittedEffectiveness=true;
+        return selectedEffectiveness.fields.map(key=>availableFields(calculator).find(field=>field.key===key));
+      }
       const field=basis?.options.some(option=>option.field===original.key)?availableFields(calculator).find(item=>item.key===selectedBasis?.field)||original:original;
       const group=groups.find(item=>item.properties.some(property=>property.key===field.key));
       if(!group)return[field];
       if(emitted.has(group.id))return[];
       emitted.add(group.id);
+      const stream=group.id==='entering'?'supply':group.id==='leaving'?'exhaust':null;
+      const station=calculator.wheel_station_options?.[stream]?.find(option=>option.key===(saved.wheel_points?.[stream]||'inlet'));
+      const activeGroup=station?{...group,label:station.label,wheel_stream:stream,properties:group.properties.map(field=>({...field,label:field.label.replace(/^(Outside air|Supply inlet|Return air(?: inlet)?) /,`${station.label} `)}))}:group;
       return(saved.state_properties?.[group.id]||group.default_properties).map((property,index)=>({
-        ...group.properties.find(item=>item.property===property),state_group:group,property_index:index,
+        ...activeGroup.properties.find(item=>item.property===property),state_group:activeGroup,property_index:index,
       }));
     });
+    if(!calculator.wheel_station_options)return fields;
+    // Keep each independently measured airflow next to its known air state.
+    const ordered=fields.filter(field=>!['supply_airflow','exhaust_airflow'].includes(field.key));
+    for(const [stream,key] of [['supply','supply_airflow'],['exhaust','exhaust_airflow']]){
+      const flow=fields.find(field=>field.key===key),index=ordered.findIndex(field=>field.state_group?.wheel_stream===stream&&field.property_index===1);
+      const point=calculator.wheel_station_options[stream].find(option=>option.key===(saved.wheel_points?.[stream]||'inlet'));
+      if(flow&&index>=0)ordered.splice(index+1,0,{...flow,label:`${point.label} airflow`,role:'Actual airflow at the selected known station',description:'Actual volume at the selected known station, not standardized airflow.',explanation:'Measured volume at this selected air state. Each stream is converted independently to dry-air mass flow using its own density and pressure.'});
+    }
+    return ordered;
   }
   function availableFields(calculator) {
     return[...new Map([...calculator.inputs,...(calculator.optional_inputs||[]),...(calculator.state_groups||[]).flatMap(group=>group.properties),
       ...(calculator.solve_for_options||[]).flatMap(option=>option.inputs)].map(field=>[field.key,field])).values()];
   }
-  function selectedFormula(calculator,saved) {return selectedSolveOption(calculator,saved)?.formula||calculator.formula;}
+  function selectedFormula(calculator,saved) {return selectedSolveOption(calculator,saved)?.formula||calculator.effectiveness_basis?.options.find(option=>option.key===(saved.effectiveness_basis||calculator.effectiveness_basis.default))?.formula||calculator.formula;}
   function requestPayload(calculator,saved) {
     const fields=activeFields(calculator,saved);
     return{calculator_id:calculator.id,inputs:Object.fromEntries(fields.map(field=>[field.key,Number(saved.inputs[field.key])])),
       input_units:Object.fromEntries(fields.map(field=>[field.key,saved.input_units[field.key]])),
       ...(calculator.solve_for_options?.length?{solve_for:saved.solve_for||calculator.default_solve_for}:{}),
+      ...(calculator.wheel_station_options?{wheel_points:{supply:saved.wheel_points?.supply||'inlet',exhaust:saved.wheel_points?.exhaust||'inlet'}}:{}),
       ...(['SI','IP'].includes(saved.diagram_units)?{diagram_units:saved.diagram_units}:{})};
   }
   const record=value=>Boolean(value)&&typeof value==='object'&&!Array.isArray(value);
@@ -45,6 +65,7 @@
       input_units:Object.fromEntries(fields.map(field=>[field.key,saved.input_units[field.key]])),
       output_units:{...saved.output_units},output_system:saved.output_system,
       ...(calculator.solve_for_options?.length?{solve_for:saved.solve_for||calculator.default_solve_for}:{}),
+      ...(calculator.wheel_station_options?{wheel_points:{supply:saved.wheel_points?.supply||'inlet',exhaust:saved.wheel_points?.exhaust||'inlet'}}:{}),
       state_pairs:Object.fromEntries((calculator.state_groups||[]).map(group=>[group.id,[...(saved.state_properties?.[group.id]||group.default_properties)]]))};
   }
   // URL data must be checked in full before changing the selected calculator or
@@ -58,6 +79,10 @@
     for(const value of [inputs,input_units,state_pairs,output_units])if(value!=null&&!record(value))throw new Error('The calculator received invalid saved inputs.');
     if(solve_for!=null&&!calculator.solve_for_options?.some(option=>option.key===solve_for))throw new Error('That calculation target is unavailable.');
     const configuration={solve_for:solve_for||calculator.default_solve_for,state_properties:{}};
+    if(options.wheel_points!=null){
+      if(!calculator.wheel_station_options||!record(options.wheel_points)||Object.keys(options.wheel_points).some(key=>!['supply','exhaust'].includes(key))||Object.entries(options.wheel_points).some(([stream,key])=>!calculator.wheel_station_options[stream]?.some(option=>option.key===key)))throw new Error('Choose a valid known station for each wheel stream.');
+      configuration.wheel_points={...options.wheel_points};
+    }
     const groups=calculator.state_groups||[];
     if(state_pairs&&Object.keys(state_pairs).some(key=>!groups.some(group=>group.id===key)))throw new Error('The calculator received an unknown air state.');
     for(const group of groups){
@@ -77,6 +102,12 @@
       if(selected.length>1)throw new Error('Choose one purge input basis.');
       if(selected.length)configuration.input_basis={[basis.id]:selected[0].key};
     }
+    const effectiveness=calculator.effectiveness_basis;
+    if(effectiveness&&inputs){
+      const selected=effectiveness.options.filter(option=>option.fields.some(key=>Object.hasOwn(inputs,key)));
+      if(selected.length>1)throw new Error('Choose total effectiveness or separate sensible and latent effectiveness.');
+      if(selected.length)configuration.effectiveness_basis=selected[0].key;
+    }
     const fields=activeFields(calculator,configuration);
     if(inputs&&Object.keys(inputs).some(key=>!fields.some(field=>field.key===key)))throw new Error('The calculator received an unknown input.');
     if(Object.keys(input_units).some(key=>!fields.some(field=>field.key===key)))throw new Error('The calculator received an unknown input unit.');
@@ -93,7 +124,7 @@
   if(typeof module!=='undefined'&&module.exports){module.exports={independentPair,activeFields,availableFields,selectedFormula,requestPayload,shareState,validatePrefill};return;}
   const education=window.PsychroEducation={definitions:{},equations:[],ready:null};
   const {number,inputText}=window.PsychroEquationFormat;
-  const {displayedResults,conversionPresentation,sameUnit}=window.PsychroEquationResults;
+  const {displayedResults,groupResults,conversionPresentation,sameUnit}=window.PsychroEquationResults;
   const normalize=value=>String(value||'').replace(/\s+/g,' ').trim();
   function buildExplorer(section,data) {
     const equations=data.equations;
@@ -104,7 +135,7 @@
     const groupLabels={'Air properties':'Air Properties','Pressure and saturation':'Pressure','Energy and moisture':'Heat & Moisture','Process models':'Processes','Units and conventions':'Units','Practical HVAC':'HVAC','Water and hydronics':'Water'};
     const state={group:commonIds.length?'Common':'All',query:'',selected:commonIds[0]||entries[0]?.calculator.id,preferredSystem:'IP'};
     const calculatorValues=new Map();
-    let calculationRevision=0,solveRevision=0,debounce=null,activeRequest=null;
+    let calculationRevision=0,solveRevision=0,debounce=null,activeRequest=null,equationChart=null;
     const mobileLayout=matchMedia('(max-width: 800px)');
     function arrangeCalculator(){
       const live=detail.querySelector('.equation-live'),calculator=detail.querySelector('.equation-calculator');
@@ -178,7 +209,8 @@
     function initialValues(calculator,retainedUnits={},retainedOutputUnits={},outputSystem=null,configuration={}) {
       const saved={inputs:{},input_units:{},native_values:{},output_units:{...retainedOutputUnits},output_system:outputSystem||state.preferredSystem,
         state_properties:Object.fromEntries((calculator.state_groups||[]).map(group=>[group.id,[...(configuration.state_properties?.[group.id]||group.default_properties)]])),
-        input_basis:{...configuration.input_basis},solve_for:configuration.solve_for||calculator.default_solve_for,diagram_units:outputSystem||state.preferredSystem,result:null,signature:null};
+        input_basis:{...configuration.input_basis},effectiveness_basis:configuration.effectiveness_basis||calculator.effectiveness_basis?.default,
+        wheel_points:{...configuration.wheel_points},solve_for:configuration.solve_for||calculator.default_solve_for,diagram_units:outputSystem||state.preferredSystem,result:null,signature:null};
       activeFields(calculator,saved).forEach(field=>{
         const unit=choices(field).includes(retainedUnits[field.key])?retainedUnits[field.key]:preferredUnit(field,state.preferredSystem);
         saved.input_units[field.key]=unit;saved.native_values[field.key]=field.default;saved.inputs[field.key]=fromNative(field,field.default,unit);
@@ -224,6 +256,35 @@
       saved.input_basis={...saved.input_basis,[basis.id]:key};setKnownValue(saved,field,nativeValue);
       invalidate(entry);renderCalculator(entry);detail.querySelector('[data-input-basis]')?.focus();
     }
+    function changeEffectivenessBasis(entry,key) {
+      const saved=calculatorValues.get(entry.calculator.id),basis=entry.calculator.effectiveness_basis;
+      const selected=basis?.options.find(option=>option.key===key);
+      if(!selected)return;
+      saved.effectiveness_basis=key;
+      for(const field of availableFields(entry.calculator).filter(field=>selected.fields.includes(field.key))){
+        if(!Object.hasOwn(saved.inputs,field.key))setKnownValue(saved,field,field.default);
+      }
+      invalidate(entry);renderCalculator(entry);detail.querySelector('[data-effectiveness-basis]')?.focus();
+    }
+    async function changeWheelPoint(entry,stream,key) {
+      const calculator=entry.calculator,saved=calculatorValues.get(calculator.id);
+      if(!calculator.wheel_station_options?.[stream]?.some(option=>option.key===key))return;
+      const signature=requestSignature(calculator,saved),revision=++solveRevision;
+      clearTimeout(debounce);debounce=null;
+      if(!saved.result)await calculate(entry);
+      if(revision!==solveRevision||state.selected!==calculator.id||calculatorValues.get(calculator.id)!==saved)return;
+      const select=detail.querySelector(`[data-wheel-point="${stream}"]`);
+      if(select?.value!==key)return;
+      if(requestSignature(calculator,saved)!==signature){select.value=saved.wheel_points?.[stream]||'inlet';return;}
+      const station=stream==='supply'?(key==='inlet'?'outside_air':'supply_outlet'):(key==='inlet'?'return_air':'exhaust_outlet');
+      const resolved=saved.result?.wheel_states?.[station],airflow=saved.result?.wheel_airflows?.[station];
+      saved.wheel_points={...saved.wheel_points,[stream]:key};
+      for(const field of activeFields(calculator,saved)){
+        if(field.state_group?.wheel_stream===stream)setKnownValue(saved,field,resolved?.[field.property]);
+        if(field.key===(stream==='supply'?'supply_airflow':'exhaust_airflow'))setKnownValue(saved,field,airflow);
+      }
+      invalidate(entry);renderCalculator(entry);detail.querySelector(`[data-wheel-point="${stream}"]`)?.focus();
+    }
     async function changeSolveFor(entry,key) {
       const saved=calculatorValues.get(entry.calculator.id),option=entry.calculator.solve_for_options.find(item=>item.key===key);
       if(!option)return;
@@ -250,6 +311,7 @@
     function variableRows(equation) {return(equation.variables||[]).map(variable=>`<tr><th scope="row"><button type="button" class="equation-symbol-help" data-help-title="${escape(variable.symbol)}" data-help-explanation="${escape(variable.explanation||variable.description)}" aria-label="Explain ${escape(variable.symbol)}" aria-expanded="false" aria-controls="equation-definition-popover"><code>${escape(variable.symbol)}</code></button></th><td>${escape(variable.description||variable.label)}</td><td>${escape(variable.unit)}</td></tr>`).join('');}
     function renderDetail() {
       closeHelp();cancelCalculation();
+      equationChart?.destroy();equationChart=null;
       const entry=entryById.get(state.selected);
       detail.dataset.calculatorId=state.selected||'';
       if(!entry){detail.replaceChildren();return;}
@@ -259,6 +321,7 @@
       detail.innerHTML=`<div id="calculator-${escape(calculator.id)}" class="equation-selected" tabindex="-1">
         <header class="equation-detail-header"><div><span class="equation-detail-category">${escape(groupLabels[equation.group]||equation.group)}</span><h3>${escape(displayTitle(calculator))}</h3></div>${calculator.approximate?`<span class="equation-approximation">${escape(calculator.approximation_label||'Standard-air estimate')}</span>`:''}</header>
         <section id="equation-process-visuals" class="process-visuals" aria-label="Live process diagram" hidden></section>
+        <section id="equation-psychrometric-chart-section" class="equation-psychrometric-chart" aria-label="Calculated air streams on the psychrometric chart" hidden><h4>Psychrometric chart</h4><p data-chart-streams>Calculated air states and process paths.</p><div id="equation-psychrometric-chart"></div></section>
         <section class="equation-live" aria-labelledby="equation-live-heading"><div class="equation-live-heading"><h4 id="equation-live-heading">Live Equation</h4><span>${calculator.method==='unit_conversion'?'Selected input and result units':`Formula units: ${escape(calculator.unit_system)}`}</span><button type="button" class="equation-copy" id="equation-copy">Copy Equation</button></div><code data-active-formula>${escape(calculator.formula)}</code><code class="equation-live-substitution" data-live-substitution hidden></code><p class="equation-live-status" data-live-status role="status">Enter values to complete the equation.</p></section>
         <section class="equation-calculator" aria-labelledby="equation-calculator-heading"><div id="equation-calculator-form"></div></section>
         <details id="equation-${escape(equation.id)}" class="equation-reference-detail"><summary>Variables, Assumptions & Sources</summary><div class="equation-reference-content">
@@ -279,7 +342,7 @@
       });
       renderCalculator(entry);
     }
-    const isEfficiency = field => ['sensible_effectiveness','latent_effectiveness','efficiency'].includes(field.key);
+    const isEfficiency = field => ['sensible_effectiveness','latent_effectiveness','total_effectiveness','efficiency'].includes(field.key);
     const efficiencyLabel = field => field.key==='sensible_effectiveness'?'Sensible wheel efficiency':field.key==='latent_effectiveness'?'Latent wheel efficiency':field.label;
     function efficiencySlider(field,saved) {
       const value=saved.native_values[field.key],percent=Number.isFinite(value)?value*100:0;
@@ -298,12 +361,17 @@
       closeHelp();
       detail.querySelector('[data-active-formula]').textContent=selectedFormula(calculator,saved);
       updateLiveEquation();
-      target.innerHTML=`<form id="equation-input-form" novalidate><div class="equation-calculator-heading"><h4 id="equation-calculator-heading">Inputs</h4><div class="equation-unit-presets" role="group" aria-label="Preferred field units"><button type="button" data-equation-unit-system="IP">°F / IP</button><button type="button" data-equation-unit-system="SI">°C / SI</button></div></div>${calculator.solve_for_options?.length?`<div class="equation-solve-control"><label for="equation-solve-for">Solve for</label><select id="equation-solve-for" data-solve-for>${calculator.solve_for_options.map(option=>`<option value="${escape(option.key)}" ${option.key===saved.solve_for?'selected':''}>${escape(option.label)}</option>`).join('')}</select></div>`:''}<div class="equation-input-grid">${fields.some(field=>field.key==='sensible_effectiveness')?'<div class="equation-efficiency-heading">Wheel efficiency <span>Operating effectiveness. Adjust to recalculate both air streams.</span></div>':''}${fields.map((field,index)=>{
+      target.innerHTML=`<form id="equation-input-form" novalidate><div class="equation-calculator-heading"><h4 id="equation-calculator-heading">Inputs</h4><div class="equation-unit-presets" role="group" aria-label="Preferred field units"><button type="button" data-equation-unit-system="IP">°F / IP</button><button type="button" data-equation-unit-system="SI">°C / SI</button></div></div>${calculator.solve_for_options?.length?`<div class="equation-solve-control"><label for="equation-solve-for">Solve for</label><select id="equation-solve-for" data-solve-for>${calculator.solve_for_options.map(option=>`<option value="${escape(option.key)}" ${option.key===saved.solve_for?'selected':''}>${escape(option.label)}</option>`).join('')}</select></div>`:''}<div class="equation-input-grid">${fields.map((field,index)=>{
         const selected=saved.input_units[field.key],bounds=constraints(field,selected),group=field.state_group,label=efficiencyLabel(field);
-        const groupTitle=group&&field.property_index===0?`<div class="equation-state-heading"><strong>${escape(group.label)}</strong><span>Choose two independent properties.</span></div>`:'';
+        const stream=group?.wheel_stream;
+        const stationControl=stream?`<label for="equation-wheel-${stream}">${stream==='supply'?'Outside / supply stream':'Return / exhaust stream'}: known point</label><select id="equation-wheel-${stream}" data-wheel-point="${stream}" aria-label="${stream==='supply'?'Outside / supply':'Return / exhaust'} known point">${calculator.wheel_station_options[stream].map(option=>`<option value="${escape(option.key)}"${option.key===(saved.wheel_points?.[stream]||'inlet')?' selected':''}>${escape(option.label)}</option>`).join('')}</select>`:'';
+        const groupTitle=group&&field.property_index===0?`<div class="equation-state-heading${stream?' equation-wheel-station':''}">${stationControl||`<strong>${escape(group.label)}</strong>`}<span>Choose two independent properties.${stream?' Airflow is measured at this point.':''}</span></div>`:'';
+        const effectiveness=calculator.effectiveness_basis;
+        const firstEfficiency=fields.find(item=>isEfficiency(item));
+        const effectivenessControl=field===firstEfficiency&&['dry-wheel','enthalpy-wheel'].includes(calculator.id)?`<div class="equation-state-heading equation-wheel-effectiveness">${effectiveness?`<label for="equation-effectiveness-basis">Effectiveness input</label><select id="equation-effectiveness-basis" data-effectiveness-basis>${effectiveness.options.map(option=>`<option value="${escape(option.key)}"${option.key===(saved.effectiveness_basis||effectiveness.default)?' selected':''}>${escape(option.label)}</option>`).join('')}</select>`:'<strong>Sensible effectiveness</strong>'}<span>${saved.effectiveness_basis==='total'?'Enthalpy-based estimate. Uses the same effectiveness for moisture transfer to estimate both outlet states.':'Operating effectiveness at these airflows.'}</span></div>`:'';
         const propertySelect=group?`<label for="eq-property-${index}" class="equation-property-label">Known property ${field.property_index+1}</label><select id="eq-property-${index}" class="equation-property-select" data-state-group="${escape(group.id)}" data-property-index="${field.property_index}" aria-label="${escape(group.label)} known property ${field.property_index+1}">${group.properties.map(option=>`<option value="${escape(option.property)}" ${option.property===field.property?'selected':''} ${independentPair(option.property,saved.state_properties[group.id][1-field.property_index])?'':'disabled'}>${escape(option.label)}</option>`).join('')}</select>`:'';
         const basis=calculator.input_basis,basisControl=basis?.options.some(option=>option.field===field.key)?`<div class="equation-state-heading equation-purge-heading"><label for="equation-input-basis">${escape(basis.label)}</label><select id="equation-input-basis" data-input-basis aria-label="${escape(basis.label)}">${basis.options.map(option=>`<option value="${escape(option.key)}"${option.key===(saved.input_basis?.[basis.id]||basis.default)?' selected':''}>${escape(option.label)}</option>`).join('')}</select><span>Allowance at the supply outlet. Use 0 for no purge.</span></div>`:'';
-        return`${groupTitle}${basisControl}<div class="equation-input${group?' equation-state-input':''}${isEfficiency(field)?' equation-efficiency':''}">${propertySelect}<div class="equation-input-label-row"><label for="eq-value-${index}"><span>${escape(label)}</span><code>${escape(field.symbol)}</code></label><button type="button" class="equation-input-help" data-help-title="${escape(label)}" data-help-explanation="${escape(field.explanation||field.description)}" aria-label="What is ${escape(label.toLowerCase())}?" aria-expanded="false" aria-controls="equation-definition-popover"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-info"/></svg></button></div><div class="equation-input-value"><input id="eq-value-${index}" type="number" step="any" inputmode="decimal" data-input-key="${escape(field.key)}" aria-label="${escape(label)}" value="${escape(inputText(saved.inputs[field.key]))}" ${bounds.min!=null?`min="${bounds.min}"`:''} ${bounds.max!=null?`max="${bounds.max}"`:''} aria-describedby="eq-description-${index} eq-error-${index}"><select data-input-unit="${escape(field.key)}" aria-label="${escape(label)} unit" title="${escape(selected)}">${choices(field).map(unit=>`<option value="${escape(unit)}" ${unit===selected?'selected':''}>${escape(unit)}</option>`).join('')}</select></div>${isEfficiency(field)?efficiencySlider(field,saved):''}${field.role&&normalize(field.role)!==normalize(field.label)?`<p class="equation-input-role">${escape(field.role)}</p>`:''}<p id="eq-description-${index}" class="sr-only">${escape(field.description)}</p><p id="eq-error-${index}" class="equation-input-error" hidden></p></div>`;
+        return`${groupTitle}${effectivenessControl}${basisControl}<div class="equation-input${group?' equation-state-input':''}${isEfficiency(field)?' equation-efficiency':''}">${propertySelect}<div class="equation-input-label-row"><label for="eq-value-${index}"><span>${escape(label)}</span><code>${escape(field.symbol)}</code></label><button type="button" class="equation-input-help" data-help-title="${escape(label)}" data-help-explanation="${escape(field.explanation||field.description)}" aria-label="What is ${escape(label.toLowerCase())}?" aria-expanded="false" aria-controls="equation-definition-popover"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-info"/></svg></button></div><div class="equation-input-value"><input id="eq-value-${index}" type="number" step="any" inputmode="decimal" data-input-key="${escape(field.key)}" aria-label="${escape(label)}" value="${escape(inputText(saved.inputs[field.key]))}" ${bounds.min!=null?`min="${bounds.min}"`:''} ${bounds.max!=null?`max="${bounds.max}"`:''} aria-describedby="eq-description-${index} eq-error-${index}"><select data-input-unit="${escape(field.key)}" aria-label="${escape(label)} unit" title="${escape(selected)}">${choices(field).map(unit=>`<option value="${escape(unit)}" ${unit===selected?'selected':''}>${escape(unit)}</option>`).join('')}</select></div>${isEfficiency(field)?efficiencySlider(field,saved):''}${field.role&&normalize(field.role)!==normalize(field.label)?`<p class="equation-input-role">${escape(field.role)}</p>`:''}<p id="eq-description-${index}" class="sr-only">${escape(field.description)}</p><p id="eq-error-${index}" class="equation-input-error" hidden></p></div>`;
       }).join('')}</div><div class="equation-calculate-actions"><button type="button" class="equation-reset-inputs">Reset Inputs</button><span class="equation-calculation-state" role="status"></span></div><div class="equation-calculation-error" role="alert" hidden></div></form><div class="equation-calculation-result" hidden></div>`;
       const form=target.querySelector('form');
       form.addEventListener('submit',event=>{event.preventDefault();schedule(entry,0);});
@@ -323,6 +391,8 @@
         event.target.value=inputText(saved.inputs[key]);
       });
       form.addEventListener('change',event=>{
+        if(event.target.matches('[data-effectiveness-basis]')){changeEffectivenessBasis(entry,event.target.value);return;}
+        if(event.target.dataset.wheelPoint){changeWheelPoint(entry,event.target.dataset.wheelPoint,event.target.value);return;}
         if(event.target.matches('[data-input-basis]')){changeInputBasis(entry,event.target.value);return;}
         if(event.target.matches('[data-solve-for]')){changeSolveFor(entry,event.target.value);return;}
         if(event.target.dataset.stateGroup){
@@ -374,6 +444,8 @@
       cancelCalculation();
       const saved=calculatorValues.get(entry.calculator.id);saved.result=null;saved.signature=null;
       detail.querySelector('.equation-calculation-result').hidden=true;
+      equationChart?.destroy();equationChart=null;
+      const chartSection=detail.querySelector('#equation-psychrometric-chart-section');if(chartSection)chartSection.hidden=true;
       detail.querySelector('.equation-calculation-error').hidden=true;
       detail.querySelector('.equation-calculation-state').textContent='';
       updateLiveEquation('Updating equation…');
@@ -444,7 +516,18 @@
       updateLiveEquation('',result);
       window.PsychroProcessVisuals?.render(detail.querySelector('#equation-process-visuals'),result.process_diagrams,{result,exportRequest:requestPayload(entryById.get(result.calculator_id).calculator,saved)});
       detail.querySelector('.equation-selected')?.classList.toggle('has-process-visual',Boolean(result.process_diagrams?.length));
-      output.innerHTML=`<div class="equation-result-heading"><h5>Results</h5><button type="button" class="equation-copy-result">Copy Results</button></div><div class="equation-result-values">${rows.map(item=>`<div><span${resultProperty(item)}>${escape(item.label)}</span><div class="equation-result-measure"><output data-output-value="${escape(item.key)}" aria-label="${escape(item.label)}: ${escape(number(item.value))} ${escape(item.unit)}" title="${escape(number(item.value))} ${escape(item.unit)}">${escape(number(item.value))}</output><select class="equation-result-unit" data-output-unit="${escape(item.key)}" aria-label="${escape(item.label)} result unit" title="${escape(item.unit_note||item.unit)}">${choices(item).map(unit=>`<option value="${escape(unit)}" ${unit===item.unit?'selected':''} ${item.conversion_input&&sameUnit(item,saved.input_units[item.conversion_input],unit)?'disabled':''}>${escape(unit)}</option>`).join('')}</select></div></div>`).join('')}</div>`;
+      const chartSection=detail.querySelector('#equation-psychrometric-chart-section'),chartTarget=detail.querySelector('#equation-psychrometric-chart');
+      if(result.psychrometric_chart_result&&result.psychrometric_chart_svg&&chartTarget){
+        const previous=equationChart?.getViewState();equationChart?.destroy();equationChart=null;
+        chartSection.hidden=false;
+        chartSection.querySelector('[data-chart-streams]').textContent=result.wheel_points?'Outside air → supply outlet · Return air → exhaust outlet':'Calculated air states and process paths.';
+        chartTarget.addEventListener('chart-state-select',event=>event.stopPropagation());
+        if(window.initChart)equationChart=window.initChart(chartTarget,{...result.psychrometric_chart_result,chart_svg:result.psychrometric_chart_svg},previous);
+        else chartTarget.innerHTML=result.psychrometric_chart_svg;
+      }
+
+      const resultRow=item=>`<div><span${resultProperty(item)}>${escape(item.display_label||item.label)}</span><div class="equation-result-measure"><output data-output-value="${escape(item.key)}" aria-label="${escape(item.label)}: ${escape(number(item.value))} ${escape(item.unit)}" title="${escape(number(item.value))} ${escape(item.unit)}">${escape(number(item.value))}</output><select class="equation-result-unit" data-output-unit="${escape(item.key)}" aria-label="${escape(item.label)} result unit" title="${escape(item.unit_note||item.unit)}">${choices(item).map(unit=>`<option value="${escape(unit)}" ${unit===item.unit?'selected':''} ${item.conversion_input&&sameUnit(item,saved.input_units[item.conversion_input],unit)?'disabled':''}>${escape(unit)}</option>`).join('')}</select></div></div>`;
+      output.innerHTML=`<div class="equation-result-heading"><h5>Results</h5><button type="button" class="equation-copy-result">Copy Results</button></div><div class="equation-result-groups">${groupResults(result,rows).map(group=>group.label?`<section class="equation-result-group" data-result-group="${escape(group.id)}" data-stream-tone="${escape(group.tone)}" aria-label="${escape(group.label)} results"><header>${group.badge?`<span class="equation-point-badge">${escape(group.badge)}</span>`:''}<h6>${escape(group.label)}</h6>${group.status?`<span class="equation-point-status">${escape(group.status)}</span>`:''}</header><div class="equation-result-values">${group.rows.map(resultRow).join('')}</div></section>`:`<div class="equation-result-values">${group.rows.map(resultRow).join('')}</div>`).join('')}</div>`;
       output.querySelectorAll('[data-output-unit]').forEach(select=>select.addEventListener('change',()=>{
         const key=select.dataset.outputUnit,row=result.results.find(item=>item.key===key);
         if(!row||!choices(row).includes(select.value))return;

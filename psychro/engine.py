@@ -110,6 +110,8 @@ class ProcessStep(InputModel):
     exhaust: StateInput | None = None
     sensible_effectiveness: float | None = Field(default=None, ge=0, le=1)
     latent_effectiveness: float | None = Field(default=None, ge=0, le=1)
+    total_effectiveness: float | None = Field(default=None, ge=0, le=1,
+        description="Enthalpy-wheel total effectiveness on the minimum dry-air mass-flow basis. Assumes moisture effectiveness equals this value to resolve both outlet properties. Cannot be combined with sensible_effectiveness or latent_effectiveness.")
     exhaust_flow_ratio: float | None = Field(default=None, ge=0.000001, le=1_000_000,
                                              description="Return-air inlet dry-air mass flow divided by supply inlet dry-air mass flow. Defaults to 1 when exhaust_volume_flow is omitted.")
     exhaust_volume_flow: float | None = Field(default=None, gt=0,
@@ -124,14 +126,24 @@ class ProcessStep(InputModel):
         if self.heat_source is not None and self.kind != "sensible":
             raise InputError("Hot gas reheat is only supported for a sensible heating step.", ("kind",), ("heat_source",))
         ordinary = {"target_dry_bulb", "relative_humidity", "efficiency", "delta_humidity_ratio"}
-        wheel = {"wheel_type", "exhaust", "sensible_effectiveness", "latent_effectiveness", "exhaust_flow_ratio", "exhaust_volume_flow", "purge_fraction", "purge_volume_flow"}
+        wheel = {"wheel_type", "exhaust", "sensible_effectiveness", "latent_effectiveness", "total_effectiveness", "exhaust_flow_ratio", "exhaust_volume_flow", "purge_fraction", "purge_volume_flow"}
         parameters = {name for name in ordinary | wheel if getattr(self, name) is not None}
         if self.kind == "wheel":
-            required = {"wheel_type", "exhaust", "sensible_effectiveness"}
+            required = {"wheel_type", "exhaust"}
+            if self.total_effectiveness is None:
+                required.add("sensible_effectiveness")
             if not required <= parameters or parameters & ordinary:
                 invalid = sorted((required - parameters) | (parameters & ordinary))
-                raise InputError("wheel requires wheel_type, exhaust, and sensible_effectiveness; optional parameters are latent_effectiveness, one exhaust-flow basis, and one purge-flow basis.", *((name,) for name in invalid))
-            if self.wheel_type == "enthalpy" and self.latent_effectiveness is None:
+                raise InputError("wheel requires wheel_type, exhaust, and effectiveness inputs; optional parameters are one exhaust-flow basis and one purge-flow basis.", *((name,) for name in invalid))
+            if self.total_effectiveness is not None:
+                if self.wheel_type != "enthalpy":
+                    raise InputError("Total effectiveness is only supported for an enthalpy wheel.", ("wheel_type",), ("total_effectiveness",))
+                if self.sensible_effectiveness is not None or self.latent_effectiveness is not None:
+                    raise InputError("Provide total_effectiveness or separate sensible_effectiveness and latent_effectiveness, not both.",
+                                     ("total_effectiveness",), *((name,) for name in ("sensible_effectiveness", "latent_effectiveness") if getattr(self, name) is not None))
+            elif self.sensible_effectiveness is None:
+                raise InputError("A wheel requires sensible_effectiveness, or total_effectiveness for an enthalpy wheel.", ("sensible_effectiveness",))
+            if self.total_effectiveness is None and self.wheel_type == "enthalpy" and self.latent_effectiveness is None:
                 raise InputError("An enthalpy wheel requires latent_effectiveness between zero and one.", ("latent_effectiveness",))
             if self.wheel_type == "dry" and self.latent_effectiveness not in (None, 0):
                 raise InputError("A dry wheel transfers sensible heat only; latent_effectiveness must be zero or omitted.", ("wheel_type",), ("latent_effectiveness",))
@@ -585,6 +597,7 @@ def _result(request: Conditions, si_states: list[dict], pressure: float, *, kind
         # Exact decomposition in the SI enthalpy equation: sensible heat at
         # entering W, plus moisture enthalpy at leaving dry-bulb temperature.
         sensible = (1.006 + 1.86 * before["humidity_ratio"]) * (after["dry_bulb"] - before["dry_bulb"])
+        latent = (2501 + 1.86 * after["dry_bulb"]) * dw
         load_factor = 3412.14163312794 if is_ip else 1
         water_factor = LB_PER_KG if is_ip else 1
         segment = {
@@ -593,13 +606,15 @@ def _result(request: Conditions, si_states: list[dict], pressure: float, *, kind
             "delta_humidity_ratio": dw,
             "total_load": dh * segment_mass_si * load_factor if segment_mass_si is not None else None,
             "sensible_load": sensible * segment_mass_si * load_factor if segment_mass_si is not None else None,
-            "latent_load": (dh - sensible) * segment_mass_si * load_factor if segment_mass_si is not None else None,
+            "latent_load": latent * segment_mass_si * load_factor if segment_mass_si is not None else None,
             "condensate_rate": max(0.0, -dw) * segment_mass_si * 3600 * water_factor if segment_mass_si is not None else None,
             "water_added_rate": max(0.0, dw) * segment_mass_si * 3600 * water_factor if segment_mass_si is not None else None,
         }
         if state_mass_flows is not None:
             segment["dry_air_mass_flow"] = segment_mass
-        segments.append({key: round(value, 9) if isinstance(value, float) else value for key, value in segment.items()})
+        # Display formatting belongs to the client. Fixed decimal rounding
+        # erases valid small flows, moisture differences and heat rates.
+        segments.append(segment)
     return {
         "engine": ENGINE,
         "kind": kind,
@@ -659,8 +674,25 @@ def _wheel_outlets(previous: dict, step: ProcessStep, request: ProcessRequest, p
     latent_effectiveness = step.latent_effectiveness or 0.0
     cp_supply = 1.006 + 1.86 * previous["humidity_ratio"]
     cp_exhaust = 1.006 + 1.86 * exhaust["humidity_ratio"]
-    temperature = previous["dry_bulb"] + sensible_effectiveness * min(cp_supply, ratio * cp_exhaust) / cp_supply * (exhaust["dry_bulb"] - previous["dry_bulb"])
-    humidity = previous["humidity_ratio"] + latent_effectiveness * min(1.0, ratio) * (exhaust["humidity_ratio"] - previous["humidity_ratio"])
+    if step.total_effectiveness is not None:
+        approach = step.total_effectiveness * min(1.0, ratio)
+        enthalpy = previous["enthalpy"] + approach * (exhaust["enthalpy"] - previous["enthalpy"])
+        humidity = previous["humidity_ratio"] + approach * (exhaust["humidity_ratio"] - previous["humidity_ratio"])
+        cp_outlet = 1.006 + 1.86 * humidity
+        temperature = (enthalpy - 2501 * humidity) / cp_outlet
+        if approach == 0:
+            temperature = previous["dry_bulb"]
+        elif approach == 1:
+            temperature = exhaust["dry_bulb"]
+        # Total effectiveness alone does not determine the moisture transfer.
+        # This explicit one-value approximation also uses it for latent transfer.
+        latent_effectiveness = step.total_effectiveness
+        # Equivalent sensible approach, retained for result consumers. This
+        # algebra avoids dividing by a zero inlet temperature difference.
+        sensible_effectiveness = approach * cp_exhaust * cp_supply / (cp_outlet * min(cp_supply, ratio * cp_exhaust))
+    else:
+        temperature = previous["dry_bulb"] + sensible_effectiveness * min(cp_supply, ratio * cp_exhaust) / cp_supply * (exhaust["dry_bulb"] - previous["dry_bulb"])
+        humidity = previous["humidity_ratio"] + latent_effectiveness * min(1.0, ratio) * (exhaust["humidity_ratio"] - previous["humidity_ratio"])
     try:
         supply_outlet = _from_tw(temperature, humidity, pressure, label)
     except ValueError as error:
@@ -726,6 +758,8 @@ def _wheel_outlets(previous: dict, step: ProcessStep, request: ProcessRequest, p
                              - previous["humidity_ratio"] - ratio * exhaust["humidity_ratio"])
     return supply_outlet, {
         "wheel_type": step.wheel_type,
+        "effectiveness_mode": "total" if step.total_effectiveness is not None else "separate",
+        "total_effectiveness": step.total_effectiveness,
         "exhaust_inlet": _display_state(exhaust, request.units),
         "exhaust_outlet": _display_state(exhaust_outlet, request.units),
         "exhaust_core_outlet": _display_state(exhaust_core_outlet, request.units),
@@ -756,7 +790,10 @@ def _wheel_outlets(previous: dict, step: ProcessStep, request: ProcessRequest, p
         "purge_total_load": load * purge_fraction if load is not None else None,
         "enthalpy_balance_residual": enthalpy_residual * (1000 / BTU_PER_LB_TO_J_PER_KG if is_ip else 1),
         "humidity_ratio_balance_residual": humidity_residual,
-        "basis": "Sensible effectiveness uses the smaller inlet heat-capacity rate; latent effectiveness uses the smaller dry-air mass flow. Gross core transfers precede any purge diversion; delivered transfers exclude the diverted air. Exhaust enthalpy and moisture follow the full four-station balance.",
+        "basis": ("Total effectiveness uses the smaller dry-air mass flow and inlet enthalpy difference. Moisture effectiveness is assumed equal to total effectiveness to resolve the outlet state; this is a one-value approximation, not independent sensible and latent manufacturer ratings. "
+                  if step.total_effectiveness is not None else
+                  "Sensible effectiveness uses the smaller inlet heat-capacity rate; latent effectiveness uses the smaller dry-air mass flow. ") +
+                 "Gross core transfers precede any purge diversion; delivered transfers exclude the diverted air. Exhaust enthalpy and moisture follow the full four-station balance.",
         "purge_basis": "Manual purge allowance: recovered supply air is diverted into exhaust and mixed adiabatically. Additional purge-sector exchange is neglected and effectiveness is held fixed. Purge volume is actual flow at the supply outlet; purge fraction is relative to gross supply outlet dry-air mass flow. EATR, seal leakage, purge-angle performance and pressure effects are not predicted.",
     }
 
@@ -780,6 +817,8 @@ def simulate_process(request: ProcessRequest | dict) -> dict:
                 t = temperature_to_si(step.target_dry_bulb, request.units)
                 if step.heat_source == "hot_gas_reheat" and t < previous["dry_bulb"] - 1e-8:
                     raise ValueError("A hot gas reheat coil cannot decrease dry-bulb temperature. Set leaving temperature at or above the entering temperature.")
+                if step.heat_source == "hot_gas_reheat":
+                    t = max(t, previous["dry_bulb"])
                 w = previous["humidity_ratio"]
             elif step.kind == "cooling_coil":
                 t = temperature_to_si(step.target_dry_bulb, request.units)
@@ -789,9 +828,11 @@ def simulate_process(request: ProcessRequest | dict) -> dict:
                     raise InputError(str(error), ("target_dry_bulb",)) from error
                 if t > previous["dry_bulb"] + 1e-8:
                     raise InputError("A cooling coil cannot increase dry-bulb temperature.", ("target_dry_bulb",))
+                t = min(t, previous["dry_bulb"])
                 w = psy.GetHumRatioFromRelHum(t, step.relative_humidity / 100, pressure)
                 if w > previous["humidity_ratio"] + 1e-9:
                     raise InputError("A cooling coil cannot add moisture. Choose an outlet humidity ratio no greater than the inlet.", ("target_dry_bulb",), ("relative_humidity",))
+                w = min(w, previous["humidity_ratio"])
             elif step.kind == "evaporative":
                 # Adiabatic direct evaporative cooler with negligible liquid-water
                 # sensible enthalpy. Its saturation endpoint is solved on constant h.
@@ -804,7 +845,7 @@ def simulate_process(request: ProcessRequest | dict) -> dict:
                     else:
                         low = midpoint
                 t = previous["dry_bulb"] - step.efficiency * (previous["dry_bulb"] - (low + high) / 2)
-                w = psy.GetHumRatioFromEnthalpyAndTDryBulb(h, t)
+                w = previous["humidity_ratio"] if t == previous["dry_bulb"] else psy.GetHumRatioFromEnthalpyAndTDryBulb(h, t)
             else:
                 t = previous["dry_bulb"]
                 w = previous["humidity_ratio"] + step.delta_humidity_ratio
@@ -818,7 +859,7 @@ def simulate_process(request: ProcessRequest | dict) -> dict:
                 "cooling_coil": ["target_dry_bulb", "relative_humidity"],
                 "evaporative": ["efficiency"],
                 "humidification": ["delta_humidity_ratio"],
-                "wheel": ["sensible_effectiveness", "latent_effectiveness", "exhaust_flow_ratio", "exhaust_volume_flow"],
+                "wheel": ["sensible_effectiveness", "latent_effectiveness", "total_effectiveness", "exhaust_flow_ratio", "exhaust_volume_flow"],
             }[step.kind]
             raise InputError(str(error), *(("steps", index, field) for field in fields if getattr(step, field) is not None)) from error
     result = _result(request, states, pressure, kind="simulated_process", state_mass_flows=state_mass_flows)
@@ -844,6 +885,8 @@ def simulate_process(request: ProcessRequest | dict) -> dict:
             "Manual purge allowance diverts calculated supply outlet air into the exhaust outlet with adiabatic mixing, holding effectiveness fixed and neglecting additional purge-sector heat and moisture exchange. Actual purge volume is referenced to the calculated supply outlet; a purge fraction uses gross supply outlet dry-air mass. No manufacturer-specific purge performance is inferred.",
             "Wheel four-station balances conserve total moist-air enthalpy and water vapor. Both core and mixed outlet states must be unsaturated or saturated; condensation, frost, seal leakage, carryover/EATR, purge-angle performance, pressure loss, motor heat and speed-control performance are not modeled.",
         ])
+        if any(wheel["effectiveness_mode"] == "total" for wheel in wheels.values()):
+            result["assumptions"].append("Total wheel effectiveness uses the minimum dry-air mass flow and inlet enthalpy difference. Total effectiveness alone does not determine outlet temperature and humidity, so this one-value approximation assumes moisture effectiveness equals total effectiveness and resolves temperature from enthalpy and humidity ratio.")
     return result
 
 

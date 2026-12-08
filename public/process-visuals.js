@@ -2,6 +2,7 @@
 (() => {
   'use strict';
   let descriptionId = 0;
+  const revisions = new WeakMap();
   const make = (tag, className, text) => {
     const element = document.createElement(tag);
     if (className) element.className = className;
@@ -22,6 +23,7 @@
   }
   function setStatus(container, message = '', {error = false} = {}) {
     if (!container) return;
+    if (message || error) revisions.set(container, (revisions.get(container) || 0) + 1);
     const status = container.querySelector('.process-visual-status');
     if (status) { status.textContent = error ? 'Check inputs' : message || 'Live'; status.classList.toggle('is-error', error); }
     container.classList.toggle('is-pending', Boolean(message));
@@ -35,6 +37,7 @@
   }
   function render(container, diagrams, {result = null, workspace = false, exportRequest = null} = {}) {
     if (!container) return;
+    revisions.set(container, (revisions.get(container) || 0) + 1);
     const items = (diagrams || []).filter(diagram => typeof diagram.svg === 'string' && diagram.svg.includes('<svg'));
     container.hidden = !items.length;
     container.classList.add('process-visuals');
@@ -62,14 +65,19 @@
     if (!pngUrl && exportRequest) {
       const button = make('button', '', exportLabel('PNG')); button.type = 'button'; button.dataset.processDownload = 'png';
       button.addEventListener('click', async () => {
+        if (container.isConnected === false || container.classList.contains('is-pending')) return;
+        const revision = revisions.get(container);
         button.disabled = true; button.textContent = 'Preparing…';
         try {
           const response = await fetch('/api/equations/export?format=png&scale=3', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(exportRequest)});
           if (!response.ok) throw new Error('Unable to export this calculation.');
-          const url = URL.createObjectURL(await response.blob()), link = make('a');
+          const blob = await response.blob();
+          if (revision !== revisions.get(container) || container.isConnected === false || container.classList.contains('is-pending')) return;
+          const url = URL.createObjectURL(blob), link = make('a');
           link.href = url; link.download = `${exportRequest.calculator_id || 'process'}.png`; document.body.append(link);link.click();link.remove();
           setTimeout(() => URL.revokeObjectURL(url), 1000);
         } catch {
+          if (revision !== revisions.get(container)) return;
           status.textContent = 'Export unavailable. Try again.';status.classList.add('is-error');
         } finally {
           button.textContent = exportLabel('PNG');button.disabled = container.classList.contains('is-pending');

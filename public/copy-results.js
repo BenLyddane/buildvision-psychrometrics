@@ -21,8 +21,10 @@
     return clean(copy.textContent);
   }
   function cellText(cell) {
-    const text = textWithoutControls(cell);
-    const units = Array.from(cell.querySelectorAll('select'), select => clean(select.selectedOptions[0]?.textContent));
+    if (!cell) return '';
+    const raw = cell.dataset?.copyValue ?? cell.querySelector('[data-copy-value]')?.dataset.copyValue;
+    const text = raw == null ? textWithoutControls(cell) : number(raw);
+    const units = [cell.dataset?.copyUnit, ...Array.from(cell.querySelectorAll('select'), select => clean(select.selectedOptions[0]?.textContent))];
     return clean([text,...units].filter(Boolean).join(' '));
   }
   function tableText(table) {
@@ -32,7 +34,9 @@
     }).join('\t')).join('\n');
   }
   function stateText() {
-    const result = api.getResult(), state = result?.states?.[api.getSelectedIndex()];
+    const result = api.getResult(), inspector = workspace.querySelector('.chart-state-inspector');
+    const index = inspector?.dataset.chartStateIndex;
+    const state = index == null ? result?.states?.[api.getSelectedIndex()] : (result?.chart_states || result?.states)?.[Number(index)];
     if (!state) return '';
     const ip = result.units.system === 'IP';
     const units = {dry_bulb:ip?'°F':'°C',wet_bulb:ip?'°F':'°C',dew_point:ip?'°F':'°C',relative_humidity:'%',humidity_ratio:ip?'grains/lb dry air':'g/kg dry air',enthalpy:ip?'Btu/lb dry air':'kJ/kg dry air',specific_volume:ip?'ft³/lb dry air':'m³/kg dry air',density:ip?'lb/ft³':'kg/m³'};
@@ -74,7 +78,7 @@
     workspace.querySelectorAll('.chart-state-values>div').forEach(group => {
       let control = group.querySelector('[data-copy-result="value"]');
       if (!control) {control = button('','value','copy-value-button');group.append(control);}
-      const value = clean(group.querySelector('dd')?.textContent), label = clean(group.querySelector('dt')?.textContent);
+      const value = cellText(group.querySelector('dd')), label = clean(group.querySelector('dt')?.textContent);
       control.dataset.copyText = value;control.setAttribute('aria-label',`Copy ${label}: ${value}`);control.title = `Copy ${label}`;
     });
     for (const id of ['point-results','state-table']) {
@@ -109,6 +113,7 @@
         : (index + (event.shiftKey ? -1 : 1) + controls.length) % controls.length;
       controls[next].focus();
     }, true);
+    workspace.addEventListener('chart-inspector-change', decorate);
     workspace.addEventListener('click', event => {
       const control = event.target.closest('[data-copy-result]');if (!control || control.disabled) return;
       event.preventDefault();event.stopPropagation();

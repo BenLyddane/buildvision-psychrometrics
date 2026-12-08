@@ -13,7 +13,7 @@ import re
 
 import psychrolib as psy
 
-from .engine import chart_bounds, temperature_from_si
+from .engine import _chart_grid, _chart_paths, chart_bounds, temperature_from_si
 
 _logo_source = (Path(__file__).resolve().parent.parent / "data" / "brand" / "buildvision-mark-color.svg").read_text()
 _logo_path = re.search(r'<path[^>]* d="([^"]+)"', _logo_source).group(1)
@@ -51,8 +51,55 @@ def _label_number(value: float) -> str:
     return "0" if text == "-0" else text
 
 
+def chart_display_data(result: dict) -> dict:
+    """Add wheel return/exhaust stations only to the chart's display model.
+
+    Process states and their indexes remain the editable supply-air chain.
+    Both static and interactive charts use these same additional coordinates.
+    """
+    states = [dict(state) for state in result["states"]]
+    points = [dict(point) for point in result["chart_points_si"]]
+    paths = [dict(path) for path in result.get("chart_paths_si", [])]
+    wheels = [(index, segment) for index, segment in enumerate(result.get("segments", [])) if segment.get("wheel")]
+    is_ip = result["units"]["system"] == "IP"
+
+    def point_si(state):
+        return {"label": state["label"], "dry_bulb": (state["dry_bulb"] - 32) / 1.8 if is_ip else state["dry_bulb"],
+                "humidity_ratio": state["humidity_ratio"], "enthalpy": state["enthalpy"] * 2.326 if is_ip else state["enthalpy"]}
+
+    for index, segment in wheels:
+        wheel = segment["wheel"]
+        suffix = f' · wheel {index + 1}' if len(wheels) > 1 else ''
+        for key, station in (("from", "OA"), ("to", "SA")):
+            position = segment[key]
+            states[position]["label"] += f' ({station})'
+            points[position].update(label=states[position]["label"], color="#3F31DE")
+        for path in paths:
+            if path.get("from") == segment["from"] and path.get("to") == segment["to"]:
+                path.update(color="#3F31DE", stream="supply")
+        start = len(states)
+        for key, label in (("exhaust_inlet", "Return air (RA)"), ("exhaust_outlet", "Exhaust outlet (EA)")):
+            state = dict(wheel[key], label=label + suffix)
+            states.append(state)
+            points.append(dict(point_si(state), color="#0E7490", wheel_step=index, stream="exhaust"))
+        exhaust_points = [points[start], points[start + 1]]
+        if wheel.get("purge_fraction", 0) > 0 and wheel.get("exhaust_core_outlet"):
+            exhaust_points.insert(1, point_si(wheel["exhaust_core_outlet"]))
+        samples = _chart_paths(exhaust_points, ["wheel"] * (len(exhaust_points) - 1))
+        paths.append({"from": start, "to": start + 1, "kind": "wheel_exhaust", "illustrative": True,
+                      "stream": "exhaust", "color": "#0E7490", "dashed": True, "wheel_step": index,
+                      "points": [point for path_index, path in enumerate(samples) for point in path["points"][bool(path_index):]]})
+    # A purged exhaust path passes through the core outlet before mixing.
+    # That intermediate state can lie outside the four reported stations.
+    extent_points = points + [point for path in paths for point in path["points"]]
+    return {"chart_states": states, "chart_display_points_si": points, "chart_display_paths_si": paths,
+            "chart_display_grid_si": _chart_grid(extent_points, result["pressure_pa"]) if wheels else result.get("chart_grid_si")}
+
+
 def chart_geometry(result: dict) -> dict:
-    bounds = chart_bounds(result["chart_points_si"])
+    display = chart_display_data(result)
+    bounds = chart_bounds(display["chart_display_points_si"] +
+                          [point for path in display["chart_display_paths_si"] for point in path["points"]])
     top = TOP
     return {"temperature_min": bounds["dry_bulb"][0], "temperature_max": bounds["dry_bulb"][1],
             "humidity_ratio_min": 0.0, "humidity_ratio_max": bounds["humidity_ratio"][1],
@@ -78,7 +125,9 @@ def render_svg(result: dict) -> str:
     right, bottom = left + plot_w, top + plot_h
     x = lambda t: left + (t - t_min) / (t_max - t_min) * plot_w
     y = lambda w: bottom - w / w_max * plot_h
-    points, states = result["chart_points_si"], result["states"]
+    display = chart_display_data(result)
+    points, states = display["chart_display_points_si"], display["chart_states"]
+    paths = display["chart_display_paths_si"]
     units = result["units"]["system"]
     is_ip = units == "IP"
     t_unit = "°F" if is_ip else "°C"
@@ -113,6 +162,7 @@ def render_svg(result: dict) -> str:
         f'<clipPath id="plot-clip"><rect x="{left}" y="{top}" width="{plot_w}" height="{plot_h}"/></clipPath>',
         f'<clipPath id="air-envelope"><path d="{envelope}"/></clipPath>',
         '<marker id="flow-arrow" markerUnits="userSpaceOnUse" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="9" markerHeight="9" orient="auto"><path d="M1 1 L9 5 L1 9" fill="none" stroke="#3F31DE" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></marker>',
+        '<marker id="exhaust-flow-arrow" markerUnits="userSpaceOnUse" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="9" markerHeight="9" orient="auto"><path d="M1 1 L9 5 L1 9" fill="none" stroke="#0E7490" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></marker>',
         '</defs>',
         f'<rect width="{WIDTH}" height="{height}" fill="#FFFFFF"/>',
         '<g font-family="Inter, DejaVu Sans, Arial, sans-serif" fill="#1E1A4D">',
@@ -122,7 +172,7 @@ def render_svg(result: dict) -> str:
         f'<text x="47" y="{112-header_offset}" font-size="12" fill="#4D5968">Barometric pressure: {_label_number(result["pressure"])} {_escape(result["units"]["pressure"])}  ·  {units} units  ·  {len(points)} air state{"s" if len(points) != 1 else ""}</text>',
     ]
     process_screen_points = [(x(p["dry_bulb"]), y(p["humidity_ratio"]))
-                             for segment in result.get("chart_paths_si", []) for p in segment["points"]]
+                             for segment in paths for p in segment["points"]]
     state_screen_points = [(x(p["dry_bulb"]), y(p["humidity_ratio"])) for p in points]
 
     def label_clear(t, w):
@@ -247,7 +297,7 @@ def render_svg(result: dict) -> str:
                 f'<path d="M{left+20},{top+28} h25" stroke="#9A6034" stroke-width="1.1" stroke-dasharray="6 3"/>',
                 f'<text x="{left+53}" y="{top+32}" font-size="11" fill="#865029">Moist-air density ({rho_unit})</text>', '</g>'])
     out.append('<g data-layer="process" clip-path="url(#plot-clip)">')
-    for process_path in result.get("chart_paths_si", []):
+    for process_path in paths:
         line = [(x(p["dry_bulb"]), y(p["humidity_ratio"])) for p in process_path["points"]]
         remaining = 12.0
         while len(line) > 1 and remaining > 0:
@@ -262,12 +312,15 @@ def render_svg(result: dict) -> str:
                 remaining = 0
         if len(line) > 1:
             connection = f'{points[process_path["from"]]["label"]} → {points[process_path["to"]]["label"]}'
+            color = process_path.get("color", "#3F31DE")
+            dash = ' stroke-dasharray="7 4"' if process_path.get("dashed") else ''
+            marker = "exhaust-flow-arrow" if process_path.get("stream") == "exhaust" else "flow-arrow"
             out.extend([f'<path d="{_path(line)}" stroke="#FFF" stroke-width="4.6" fill="none"/>',
-                        f'<path data-parameter="process" data-value="{_escape(connection)}" data-process-kind="{_escape(process_path["kind"])}" data-illustrative="{str(process_path["illustrative"]).lower()}" d="{_path(line)}" stroke="#3F31DE" stroke-width="2.1" fill="none" marker-end="url(#flow-arrow)"/>'])
+                        f'<path data-parameter="process" data-value="{_escape(connection)}" data-process-kind="{_escape(process_path["kind"])}" data-illustrative="{str(process_path["illustrative"]).lower()}" d="{_path(line)}" stroke="{color}" stroke-width="2.1"{dash} fill="none" marker-end="url(#{marker})"/>'])
     out.append('</g>')
     for i, point in enumerate(points):
         px, py = x(point["dry_bulb"]), y(point["humidity_ratio"])
-        color = COLORS[i % len(COLORS)]
+        color = point.get("color", COLORS[i % len(COLORS)])
         out.extend([
             f'<g data-state-index="{i}" data-temperature-si="{point["dry_bulb"]}" data-humidity-ratio-si="{point["humidity_ratio"]}" tabindex="0" role="button" aria-label="{_escape(point["label"])}: {states[i]["dry_bulb"]:.1f} {t_unit}, {states[i]["relative_humidity"]:.1f}% relative humidity" style="cursor:pointer">',
             f'<circle cx="{px:.3f}" cy="{py:.3f}" r="13" fill="{color}" opacity=".10"/>',
@@ -311,11 +364,11 @@ def render_svg(result: dict) -> str:
         label_estimate = sum(.94 if c in "MW@" else .32 if c in " il.,!" else .62 for c in label) * 11.5
         label_fit = ' textLength="290" lengthAdjust="spacingAndGlyphs"' if label_estimate > 290 else ''
         out.extend([
-            f'<circle cx="{lx+8}" cy="{ly-4}" r="8" fill="{COLORS[i % len(COLORS)]}"/>',
+            f'<circle cx="{lx+8}" cy="{ly-4}" r="8" fill="{point.get("color", COLORS[i % len(COLORS)])}"/>',
             f'<text x="{lx+8}" y="{ly-1}" text-anchor="middle" font-size="8" font-weight="700" fill="#FFF">{i+1}</text>',
             f'<text x="{lx+24}" y="{ly}" font-size="11.5" font-weight="600"{label_fit}>{_escape(label)}</text>',
             f'<text x="{lx+24}" y="{ly+20}" font-size="10.5" fill="#536172">{state["dry_bulb"]:.1f}{t_unit}  ·  {state["relative_humidity"]:.1f}% RH  ·  {state["enthalpy"]:.1f} {"Btu/lb" if is_ip else "kJ/kg"}</text>'])
-    note = "Coil / specified-state paths: illustrative · " if any(p["illustrative"] for p in result.get("chart_paths_si", [])) else ""
+    note = "Wheel / coil / specified-state paths: illustrative · " if any(p["illustrative"] for p in paths) else ""
     out.extend([
         f'<text x="47" y="{height-37}" font-size="10" fill="#5C6878">{note}Enthalpy reference: PsychroLib SI · Specific volume: dry-air basis · Density: moist-air basis</text>',
         f'<text x="47" y="{height-19}" font-size="9.5" fill="#778291">PsychroLib 2.5.0 · ASHRAE Fundamentals (2017), Chapter 1</text>',

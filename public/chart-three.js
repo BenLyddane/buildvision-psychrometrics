@@ -212,7 +212,7 @@ export async function createThreeChart(container, initialResult) {
   }
 
   function showState(index, x, y, announce = false) {
-    const state = result.states?.[index];
+    const state = (result.chart_states || result.states)?.[index];
     if (!state) return;
     selected = index;
     for (const mesh of stateMeshes) {
@@ -232,7 +232,7 @@ export async function createThreeChart(container, initialResult) {
     tooltip.hidden = false;
     tooltip.style.left = `${Math.max(12,Math.min(x??width-225,width-235))}px`;
     tooltip.style.top = `${Math.max(70,Math.min(y??80,height-195))}px`;
-    if (announce) root.dispatchEvent(new CustomEvent('chart-state-select',{bubbles:true,detail:{index}}));
+    if (announce) root.dispatchEvent(new CustomEvent('chart-display-state-select',{bubbles:true,detail:{index}}));
     render();
   }
 
@@ -251,16 +251,16 @@ export async function createThreeChart(container, initialResult) {
     [plot,gridGroup,surfaceGroup,statesGroup].forEach(cleanupGroup);
     stateMeshes = [];
     stateButtons.replaceChildren();
-    const curves = result.chart_grid_si?.curves || [];
-    const points = (result.chart_points_si || []).filter(p => [p.dry_bulb,p.humidity_ratio,p.enthalpy].every(Number.isFinite));
+    const curves = (result.chart_display_grid_si || result.chart_grid_si)?.curves || [];
+    const points = (result.chart_display_points_si || result.chart_points_si || []).filter(p => [p.dry_bulb,p.humidity_ratio,p.enthalpy].every(Number.isFinite));
     const all = [...points,...curves.flatMap(curve=>curve.points)];
     if (!points.length) {
       subtitle.textContent = '3D coordinates are unavailable for this result';
       render();
       return;
     }
-    const [tMin,tMax] = result.chart_grid_si?.bounds?.dry_bulb || [Math.min(...all.map(p=>p.dry_bulb))-5,Math.max(...all.map(p=>p.dry_bulb))+5];
-    const wMax = result.chart_grid_si?.bounds?.humidity_ratio?.[1] || Math.max(...all.map(p=>p.humidity_ratio))*1.15;
+    const [tMin,tMax] = (result.chart_display_grid_si || result.chart_grid_si)?.bounds?.dry_bulb || [Math.min(...all.map(p=>p.dry_bulb))-5,Math.max(...all.map(p=>p.dry_bulb))+5];
+    const wMax = (result.chart_display_grid_si || result.chart_grid_si)?.bounds?.humidity_ratio?.[1] || Math.max(...all.map(p=>p.humidity_ratio))*1.15;
     const hMin = Math.floor(Math.min(0,...all.map(p=>p.enthalpy))/20)*20;
     const hMax = Math.ceil(Math.max(...all.map(p=>p.enthalpy))/20)*20 || 20;
     const map = p => new THREE.Vector3(-5+(p.dry_bulb-tMin)/(tMax-tMin)*10,p.humidity_ratio/wMax*6,3-(p.enthalpy-hMin)/(hMax-hMin)*7);
@@ -336,23 +336,25 @@ export async function createThreeChart(container, initialResult) {
     // coil endpoint connections remain explicitly illustrative in the result.
     const vectors=points.map(map);
     const pairs=result.kind==='mixing' ? [[0,2],[1,2]] : vectors.slice(1).map((_,i)=>[i,i+1]);
-    const paths=result.chart_paths_si?.length ? result.chart_paths_si : pairs.map(([from,to])=>({from,to,points:[points[from],points[to]]}));
+    const displayPaths=result.chart_display_paths_si || result.chart_paths_si;
+    const paths=displayPaths?.length ? displayPaths : pairs.map(([from,to])=>({from,to,points:[points[from],points[to]]}));
     paths.forEach((pathData,i)=>{
       const pathPoints=pathData.points?.map(map);
       if(!pathPoints || pathPoints.length<2)return;
       const curve=new THREE.CurvePath();
       for(let j=0;j<pathPoints.length-1;j++)curve.add(new THREE.LineCurve3(pathPoints[j],pathPoints[j+1]));
       if(curve.getLength()<1e-8)return;
-      const path=new THREE.Mesh(new THREE.TubeGeometry(curve,Math.max(1,pathPoints.length-1)*2,.035,8,false),new THREE.MeshBasicMaterial({color:COLORS[i%COLORS.length]}));
+      const path=pathData.dashed ? line(pathPoints,pathData.color || COLORS[i%COLORS.length],1,true)
+        : new THREE.Mesh(new THREE.TubeGeometry(curve,Math.max(1,pathPoints.length-1)*2,.035,8,false),new THREE.MeshBasicMaterial({color:pathData.color || COLORS[i%COLORS.length]}));
       statesGroup.add(path);
       if(curve.getLength()>.35){
-        const arrow=new THREE.ArrowHelper(curve.getTangent(.65).normalize(),curve.getPoint(.65),.32,COLORS[i%COLORS.length],.19,.12);
+        const arrow=new THREE.ArrowHelper(curve.getTangent(.65).normalize(),curve.getPoint(.65),.32,pathData.color || COLORS[i%COLORS.length],.19,.12);
         statesGroup.add(arrow);
       }
     });
     points.forEach((point,i)=>{
       const position=vectors[i];
-      const color=COLORS[i%COLORS.length];
+      const color=point.color || COLORS[i%COLORS.length];
       gridGroup.add(line([position,new THREE.Vector3(position.x,0,position.z)],color,.35,true));
       const sphere=new THREE.Mesh(new THREE.SphereGeometry(.12,20,12),new THREE.MeshBasicMaterial({color}));
       sphere.position.copy(position);sphere.userData.index=i;stateMeshes.push(sphere);statesGroup.add(sphere);
@@ -422,7 +424,7 @@ export async function createThreeChart(container, initialResult) {
     reset,
     resize,
     selectState(index){
-      if (index >= 0 && result.states?.[index]) showState(index,width-235,75,false);
+      if (index >= 0 && (result.chart_states || result.states)?.[index]) showState(index,width-235,75,false);
       else hideTooltip();
     },
     dispose(){

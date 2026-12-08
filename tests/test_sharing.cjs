@@ -219,3 +219,22 @@ test('current links follow the active point, process, and equation selections', 
   assert.throws(()=>h.context.window.PsychroSharing.getCurrentLink(),/Choose an equation calculator/);
   assert.equal(h.context.window.PsychroSharing.getWebsiteLink(),'https://example.test/');
 });
+
+test('total wheel recipes and known point selections survive share round trips', () => {
+  const value = process('enthalpy_wheel', 2);
+  const wheel = {...step('wheel'), total_effectiveness: .7123456789};
+  delete wheel.sensible_effectiveness; delete wheel.latent_effectiveness;
+  value.activeRecipe = {endpoint: '/api/simulate', inputs: {units: 'SI', initial: {dry_bulb: 35, relative_humidity: 50}, steps: [wheel]}};
+  value.processDraft = plain(value.activeRecipe.inputs);
+  value.extras.processFieldUnits = [{total_effectiveness: '%'}];
+  const calculator = {...equation(), id: 'enthalpy-wheel', inputs: {total_effectiveness: 71.23456789}, input_units: {total_effectiveness: '%'}};
+  for (const supply of ['inlet', 'outlet']) for (const exhaust of ['inlet', 'outlet']) {
+    calculator.wheel_points = {supply, exhaust};
+    const data = frame(value, calculator);
+    assert.deepEqual(codec.decode(codec.encode(data)), data);
+  }
+  for (const wheel_points of [{supply: 'bogus', exhaust: 'inlet'}, {supply: 'outlet'}, {supply: 'inlet', exhaust: 'inlet', extra: 'inlet'}, [], 'inlet']) {
+    assert.throws(() => codec.encode(frame(value, {...calculator, wheel_points})));
+  }
+  assert.throws(() => codec.encode(frame(value, {...calculator, id: 'humidity-ratio'})));
+});

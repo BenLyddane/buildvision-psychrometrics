@@ -285,25 +285,48 @@
       button.hidden=!result.process_diagrams?.length;button.disabled=button.hidden;
     });
   }
+  function resultPointRole(result,index) {
+    if(result.kind==='mixing')return ['Stream A inlet','Stream B inlet','Mixed air'][index]||`Point ${index+1}`;
+    const steps=result.inputs?.steps||[];
+    if(steps[index]?.kind==='wheel')return 'Outside air';
+    if(index>0){
+      const step=steps[index-1];
+      if(step?.kind==='wheel')return 'Supply outlet';
+      if(step?.heat_source==='hot_gas_reheat')return 'Reheat outlet';
+      if(step)return {sensible:'Sensible treatment outlet',cooling_coil:'Cooling coil outlet',evaporative:'Evaporative cooler outlet',humidification:'Humidifier outlet'}[step.kind]||'Process outlet';
+    }
+    return index===0?'Entering air':index===result.states.length-1?'Leaving air':'Intermediate air';
+  }
+  function resultPointMass(result,index) {
+    let mass=result.state_dry_air_mass_flows?.[index]??result.dry_air_mass_flow;
+    if(mass!=null&&result.kind==='mixing'&&index<2)mass*=index===0?result.mixing.fraction_a:result.mixing.fraction_b;
+    return mass;
+  }
   function renderStateProperties(result) {
     const native=property=>inputUnits.nativeUnit(property,result.units.system);
     const chosen=property=>inputUnits.options(property).includes(resultUnits[property])?resultUnits[property]:defaultDisplayUnit(property,result.units.system);
     const value=(state,property)=>inputUnits.convert(state[property],property,native(property),chosen(property));
-    const formatted=(state,property)=>format(value(state,property));
+    const formatted=(state,property)=>inputUnits.format(value(state,property));
     const select=(property,label)=>unitSelect(property,chosen(property),`data-result-unit="${property}"`,label).replace('field-unit-select','result-unit-select');
     $$('#state-table thead th').slice(1).forEach((cell,index)=>{const [property,label]=properties[index];cell.innerHTML=`<span data-property-info="${property}">${escape(label)}</span> ${select(property,label)}`;});
-    $('#state-table tbody').innerHTML=result.states.map((state,index)=>`<tr tabindex="0" data-result-state="${index}" aria-label="Select ${escape(state.label)}"><td><span class="table-state"><span class="legend-dot" style="background:${colors[index]}"></span>${escape(state.label)}</span></td>${properties.map(([property])=>`<td>${formatted(state,property)}</td>`).join('')}</tr>`).join('');
+    $('#process-state-results').innerHTML=result.states.map((state,index)=>{
+      const role=resultPointRole(result,index),label=state.label||role,mass=resultPointMass(result,index),ip=result.units.system==='IP';
+      const airflow=mass==null?null:mass*state.specific_volume*(ip?1:1000);
+      return `<article id="process-result-point-${index}" class="process-result-point" data-result-point="${index}" data-result-state="${index}" style="--point-color:${colors[index]}" aria-label="${escape(role)}: ${escape(label)}"><header><button type="button" data-select-result-state="${index}" aria-pressed="${index===selectedIndex}" aria-label="Select ${escape(label)} on the chart"><span class="result-point-number">${index+1}</span><span><small>${escape(role)}</small><strong>${escape(label)}</strong></span></button></header><dl>${properties.map(([property,title])=>`<div><dt data-property-info="${property}">${escape(title)}</dt><dd><output>${formatted(state,property)}</output>${select(property,`${label} ${title.toLowerCase()}`)}</dd></div>`).join('')}</dl>${mass==null?'':`<footer><span>Actual airflow <strong>${escape(inputUnits.format(airflow))} ${ip?'CFM':'L/s'}</strong></span><span>Dry-air mass <strong>${escape(inputUnits.format(mass))} ${ip?'lb/min':'kg/s'}</strong></span></footer>`}</article>`;
+    }).join('');
+    $('#state-table tbody').innerHTML=result.states.map((state,index)=>`<tr tabindex="0" data-result-state="${index}" aria-label="Select ${escape(state.label)}"><td><span class="table-state"><span class="legend-dot" style="background:${colors[index]}"></span>${escape(state.label)}</span></td>${properties.map(([property])=>`<td data-copy-value="${value(state,property)}">${formatted(state,property)}</td>`).join('')}</tr>`).join('');
     if(appMode==='point') {
       const state=result.states[0],given=new Set([states[0].firstProperty,states[0].property]);
       $('#point-result-label').textContent=state.label;
       $('#point-result-pressure').textContent=`${format(result.pressure,3)} ${result.units.pressure}`;
-      $('#point-results tbody').innerHTML=properties.map(([property,label])=>`<tr><th scope="row" data-property-info="${property}">${escape(label)}</th><td><span class="property-value">${formatted(state,property)}</span> ${select(property,label)}</td><td><span class="property-source ${given.has(property)?'given':'calculated'}">${given.has(property)?'Given':'Calculated'}</span></td></tr>`).join('');
+      $('#point-results tbody').innerHTML=properties.map(([property,label])=>`<tr><th scope="row" data-property-info="${property}">${escape(label)}</th><td><span class="property-value" data-copy-value="${value(state,property)}">${formatted(state,property)}</span> ${select(property,label)}</td><td><span class="property-source ${given.has(property)?'given':'calculated'}">${given.has(property)?'Given':'Calculated'}</span></td></tr>`).join('');
     }
   }
   document.addEventListener('change',event=>{
     const property=event.target.dataset.resultUnit;if(!property||!lastResult)return;
     checkpoint('Change result unit');resultUnits[property]=event.target.value;
-    const panel=event.target.closest('table')?.id;renderStateProperties(lastResult);
+    const panel=event.target.closest('[data-result-point]')?.id||event.target.closest('table')?.id;renderStateProperties(lastResult);
+    $$('[data-result-state]').forEach(row=>row.classList.toggle('is-selected',Number(row.dataset.resultState)===selectedIndex));
     document.querySelector(`#${panel} [data-result-unit="${property}"]`)?.focus();
     emit('change',{snapshot:getSnapshot()});
   });
@@ -312,6 +335,7 @@
     selectedIndex=index;chart?.selectState(index);
     $$('[data-card-index]').forEach(card=>card.classList.toggle('is-selected',Number(card.dataset.cardIndex)===index));
     $$('[data-result-state]').forEach(row=>row.classList.toggle('is-selected',Number(row.dataset.resultState)===index));
+    $$('[data-select-result-state]').forEach(button=>button.setAttribute('aria-pressed',String(Number(button.dataset.selectResultState)===index)));
     emit('selection',{index,result:lastResult,snapshot:getSnapshot()});
   }
   function download(contents,type,extension) {
@@ -530,7 +554,7 @@
     $('.export-menu')?.removeAttribute('open');
   }));
   $('#chart-view').addEventListener('chart-state-select',event=>selectState(event.detail.index));
-  $('#state-table').addEventListener('click',event=>{const row=event.target.closest('[data-result-state]');if(row)selectState(Number(row.dataset.resultState));});
+  $('#state-table-panel').addEventListener('click',event=>{const row=event.target.closest('[data-select-result-state],tr[data-result-state]');if(row)selectState(Number(row.dataset.selectResultState??row.dataset.resultState));});
   $('#state-table').addEventListener('keydown',event=>{if(event.key==='Enter' || event.key===' '){const row=event.target.closest('[data-result-state]');if(row){event.preventDefault();selectState(Number(row.dataset.resultState));}}});
   function updateLayers() {
     $$('[data-chart-layer]').forEach(input=>chart?.setLayer(input.dataset.chartLayer,input.checked));

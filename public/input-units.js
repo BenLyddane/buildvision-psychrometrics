@@ -22,7 +22,7 @@
   const quantityNames = {
     dry_bulb: 'temperature', wet_bulb: 'temperature', dew_point: 'temperature',
     target_dry_bulb: 'temperature', dry_air_mass_flow: 'mass_flow', delta_humidity_ratio: 'humidity_ratio',
-    sensible_effectiveness: 'effectiveness', latent_effectiveness: 'effectiveness', exhaust_flow_ratio: 'ratio',
+    sensible_effectiveness: 'effectiveness', latent_effectiveness: 'effectiveness', total_effectiveness: 'effectiveness', exhaust_flow_ratio: 'ratio',
     exhaust_volume_flow: 'volume_flow', purge_volume_flow: 'volume_flow', purge_fraction: 'effectiveness',
   };
   const native = {
