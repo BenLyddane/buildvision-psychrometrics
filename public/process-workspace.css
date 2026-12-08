@@ -14,9 +14,16 @@ body.has-editable-workspace:has(.has-process-workbench) { overflow:auto; }
 .has-process-workbench .workspace-chart-pane,
 .has-process-workbench .workspace-results-pane { display:none!important; }
 .has-process-workbench.process-analysis-open:not(.process-analysis-results) .workspace-chart-pane,
-.has-process-workbench.process-analysis-results .workspace-results-pane { display:block!important; border-top:1px solid var(--line); overflow:visible; max-height:none; }
-.has-process-workbench .chart-stage { height:440px; flex:none; }
-.has-process-workbench.process-analysis-open:not(.process-analysis-results) > .chart-heading { display:flex!important; }
+.has-process-workbench.process-analysis-results .workspace-results-pane { display:block!important; height:auto; overflow:visible; max-height:none; }
+.process-chart-mount { border-top:1px solid var(--line); margin-top:4px; }
+.has-process-workbench .process-chart-mount>.chart-heading { display:flex; padding:12px 0; gap:12px; align-items:center; }
+.has-process-workbench .process-chart-mount .chart-heading .chart-toolbar { margin-left:auto; }
+.chart-workspace.has-process-workbench .workspace-chart-pane #chart-view,
+.chart-workspace.has-process-workbench .workspace-chart-pane .chart-interactive { display:block; overflow:visible; min-height:0; }
+.chart-workspace.has-process-workbench .workspace-chart-pane .chart-stage { height:clamp(440px,calc(100dvh - 350px),1000px); flex:none; min-height:440px; width:100%; aspect-ratio:auto; }
+.has-process-workbench .workspace-chart-pane .chart-stage>svg { width:calc(100% - 16px); height:calc(100% - 16px); }
+.has-process-workbench #chart-view .chart-state-inspector { border-top:1px solid var(--line); margin-top:8px; }
+.process-results-mount { margin:12px 0; }
 .has-process-workbench #workspace-process-visuals { display:none; }
 .workspace-equations #workspace-process-visuals { display:none!important; }
 .process-workbench { min-width:0; }
@@ -116,9 +123,9 @@ body.has-editable-workspace:has(.has-process-workbench) { overflow:auto; }
 .process-workbench-totals small { font:400 10px var(--sans); }
 .process-workbench-totals .process-total-status { margin-right:auto; color:var(--teal); font-size:10px; }
 .process-workbench-secondary { border-top:1px solid var(--line); padding-top:12px; display:flex; align-items:flex-start; flex-wrap:wrap; gap:12px; }
-.process-analysis-buttons { display:flex; gap:8px; }
-.process-analysis-buttons button { font-size:11px; padding:8px 10px; border:1px solid var(--line); background:#fff; color:#475569; border-radius:6px; }
-.process-analysis-buttons button[aria-pressed=true] { color:var(--teal); border-color:#abbbff; background:#f4f5ff; }
+.process-analysis-buttons { display:flex; gap:4px; padding:4px; margin:0 0 14px; width:fit-content; max-width:100%; border:1px solid var(--line); border-radius:7px; background:#f1f4f9; }
+.process-analysis-buttons button { font-size:12px; font-weight:500; padding:9px 15px; border:1px solid transparent; background:transparent; color:#64748b; border-radius:5px; }
+.process-analysis-buttons button[aria-pressed=true] { color:var(--teal); border-color:#dce0f3; background:#fff; box-shadow:0 1px 3px #20205008; }
 .process-workbench-secondary .location-picker { margin:0 0 0 auto; min-width:180px; max-width:340px; }
 .process-workbench-secondary #reset-button { min-height:32px; }
 .process-board[data-kind=wheel] { grid-template-areas:'inlet unit outlet' 'exhaustout unit exhaustin' 'actions actions actions' 'status status status'; row-gap:22px; }
@@ -131,7 +138,8 @@ body.has-editable-workspace:has(.has-process-workbench) { overflow:auto; }
 .process-board[data-kind=custom] .state-inputs { grid-template-columns:repeat(auto-fit,minmax(260px,1fr)); gap:24px; }
 .process-board[data-kind=mixing] .mixing-flow-editor { padding:0; border:0; background:transparent; }
 .process-board[data-kind=mixing] .mixing-flow-heading>span { display:none; }
-.has-process-workbench:fullscreen { height:100dvh; overflow:auto; }
+.chart-workspace.workspace-unified.has-process-workbench.is-fullscreen,
+.chart-workspace.workspace-unified.has-process-workbench:fullscreen { height:100dvh; overflow:auto; }
 @media(min-width:1600px) { .process-board { max-width:1400px; margin-inline:auto; gap:18px 40px; } }
 @media(max-width:1050px) {
   .process-workbench-toolbar { flex-wrap:wrap; gap:12px; }
@@ -167,4 +175,10 @@ body.has-editable-workspace:has(.has-process-workbench) { overflow:auto; }
   .process-workbench-totals .process-total-status { flex-basis:100%; }
   .process-workbench-secondary .location-picker { margin-left:0; }
   .process-property-grid dd { font-size:16px; }
+  .process-analysis-buttons { width:100%; }
+  .process-analysis-buttons button { flex:1; padding:8px 6px; font-size:11px; }
+  .has-process-workbench .process-chart-mount>.chart-heading { flex-wrap:wrap; }
+  .has-process-workbench .process-chart-mount .chart-toolbar { width:100%; margin:0; padding:0; }
+  .chart-workspace.has-process-workbench .workspace-chart-pane .chart-stage { height:58dvh; min-height:340px; }
+  .has-process-workbench #chart-view .chart-state-values { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
 }

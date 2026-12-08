@@ -57,15 +57,22 @@
     const totals = make('div', 'process-workbench-totals'); totals.setAttribute('aria-live', 'polite');
     const secondary = make('div', 'process-workbench-secondary');
     const analysisButtons = make('div', 'process-analysis-buttons');
-    let analysis = '', active = false, currentStep = 0, pendingDefault = null, frame = 0, exhaustStep = null;
+    analysisButtons.setAttribute('role', 'group'); analysisButtons.setAttribute('aria-label', 'Process workspace view');
+    const chartMount = make('section', 'process-chart-mount');
+    const resultsMount = make('section', 'process-results-mount');
+    let analysis = '', active = false, currentStep = 0, pendingDefault = null, frame = 0, exhaustStep = null, previousPane = 'chart';
     api.on('preset-loaded', ({preset}) => { pendingDefault = preset; schedule(); });
-    for (const [view, label] of [['chart', 'Psychrometric Chart'], ['results', 'All Results']]) {
+    for (const [view, label] of [['', 'Process Visual'], ['chart', 'Psychrometric Chart'], ['results', 'All Results']]) {
       const button = make('button', '', label); button.type = 'button'; button.dataset.processView = view; button.setAttribute('aria-pressed', 'false');
-      button.addEventListener('click', () => { analysis = analysis === view ? '' : view; if (analysis) workspace.showPane(analysis); refresh(); });
+      button.addEventListener('click', () => {
+        analysis = view;
+        if (analysis) workspace.showPane(analysis);
+        refresh();
+        requestAnimationFrame(() => panel.dispatchEvent(new Event('chart-resize')));
+      });
       analysisButtons.append(button);
     }
-    secondary.append(analysisButtons);
-    host.append(toolbar, flowMount, stageBar, board, totals, secondary); form.prepend(host);
+    host.append(toolbar, analysisButtons, flowMount, stageBar, board, totals, chartMount, resultsMount, secondary); form.prepend(host);
     function number(value) { return window.PsychroEquationFormat?.number(value) ?? Number(value).toLocaleString('en-US', {maximumFractionDigits: 2}); }
     function values(state, system, omitted = []) {
       if (!state) return '<p class="process-stream-pending">Complete the inputs to calculate this air state.</p>';
@@ -73,7 +80,7 @@
       return `<dl class="process-property-grid">${properties.filter(([key]) => !omitted.includes(key)).map(([key, label]) => {
         const native = tools.nativeUnit(key, system), unit = key === 'humidity_ratio' ? system === 'IP' ? 'grains/lb' : 'g/kg' : native;
         const value = tools.convert(state[key], key, native, unit);
-        return `<div><dt>${label}</dt><dd>${escape(number(value))}<small>${escape(unit)}</small></dd></div>`;
+        return `<div><dt data-property-info="${key}">${label}</dt><dd>${escape(number(value))}<small>${escape(unit)}</small></dd></div>`;
       }).join('')}</dl>`;
     }
     function stream(state, system, title, note) { return `<header><h3>${escape(title)}</h3><span class="process-stream-badge">Calculated</span></header><p class="process-stream-name">${escape(state?.label || note || '')}</p>${values(state, system)}`; }
@@ -115,9 +122,11 @@
           chartPane.inert = false; resultsPane.inert = false;
           chartPane.removeAttribute('aria-hidden'); resultsPane.removeAttribute('aria-hidden');
           states.querySelectorAll('.state-card').forEach(card => {card.hidden = Number(card.dataset.cardIndex) !== api.getSelectedIndex();});
+          workspace.showPane(previousPane);
         }
         active = false; return;
       }
+      if (!active) previousPane = workspace.visiblePane;
       active = true;
       const editor = document.getElementById('process-parameter-editor');
       const recipe = window.PsychroProcessControls?.getDraft?.() || snapshot.activeRecipe?.inputs;
@@ -128,6 +137,8 @@
       board.dataset.kind = kind;
       panel.classList.toggle('process-analysis-open', Boolean(analysis));
       panel.classList.toggle('process-analysis-results', analysis === 'results');
+      board.hidden = Boolean(analysis); stageBar.hidden = Boolean(analysis); totals.hidden = Boolean(analysis);
+      chartMount.hidden = analysis !== 'chart'; resultsMount.hidden = analysis !== 'results';
       for (const button of analysisButtons.children) button.setAttribute('aria-pressed', String(button.dataset.processView === analysis));
       inputPane.inert = false; inputPane.removeAttribute('aria-hidden');
       chartPane.inert = analysis !== 'chart'; resultsPane.inert = analysis !== 'results';
@@ -135,6 +146,8 @@
       move(document.getElementById('workspace-preset-control'), presetMount);
       move(document.getElementById('workspace-atmosphere'), conditions);
       move(panel.querySelector('.chart-actions'), actions);
+      move(panel.querySelector('.chart-heading'), chartMount);
+      move(chartPane, chartMount); move(resultsPane, resultsMount);
       move(document.getElementById('process-airflow'), flowMount);
       move(document.getElementById('location-details'), secondary);
       move(states, inletFields); move(editor, board);
@@ -187,8 +200,15 @@
     for (const event of ['inputs', 'result', 'change', 'selection', 'tab-change']) api.on(event, schedule);
     document.addEventListener('psychro:process-controls-rendered', schedule);
     document.addEventListener('psychro:process-status', schedule);
-    document.addEventListener('psychro:mobile-view', schedule);
-    document.addEventListener('psychro:workspace-pane', schedule);
+    window.matchMedia('(max-width: 800px)').addEventListener('change', schedule);
+    document.addEventListener('psychro:mobile-view', ({detail}) => {
+      if (api.getActiveTab() === 'process' && ['inputs', 'chart', 'results'].includes(detail?.view)) analysis = detail.view === 'inputs' ? '' : detail.view;
+      schedule();
+    });
+    document.addEventListener('psychro:workspace-pane', ({detail}) => {
+      if (api.getActiveTab() === 'process' && ['chart', 'results'].includes(detail?.pane)) analysis = detail.pane;
+      schedule();
+    });
     refresh();
   }
   document.addEventListener('psychro:ready', mount);
