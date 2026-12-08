@@ -14,7 +14,7 @@
   function configFor(snapshot) {
     const saved = snapshot.extras?.airflow;
     if (saved && typeof saved === 'object') return {value: saved.value ?? '', unit: saved.unit, referenceIndex: saved.referenceIndex ?? 0};
-    // Older saved setups and imported calculations retain their exact mass flow.
+    // Existing snapshots and imported calculations retain their exact mass flow.
     return {value: snapshot.massFlow ?? '', unit: snapshot.units === 'IP' ? 'lb/min' : 'kg/s', referenceIndex: 0};
   }
   function positive(value, label = 'Airflow') {
@@ -62,6 +62,7 @@
     let result;
     try { result = await response.json(); } catch { throw new Error('Unable to read the airflow reference state. Please try again.'); }
     if (!response.ok) {
+      if(typeof window!=='undefined'&&window.PsychroValidation)throw window.PsychroValidation.fromResponse(result);
       const detail = result.detail || result.error || 'Unable to calculate the airflow reference state.';
       throw new Error(Array.isArray(detail) ? detail.map(item => item.msg || String(item)).join(' ') : typeof detail === 'string' ? detail : JSON.stringify(detail));
     }
@@ -70,15 +71,16 @@
   async function prepareFlowRequest(config, body, endpoint, signal, request = requestJson) {
     const payload = {...body};
     if (endpoint === '/api/mix') return payload;
-    validateUnit(config.unit);
+    const flowError=(message,path=['dry_air_mass_flow'])=>Object.assign(new Error(message),{issues:[{path,message}]});
+    try{validateUnit(config.unit);}catch(error){throw flowError(error.message);}
     if (!['SI', 'IP'].includes(payload.units)) throw new Error('Choose SI or IP units.');
     const absoluteWheel = endpoint === '/api/simulate' ? firstWheelIndex(payload.steps, {absoluteOnly: true}) : -1;
     delete payload.dry_air_mass_flow;
     if (String(config.value ?? '').trim() === '') {
-      if (absoluteWheel >= 0) throw new Error('Enter supply airflow before calculating a wheel with actual exhaust airflow or purge.');
+      if (absoluteWheel >= 0) throw flowError('Enter supply airflow before calculating a wheel with actual exhaust airflow or purge.');
       return payload;
     }
-    positive(config.value);
+    try{positive(config.value);}catch(error){throw flowError(error.message);}
     let state, system = payload.units;
     if (isVolume(config.unit)) {
       const conditions = {units: payload.units};
@@ -87,9 +89,10 @@
       let solved;
       if (endpoint === '/api/simulate' && payload.initial) {
         const index = referenceIndex(config, (payload.steps?.length || 0) + 1);
-        if (absoluteWheel >= 0 && index > absoluteWheel) throw new Error('Choose the entering air or a state before the wheel as the supply airflow reference. A state after a wheel with actual exhaust airflow depends on the supply flow.');
+        if (absoluteWheel >= 0 && index > absoluteWheel) throw flowError('Choose the entering air or a state before the wheel as the supply airflow reference. A state after a wheel with actual exhaust airflow depends on the supply flow.',['airflow_reference']);
         if (index === 0) {
-          solved = await request('/api/calculate', {...conditions, states: [payload.initial]}, signal);
+          try {solved = await request('/api/calculate', {...conditions, states: [payload.initial]}, signal);}
+          catch(error){if(error.issues)error.issues=error.issues.map(issue=>({...issue,path:issue.path?.[0]==='states'?['initial',...issue.path.slice(2)]:issue.path}));throw error;}
           state = solved.states?.[0];
         } else {
           solved = await request('/api/simulate', {...payload, steps: payload.steps.slice(0, index)}, signal);
@@ -97,13 +100,14 @@
         }
       } else if (endpoint === '/api/calculate' && payload.states?.length) {
         const index = referenceIndex(config, payload.states.length);
-        solved = await request('/api/calculate', {...conditions, states: [payload.states[index]]}, signal);
+        try {solved = await request('/api/calculate', {...conditions, states: [payload.states[index]]}, signal);}
+        catch(error){if(error.issues)error.issues=error.issues.map(issue=>({...issue,path:issue.path?.[0]==='states'?['states',index,...issue.path.slice(2)]:issue.path}));throw error;}
         state = solved.states?.[0];
-      } else throw new Error('Choose an air state for the airflow reference.');
+      } else throw flowError('Choose an air state for the airflow reference.',['airflow_reference']);
       system = solved.units?.system || payload.units;
     }
     const massSI = massKgS(config.value, config.unit, state, system);
-    if (!Number.isFinite(massSI) || massSI > 1_000_000) throw new Error('Airflow exceeds the calculation limit. Enter a smaller flow.');
+    if (!Number.isFinite(massSI) || massSI > 1_000_000) throw flowError('Airflow exceeds the calculation limit. Enter a smaller flow.');
     payload.dry_air_mass_flow = massSI * (payload.units === 'IP' ? KG_S_TO_LB_MIN : 1);
     return payload;
   }
@@ -233,8 +237,7 @@
   async function prepareRequest(body, endpoint, signal) {
     setup();
     if (!api) return body;
-    try {return await prepareFlowRequest(configFor(api.getSnapshot()), body, endpoint, signal);}
-    catch (error) {if (error.name !== 'AbortError') setStatus(error.message, true);throw error;}
+    return prepareFlowRequest(configFor(api.getSnapshot()), body, endpoint, signal);
   }
   window.PsychroFlow = {defaultConfig, configFor, isVolume, firstWheelIndex, massKgS, flowFromMass, convertFlow, prepareRequest, getSummary, KG_S_TO_LB_MIN, M3_S_TO_CFM, M3_KG_TO_FT3_LB};
   document.addEventListener('psychro:ready', setup);

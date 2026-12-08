@@ -52,7 +52,8 @@
     if (value == null || typeof value === 'string' && !value.trim()) return '';
     const numeric = Number(value);
     if (!Number.isFinite(numeric)) return String(value);
-    return displayFormat.format(Math.abs(numeric) < .005 ? 0 : numeric);
+    if (numeric !== 0 && Math.abs(numeric) < .005) return Number(numeric.toPrecision(3)).toExponential();
+    return displayFormat.format(numeric === 0 ? 0 : numeric);
   }
   function setDisplayValue(input, value) {
     input.value = format(value);

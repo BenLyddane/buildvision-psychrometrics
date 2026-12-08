@@ -3,6 +3,7 @@
   'use strict';
   const equipment = {
     cooling_coil: {title: 'Cooling Coil', image: 'cooling-coil', note: 'Remove heat and moisture'},
+    hot_gas_reheat: {title: 'Hot Gas Reheat Coil (HGRH)', tabTitle: 'HGRH Coil', image: 'hot-gas-reheat-coil', note: 'Reheat with recovered refrigerant heat'},
     sensible: {title: 'Sensible Heating / Cooling', image: 'heating-coil', note: 'Change temperature at constant moisture'},
     evaporative: {title: 'Evaporative Cooler', image: 'evaporative-media', note: 'Cool air by evaporating water'},
     humidification: {title: 'Humidifier', image: 'steam-humidifier', note: 'Add moisture at constant temperature'},
@@ -12,7 +13,8 @@
   };
   const defaults = {cooling: 'wet_bulb', heating: 'humidity_ratio', dehumidification: 'dew_point', evaporative: 'wet_bulb', humidification: 'humidity_ratio'};
   const properties = [['dry_bulb', 'Dry bulb'], ['wet_bulb', 'Wet bulb'], ['dew_point', 'Dew point'], ['relative_humidity', 'Relative humidity'], ['humidity_ratio', 'Humidity ratio'], ['enthalpy', 'Enthalpy'], ['specific_volume', 'Specific volume'], ['density', 'Density']];
-  if (typeof module !== 'undefined' && module.exports) { module.exports = {equipment, defaults}; return; }
+  const equipmentForStep = step => equipment[step?.kind === 'sensible' && step.heat_source === 'hot_gas_reheat' ? 'hot_gas_reheat' : step?.kind] || equipment.custom;
+  if (typeof module !== 'undefined' && module.exports) { module.exports = {equipment, defaults, equipmentForStep}; return; }
   const escape = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
   const make = (tag, className, text) => { const node = document.createElement(tag); node.className = className || ''; if (text) node.textContent = text; return node; };
   const html = (node, value) => { if (node.innerHTML !== value) node.innerHTML = value; };
@@ -42,7 +44,10 @@
     const add = make('button', 'process-stage-add', 'Add Step'); add.type = 'button';
     add.addEventListener('click', () => { api.selectState(api.getSnapshot().states.length - 1); window.PsychroProcessActions?.open(); });
     stageBar.append(stages, add);
+    const addStepMount = make('div', 'process-workbench-add-step');
     const board = make('div', 'process-board'); board.id = 'process-board'; board.setAttribute('role', 'tabpanel'); board.setAttribute('aria-label', 'Selected process equipment');
+    const visual = make('section', 'process-air-visual'); visual.setAttribute('aria-label', 'Airflow and process calculation');
+    const explainer = window.PsychroProcessExplainer?.mount(visual);
     const inlet = make('section', 'process-stream process-stream-inlet');
     const inletHeading = make('h3', '', 'Entering Air');
     const inletFields = make('div', 'process-inlet-fields');
@@ -72,7 +77,7 @@
       });
       analysisButtons.append(button);
     }
-    host.append(toolbar, analysisButtons, flowMount, stageBar, board, totals, chartMount, resultsMount, secondary); form.prepend(host);
+    host.append(toolbar, analysisButtons, chartMount, flowMount, stageBar, addStepMount, visual, board, totals, resultsMount, secondary); form.prepend(host);
     function number(value) { return window.PsychroEquationFormat?.number(value) ?? Number(value).toLocaleString('en-US', {maximumFractionDigits: 2}); }
     function values(state, system, omitted = []) {
       if (!state) return '<p class="process-stream-pending">Complete the inputs to calculate this air state.</p>';
@@ -83,12 +88,11 @@
         return `<div><dt data-property-info="${key}">${label}</dt><dd>${escape(number(value))}<small>${escape(unit)}</small></dd></div>`;
       }).join('')}</dl>`;
     }
-    function stream(state, system, title, note, volume = null) { return `<header><h3>${escape(title)}</h3><span class="process-stream-badge">Calculated</span></header><p class="process-stream-name">${escape(state?.label || note || '')}</p>${volume == null ? '' : `<p class="process-stream-flow"><span>${title === 'Supply Outlet' ? 'Net supply airflow' : 'Total exhaust airflow'}</span><strong>${escape(number(volume))} <small>${system === 'IP' ? 'CFM' : 'm³/s'}</small></strong></p>`}${values(state, system)}`; }
-    function figure(kind) {
-      const item = equipment[kind] || equipment.custom;
-      return `<div class="process-unit-figure"><span class="process-flow-line" aria-hidden="true"></span>${item.image ? `<img src="/assets/processes/${item.image}.webp" alt="${escape(item.title)}" width="180" height="120">` : '<span class="process-unit-custom">Air Process</span>'}<span class="process-flow-line" aria-hidden="true"></span></div><p class="process-unit-caption">${escape(item.note)}</p>`;
+    function stream(state, system, title, note, volume = null, fresh = true) { return `<header><h3>${escape(title)}</h3><span class="process-stream-badge">${fresh && state ? 'Calculated' : state ? 'Previous result' : 'Awaiting calculation'}</span></header><p class="process-stream-name">${escape(state?.label || note || '')}</p>${volume == null ? '' : `<p class="process-stream-flow"><span>${title === 'Supply Outlet' ? 'Net supply airflow' : 'Total exhaust airflow'}</span><strong>${escape(number(volume))} <small>${system === 'IP' ? 'CFM' : 'm³/s'}</small></strong></p>`}${values(state, system)}`; }
+    function figure(item) {
+      return `<div class="process-unit-settings-heading">${item.image ? `<img src="/assets/processes/${item.image}.webp" alt="" width="52" height="44">` : ''}<div><span>PROCESS SETTINGS</span><h3 class="process-unit-title">${escape(item.title)}</h3></div></div>`;
     }
-    function arrangeEquipment(editor, kind) {
+    function arrangeEquipment(editor, steps) {
       editor?.querySelectorAll('.process-editor-step').forEach((step, index) => {
         step.hidden = index !== currentStep;
         let core = step.querySelector('.process-equipment-core');
@@ -98,17 +102,20 @@
           const children = [...step.children].filter(child => !child.matches('legend,.process-wheel-exhaust'));
           core.append(...children); step.append(core);
         }
-        html(core.querySelector('.process-equipment-figure'), figure(kind));
+        html(core.querySelector('.process-equipment-figure'), figure(equipmentForStep(steps[index])));
       });
     }
     function applyDefault(snapshot, result) {
+      if(pendingDefault!==snapshot.preset){pendingDefault=null;return;}
       const property = defaults[pendingDefault];
-      if (!property || !api.isFresh() || !result?.states[0]) return;
+      if(!property){pendingDefault=null;return;}
+      if (!api.isFresh() || !result?.states[0]) return;
+      const preset=pendingDefault;
       pendingDefault = null;
       const state = snapshot.states[0];
       if (state.firstProperty !== 'dry_bulb' || state.property !== 'relative_humidity') return;
       const patch = {property, value: result.states[0][property], secondUnit: undefined};
-      queueMicrotask(() => { if (api.getActiveTab() === 'process' && api.isFresh() && api.getResult() === result) api.updateState(0, patch, {label: 'Use process input properties'}); });
+      queueMicrotask(() => { if (api.getActiveTab() === 'process' && api.getSnapshot().preset === preset && api.isFresh() && api.getResult() === result) api.updateState(0, patch, {label: 'Use process input properties'}); });
     }
     function refresh() {
       cancelAnimationFrame(frame);
@@ -116,6 +123,7 @@
       panel.classList.toggle('has-process-workbench', enabled); host.hidden = !enabled;
       if (!enabled) {
         if (active) {
+          explainer?.suspend();
           window.PsychroProcessControls?.mountWheelExhaust?.(null);
           exhaustStep = null; states.hidden = false;
           restore();
@@ -132,12 +140,14 @@
       const recipe = window.PsychroProcessControls?.getDraft?.() || snapshot.activeRecipe?.inputs;
       const steps = recipe?.steps || [], mixing = snapshot.preset === 'mixing';
       currentStep = Math.max(0, Math.min(steps.length - 1, window.PsychroProcessControls?.getSelectedStep?.() ?? Math.max(0, api.getSelectedIndex() - 1)));
+      if (!steps.length && !mixing) currentStep = Math.max(0, Math.min(snapshot.states.length - 2, api.getSelectedIndex() - 1));
       const step = steps[currentStep], kind = mixing ? 'mixing' : step?.kind || 'custom';
       const wheel = kind === 'wheel', custom = kind === 'custom';
       board.dataset.kind = kind;
       panel.classList.toggle('process-analysis-open', Boolean(analysis));
       panel.classList.toggle('process-analysis-results', analysis === 'results');
-      board.hidden = Boolean(analysis); stageBar.hidden = Boolean(analysis); totals.hidden = Boolean(analysis);
+      board.hidden = analysis === 'results'; stageBar.hidden = analysis === 'results'; totals.hidden = analysis === 'results' || mixing;
+      visual.hidden = Boolean(analysis);
       chartMount.hidden = analysis !== 'chart'; resultsMount.hidden = analysis !== 'results';
       for (const button of analysisButtons.children) button.setAttribute('aria-pressed', String(button.dataset.processView === analysis));
       inputPane.inert = false; inputPane.removeAttribute('aria-hidden');
@@ -145,17 +155,26 @@
       if (analysis) (analysis === 'chart' ? chartPane : resultsPane).removeAttribute('aria-hidden');
       move(document.getElementById('workspace-preset-control'), presetMount);
       move(document.getElementById('workspace-atmosphere'), conditions);
+      move(document.getElementById('form-error'), host);
+      const formError = document.getElementById('form-error');
+      if(formError && formError.nextSibling !== board) board.before(formError);
       move(panel.querySelector('.chart-actions'), actions);
       move(panel.querySelector('.chart-heading'), chartMount);
       move(chartPane, chartMount); move(resultsPane, resultsMount);
       move(document.getElementById('process-airflow'), flowMount);
+      move(document.getElementById('process-step-panel')?.closest('.process-continuation'), addStepMount);
       move(document.getElementById('location-details'), secondary);
       move(states, inletFields); move(editor, board);
       move(document.getElementById('mixing-controls'), mixingMount);
       const originalReset = document.getElementById('reset-button'); move(originalReset, secondary);
-      html(stages, steps.length ? steps.map((item, index) => `<button type="button" role="tab" aria-controls="process-board" aria-selected="${index === currentStep}" tabindex="${index === currentStep ? 0 : -1}" data-process-stage="${index}"><span>${index + 1}</span>${escape(item.label || equipment[item.kind]?.title || 'Process')}</button>`).join('') : `<span class="process-stage-title">${mixing ? 'Two Streams to Mixed Air' : 'Air State Conditions'}</span>`);
+      html(stages, steps.length ? steps.map((item, index) => {
+        const unit = equipmentForStep(item);
+        return `<button type="button" role="tab" aria-controls="process-board" aria-selected="${index === currentStep}" tabindex="${index === currentStep ? 0 : -1}" data-process-stage="${index}"><span>${index + 1}</span><span class="process-stage-copy"><strong>${escape(unit.tabTitle || unit.title)}</strong><small>${escape(item.label || 'Leaving air')}</small></span></button>`;
+      }).join('') : `<span class="process-stage-title">${mixing ? 'Two Streams to Mixed Air' : 'Air State Conditions'}</span>`);
       add.hidden = mixing; add.disabled = !api.isFresh() || snapshot.states.length >= 12;
       const result = api.getResult(), fresh = api.isFresh(), system = result?.units?.system || snapshot.units;
+      if (!analysis) explainer?.update({kind, step, result, index:currentStep, fresh, units:snapshot.units});
+      else explainer?.suspend();
       board.classList.toggle('is-pending', !fresh);
       outlet.setAttribute('aria-busy', String(!fresh));
       const entering = result?.states?.[currentStep], leaving = result?.states?.[mixing ? 2 : currentStep + 1];
@@ -171,22 +190,24 @@
       html(inletValues, custom || mixing ? '' : `${!showInputs ? `<p class="process-stream-name">${escape(entering?.label || '')}<span class="process-stream-badge">From Previous Step</span></p>` : ''}${values(entering, system, showInputs ? [known.firstProperty, known.property] : [])}`);
       outlet.hidden = custom;
       const wheelResult = wheel ? result?.segments?.[currentStep]?.wheel : null;
-      html(outlet, stream(leaving, system, mixing ? 'Mixed Air' : wheel ? 'Supply Outlet' : 'Leaving Air', null, wheelResult?.supply_outlet_volume_flow));
+      html(outlet, stream(leaving, system, mixing ? 'Mixed Air' : wheel ? 'Supply Outlet' : 'Leaving Air', null, wheelResult?.supply_outlet_volume_flow, fresh));
       exhaust.hidden = !wheel;
       wheelInlet.hidden = !wheel;
       if ((wheel ? currentStep : null) !== exhaustStep) {
         window.PsychroProcessControls?.mountWheelExhaust?.(wheel ? wheelInlet : null, currentStep);
         exhaustStep = wheel ? currentStep : null;
       }
-      html(exhaust, wheel ? stream(wheelResult?.exhaust_outlet, system, 'Exhaust Outlet', null, wheelResult?.exhaust_outlet_volume_flow) : '');
+      html(exhaust, wheel ? stream(wheelResult?.exhaust_outlet, system, 'Exhaust Outlet', null, wheelResult?.exhaust_outlet_volume_flow, fresh) : '');
       const purgeOutput=editor?.querySelector(`[data-purge-result="${currentStep}"]`);
       if(purgeOutput)html(purgeOutput,wheelResult?.purge_fraction>0?`${fresh?'Purge to exhaust':'Previous purge'}: <strong>${escape(number(wheelResult.purge_volume_flow))} ${system==='IP'?'CFM':'m³/s'}</strong> (${escape(number(wheelResult.purge_fraction*100))}%)`:'');
       fallback.hidden = Boolean(steps.length) || custom;
-      html(fallbackFigure, figure(kind));
-      if (editor && steps.length) arrangeEquipment(editor, kind);
+      html(fallbackFigure, figure(equipmentForStep(step || {kind})));
+      if (editor && steps.length) arrangeEquipment(editor, steps);
+      window.PsychroValidation?.refresh();
       const segment = result?.segments?.[currentStep], ip = system === 'IP';
-      html(totals, segment ? `<span class="process-total-status">${fresh ? 'Calculated' : 'Updating. Previous results shown.'}</span>${(wheelResult?.purge_fraction>0 ? [['Core recovery', segment.total_load], ['Delivered recovery', wheelResult.delivered_total_load], ['Recovery diverted with purge', wheelResult.purge_total_load]] : [['Total heat', segment.total_load], ['Sensible', segment.sensible_load], ['Latent', segment.latent_load]]).filter(([, value]) => value != null).map(([label, value]) => `<span>${label}<strong>${escape(number(value))} <small>${ip ? 'Btu/h' : 'kW'}</small></strong></span>`).join('')}` : '');
+      html(totals, segment ? `<span class="process-total-status">${fresh ? 'Calculated' : window.PsychroValidation?.hasError() ? 'Check inputs. Previous results shown.' : 'Updating. Previous results shown.'}</span>${(wheelResult?.purge_fraction>0 ? [['Core recovery', segment.total_load], ['Delivered recovery', wheelResult.delivered_total_load], ['Recovery diverted with purge', wheelResult.purge_total_load]] : [['Total heat', segment.total_load], ['Sensible', segment.sensible_load], ['Latent', segment.latent_load]]).filter(([, value]) => value != null).map(([label, value]) => `<span>${label}<strong>${escape(number(value))} <small>${ip ? 'Btu/h' : 'kW'}</small></strong></span>`).join('')}` : '');
       applyDefault(snapshot, result);
+      window.PsychroMobileWorkspace?.refreshAccess();
     }
     const schedule = () => { cancelAnimationFrame(frame); frame = requestAnimationFrame(refresh); };
     stages.addEventListener('click', event => {
@@ -203,6 +224,7 @@
     for (const event of ['inputs', 'result', 'change', 'selection', 'tab-change']) api.on(event, schedule);
     document.addEventListener('psychro:process-controls-rendered', schedule);
     document.addEventListener('psychro:process-status', schedule);
+    document.addEventListener('psychro:validation', ({detail}) => { if(detail.error && analysis === 'results')analysis=''; schedule(); });
     window.matchMedia('(max-width: 800px)').addEventListener('change', schedule);
     document.addEventListener('psychro:mobile-view', ({detail}) => {
       if (api.getActiveTab() === 'process' && ['inputs', 'chart', 'results'].includes(detail?.view)) analysis = detail.view === 'inputs' ? '' : detail.view;

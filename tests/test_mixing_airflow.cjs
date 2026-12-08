@@ -91,3 +91,40 @@ test('conversions reject overflow and keep precision through repeated unit chang
   for(let i=0;i<100;i++) current=convertFlow(convertFlow(current,'CFM','m³/h',null,'SI'),'m³/h','CFM',null,'SI');
   close(current,start,1e-10);
 });
+
+test('inlet and atmosphere edits mark mixing contributions pending until a new result arrives', () => {
+  const fs = require('node:fs'), vm = require('node:vm');
+  const source = fs.readFileSync(require.resolve('../public/mixing-airflow.js'), 'utf8');
+  const section = (start, end) => source.slice(source.indexOf(start), source.indexOf(end));
+  const nodes = new Map();
+  function node(selector) {
+    if (!nodes.has(selector)) {
+      const classes = new Set();
+      nodes.set(selector, {textContent: '', hidden: false, value: '', dataset: {}, setCustomValidity() {},
+        classList: {toggle(name, enabled) { if (enabled) classes.add(name); else classes.delete(name); }, contains: name => classes.has(name)}});
+    }
+    return nodes.get(selector);
+  }
+  const summary = node('summary'); summary.querySelector = node;
+  const host = {querySelector: node, querySelectorAll: () => []};
+  const snapshot = {mode: 'process', preset: 'mixing', units: 'SI', states: [{label: 'Outside'}, {label: 'Return'}], extras: {mixingFlow: {valueA: '500', valueB: '500', unitA: 'L/s', unitB: 'L/s'}}};
+  const context = {host, summary, api: {isFresh: () => false}, flowConfig, createUI() {},
+    isActive: value => value.mode === 'process' && value.preset === 'mixing',
+    nonnegative(value) { if (Number(value) < 0) throw new Error('Invalid flow'); },
+    window: {PsychroInputUnits: {setDisplayValue(input, value) { input.value = value; }}},
+    document: {getElementById: node, querySelector: node, querySelectorAll: () => []}};
+  vm.createContext(context);
+  vm.runInContext(section('  function setStatus(', '  function scheduleRefresh(') + section('  function renderInputs(', '  function renderResult('), context);
+  node('.mixing-flow-status').textContent = 'Mixed air calculated.';
+  node('[data-mixing-mass="A"]').textContent = '0.5 kg/s dry air';
+  context.renderInputs(snapshot);
+  assert.equal(summary.classList.contains('is-pending'), true);
+  assert.equal(node('.mixing-balance-status').hidden, false);
+  assert.match(node('.mixing-balance-status').textContent, /Complete valid inputs/);
+  assert.equal(node('[data-mixing-mass="A"]').textContent, 'Awaiting calculation');
+  assert.equal(node('[data-mixing-mass="B"]').textContent, 'Awaiting calculation');
+  assert.doesNotMatch(node('.mixing-flow-status').textContent, /calculated/);
+  context.setPending(false);
+  assert.equal(summary.classList.contains('is-pending'), false);
+  assert.equal(node('.mixing-balance-status').hidden, true);
+});

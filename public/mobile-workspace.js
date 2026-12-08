@@ -64,6 +64,15 @@
         panel.classList.toggle('mobile-keyboard-open', Boolean(viewport && window.innerHeight - viewport.height > 150));
       });
     }
+    function updatePaneAccess() {
+      if (!media.matches) return;
+      for (const [name, pane] of Object.entries(panes)) {
+        const covered = !drawer.hidden || (name !== view && !pane.contains(panes[view]));
+        pane.inert = covered;
+        pane.setAttribute('role', 'tabpanel');pane.setAttribute('aria-labelledby', buttons[name].id);
+        pane.setAttribute('aria-hidden', String(covered));
+      }
+    }
     function show(next, {closeDrawer = false, notify = false} = {}) {
       if (!Object.hasOwn(panes, next)) return;
       view = next;
@@ -72,12 +81,8 @@
         button.setAttribute('aria-selected', String(name === view));button.tabIndex = name === view ? 0 : -1;
       }
       if (media.matches) {
-        for (const [name, pane] of Object.entries(panes)) {
-          pane.inert = name !== view;
-          pane.setAttribute('role', 'tabpanel');pane.setAttribute('aria-labelledby', buttons[name].id);
-          pane.setAttribute('aria-hidden', String(name !== view));
-        }
         if (closeDrawer && !drawer.hidden) window.PsychroCalculators?.close();
+        updatePaneAccess();
         if (!syncingPane && next !== 'inputs') {
           syncingPane = true;workspace.showPane(next);syncingPane = false;
         }
@@ -115,6 +120,7 @@
     document.addEventListener('psychro:workspace-pane', event => {if (!syncingPane && media.matches) show(event.detail?.pane);});
     document.addEventListener('psychro:drawer', () => {
       panel.classList.toggle('mobile-drawer-open', !drawer.hidden);
+      updatePaneAccess();
       if (media.matches && !drawer.hidden) {
         const close = drawer.querySelector('[data-context-close]');
         close?.setAttribute('aria-label', 'Close calculators');
@@ -124,13 +130,13 @@
     document.addEventListener('psychro:beforechange', () => {
       summary.classList.add('is-pending');
     });
-    inputPane.addEventListener('invalid', () => {if (media.matches) show('inputs');}, true);
+    inputPane.addEventListener('invalid', () => {if (media.matches) show('inputs', {closeDrawer: true});}, true);
     media.addEventListener('change', syncViewport);
     window.addEventListener('resize', updateHeight, {passive: true});
     window.visualViewport?.addEventListener('resize', updateHeight, {passive: true});
     document.addEventListener('fullscreenchange', updateHeight);
     panel.addEventListener('chart-resize', updateHeight);
-    window.PsychroMobileWorkspace = {show, get view() {return view;}};
+    window.PsychroMobileWorkspace = {show, refreshAccess: updatePaneAccess, get view() {return view;}};
     syncViewport();
   }
   document.addEventListener('psychro:ready', mount, {once: true});

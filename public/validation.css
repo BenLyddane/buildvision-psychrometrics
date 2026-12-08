@@ -1,0 +1,18 @@
+input[aria-invalid="true"], select[aria-invalid="true"] {
+  border-color: #c43b27 !important;
+  background-color: #fff5f2 !important;
+  box-shadow: 0 0 0 1px #c43b27 !important;
+}
+.has-input-error > label, .has-input-error > span:first-child {
+  color: #a82e1c;
+}
+.process-stage-tabs button.has-input-error {
+  border-color: #c43b27;
+  background: #fff5f2;
+}
+.process-stage-tabs button.has-input-error .process-stage-copy::after {
+  content: 'Check inputs';
+  color: #a82e1c;
+  font-size: 11px;
+}
+.process-workbench > .form-error { margin: 12px 0; }

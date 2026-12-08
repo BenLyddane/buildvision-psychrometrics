@@ -233,3 +233,43 @@ test('purge requires upstream supply airflow even when exhaust uses a ratio', as
     assert.equal(calls,0);
   }
 });
+
+test('airflow preflight maps a selected custom state error back to its original index', async () => {
+  const body = {units: 'SI', states: [{dry_bulb: 24, relative_humidity: 50}, {dry_bulb: 29, humidity_ratio: .009}, {dry_bulb: 10, wet_bulb: 20}]};
+  const error = Object.assign(new Error('Wet bulb cannot exceed dry bulb.'), {issues: [
+    {path: ['states', 0, 'dry_bulb'], message: 'Wet bulb cannot exceed dry bulb.'},
+    {path: ['states', 0, 'wet_bulb'], message: 'Wet bulb cannot exceed dry bulb.'},
+    {path: ['pressure'], message: 'Check pressure.'},
+  ]});
+  const request = async () => {throw error;};
+  await assert.rejects(prepareFlowRequest({value: 1000, unit: 'L/s', referenceIndex: 2}, body, '/api/calculate', undefined, request), caught => {
+    assert.equal(caught, error);
+    assert.deepEqual(caught.issues.map(issue => issue.path), [['states', 2, 'dry_bulb'], ['states', 2, 'wet_bulb'], ['pressure']]);
+    return true;
+  });
+});
+
+test('initial-state flow preflight maps errors to entering air rather than a custom state', async () => {
+  const body = {units: 'SI', initial: {dry_bulb: 10, wet_bulb: 20}, steps: [{kind: 'sensible', target_dry_bulb: 29}]};
+  const error = Object.assign(new Error('Check entering air.'), {issues: [
+    {path: ['states', 0, 'wet_bulb'], message: 'Check entering air.'},
+    {path: ['elevation'], message: 'Check elevation.'},
+  ]});
+  const request = async () => {throw error;};
+  await assert.rejects(prepareFlowRequest({value: 1000, unit: 'L/s', referenceIndex: 0}, body, '/api/simulate', undefined, request), caught => {
+    assert.equal(caught, error);
+    assert.deepEqual(caught.issues.map(issue => issue.path), [['initial', 'wet_bulb'], ['elevation']]);
+    return true;
+  });
+});
+
+test('a downstream airflow reference preserves process step paths and cancellation', async () => {
+  const body = {units: 'SI', initial: {dry_bulb: 24, relative_humidity: 50}, steps: [{kind: 'cooling_coil', target_dry_bulb: 20, relative_humidity: 95}]};
+  const error = Object.assign(new Error('The coil cannot add moisture.'), {issues: [{path: ['steps', 0, 'relative_humidity'], message: 'The coil cannot add moisture.'}]});
+  await assert.rejects(prepareFlowRequest({value: 1000, unit: 'L/s', referenceIndex: 1}, body, '/api/simulate', undefined, async () => {throw error;}), caught => {
+    assert.deepEqual(caught.issues, [{path: ['steps', 0, 'relative_humidity'], message: 'The coil cannot add moisture.'}]);
+    return true;
+  });
+  const abort = Object.assign(new Error('Aborted'), {name: 'AbortError'});
+  await assert.rejects(prepareFlowRequest({value: 1000, unit: 'L/s', referenceIndex: 0}, body, '/api/simulate', undefined, async () => {throw abort;}), caught => caught === abort);
+});

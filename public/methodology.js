@@ -36,7 +36,61 @@
       ...(calculator.solve_for_options?.length?{solve_for:saved.solve_for||calculator.default_solve_for}:{}),
       ...(['SI','IP'].includes(saved.diagram_units)?{diagram_units:saved.diagram_units}:{})};
   }
-  if(typeof module!=='undefined'&&module.exports){module.exports={independentPair,activeFields,availableFields,selectedFormula,requestPayload};return;}
+  const record=value=>Boolean(value)&&typeof value==='object'&&!Array.isArray(value);
+  const fieldUnits=field=>field.units?.length?field.units:[field.unit];
+  function shareState(calculator,saved) {
+    const fields=activeFields(calculator,saved);
+    return {id:calculator.id,
+      inputs:Object.fromEntries(fields.map(field=>[field.key,saved.inputs[field.key]??''])),
+      input_units:Object.fromEntries(fields.map(field=>[field.key,saved.input_units[field.key]])),
+      output_units:{...saved.output_units},output_system:saved.output_system,
+      ...(calculator.solve_for_options?.length?{solve_for:saved.solve_for||calculator.default_solve_for}:{}),
+      state_pairs:Object.fromEntries((calculator.state_groups||[]).map(group=>[group.id,[...(saved.state_properties?.[group.id]||group.default_properties)]]))};
+  }
+  // URL data must be checked in full before changing the selected calculator or
+  // any retained values. Result-specific output units are also checked by the
+  // result renderer against the server's metadata when the calculation returns.
+  function validatePrefill(calculator,options={},allowedOutputUnits=new Set()) {
+    if(!record(options))throw new Error('The calculator received invalid saved inputs.');
+    const {inputs,input_units={},system,solve_for,state_pairs,output_units,output_system}=options;
+    if(options.id!=null&&options.id!==calculator.id)throw new Error('That calculator is unavailable.');
+    for(const value of [system,output_system])if(value!=null&&!['IP','SI'].includes(value))throw new Error('Unsupported calculator unit system.');
+    for(const value of [inputs,input_units,state_pairs,output_units])if(value!=null&&!record(value))throw new Error('The calculator received invalid saved inputs.');
+    if(solve_for!=null&&!calculator.solve_for_options?.some(option=>option.key===solve_for))throw new Error('That calculation target is unavailable.');
+    const configuration={solve_for:solve_for||calculator.default_solve_for,state_properties:{}};
+    const groups=calculator.state_groups||[];
+    if(state_pairs&&Object.keys(state_pairs).some(key=>!groups.some(group=>group.id===key)))throw new Error('The calculator received an unknown air state.');
+    for(const group of groups){
+      const supplied=inputs?group.properties.filter(field=>Object.hasOwn(inputs,field.key)):[];
+      const hasExplicit=Boolean(state_pairs&&Object.hasOwn(state_pairs,group.id)),explicit=state_pairs?.[group.id];
+      if(supplied.length&&supplied.length!==2)throw new Error(`Choose two known properties for ${group.label}.`);
+      const pair=hasExplicit?explicit:supplied.map(field=>field.property);
+      if(hasExplicit||supplied.length){
+        if(!Array.isArray(pair)||pair.length!==2||pair.some(property=>!group.properties.some(field=>field.property===property))||!independentPair(...pair))throw new Error(`Choose two independent properties for ${group.label}.`);
+        if(hasExplicit&&supplied.length&&supplied.some(field=>!pair.includes(field.property)))throw new Error(`The saved inputs do not match the known properties for ${group.label}.`);
+        configuration.state_properties[group.id]=[...pair];
+      }
+    }
+    const basis=calculator.input_basis;
+    if(basis&&inputs){
+      const selected=basis.options.filter(option=>Object.hasOwn(inputs,option.field));
+      if(selected.length>1)throw new Error('Choose one purge input basis.');
+      if(selected.length)configuration.input_basis={[basis.id]:selected[0].key};
+    }
+    const fields=activeFields(calculator,configuration);
+    if(inputs&&Object.keys(inputs).some(key=>!fields.some(field=>field.key===key)))throw new Error('The calculator received an unknown input.');
+    if(Object.keys(input_units).some(key=>!fields.some(field=>field.key===key)))throw new Error('The calculator received an unknown input unit.');
+    for(const field of fields){
+      if(Object.hasOwn(input_units,field.key)&&!fieldUnits(field).includes(input_units[field.key]))throw new Error(`Unsupported unit for ${field.label}.`);
+      const raw=inputs?.[field.key];
+      if(raw!=null&&raw!==''&&(!['number','string'].includes(typeof raw)||String(raw).trim()===''||!Number.isFinite(Number(raw))))throw new Error(`Invalid value for ${field.label}.`);
+    }
+    for(const [key,value] of Object.entries(output_units||{})){
+      if(!/^[a-z][a-z0-9_]{0,79}$/.test(key)||typeof value!=='string'||!allowedOutputUnits.has(value))throw new Error('Unsupported calculator result unit.');
+    }
+    return {configuration,fields};
+  }
+  if(typeof module!=='undefined'&&module.exports){module.exports={independentPair,activeFields,availableFields,selectedFormula,requestPayload,shareState,validatePrefill};return;}
   const education=window.PsychroEducation={definitions:{},equations:[],ready:null};
   const {number,inputText}=window.PsychroEquationFormat;
   const {displayedResults,conversionPresentation,sameUnit}=window.PsychroEquationResults;
@@ -249,7 +303,7 @@
         const groupTitle=group&&field.property_index===0?`<div class="equation-state-heading"><strong>${escape(group.label)}</strong><span>Choose two independent properties.</span></div>`:'';
         const propertySelect=group?`<label for="eq-property-${index}" class="equation-property-label">Known property ${field.property_index+1}</label><select id="eq-property-${index}" class="equation-property-select" data-state-group="${escape(group.id)}" data-property-index="${field.property_index}" aria-label="${escape(group.label)} known property ${field.property_index+1}">${group.properties.map(option=>`<option value="${escape(option.property)}" ${option.property===field.property?'selected':''} ${independentPair(option.property,saved.state_properties[group.id][1-field.property_index])?'':'disabled'}>${escape(option.label)}</option>`).join('')}</select>`:'';
         const basis=calculator.input_basis,basisControl=basis?.options.some(option=>option.field===field.key)?`<div class="equation-state-heading equation-purge-heading"><label for="equation-input-basis">${escape(basis.label)}</label><select id="equation-input-basis" data-input-basis aria-label="${escape(basis.label)}">${basis.options.map(option=>`<option value="${escape(option.key)}"${option.key===(saved.input_basis?.[basis.id]||basis.default)?' selected':''}>${escape(option.label)}</option>`).join('')}</select><span>Allowance at the supply outlet. Use 0 for no purge.</span></div>`:'';
-        return`${groupTitle}${basisControl}<div class="equation-input${group?' equation-state-input':''}${isEfficiency(field)?' equation-efficiency':''}">${propertySelect}<div class="equation-input-label-row"><label for="eq-value-${index}"><span>${escape(label)}</span><code>${escape(field.symbol)}</code></label><button type="button" class="equation-input-help" data-help-title="${escape(label)}" data-help-explanation="${escape(field.explanation||field.description)}" aria-label="What is ${escape(label.toLowerCase())}?" aria-expanded="false" aria-controls="equation-definition-popover"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3M12 17h.01"/></svg></button></div><div class="equation-input-value"><input id="eq-value-${index}" type="number" step="any" inputmode="decimal" data-input-key="${escape(field.key)}" aria-label="${escape(label)}" value="${escape(inputText(saved.inputs[field.key]))}" ${bounds.min!=null?`min="${bounds.min}"`:''} ${bounds.max!=null?`max="${bounds.max}"`:''} aria-describedby="eq-description-${index} eq-error-${index}"><select data-input-unit="${escape(field.key)}" aria-label="${escape(label)} unit" title="${escape(selected)}">${choices(field).map(unit=>`<option value="${escape(unit)}" ${unit===selected?'selected':''}>${escape(unit)}</option>`).join('')}</select></div>${isEfficiency(field)?efficiencySlider(field,saved):''}${field.role&&normalize(field.role)!==normalize(field.label)?`<p class="equation-input-role">${escape(field.role)}</p>`:''}<p id="eq-description-${index}" class="sr-only">${escape(field.description)}</p><p id="eq-error-${index}" class="equation-input-error" hidden></p></div>`;
+        return`${groupTitle}${basisControl}<div class="equation-input${group?' equation-state-input':''}${isEfficiency(field)?' equation-efficiency':''}">${propertySelect}<div class="equation-input-label-row"><label for="eq-value-${index}"><span>${escape(label)}</span><code>${escape(field.symbol)}</code></label><button type="button" class="equation-input-help" data-help-title="${escape(label)}" data-help-explanation="${escape(field.explanation||field.description)}" aria-label="What is ${escape(label.toLowerCase())}?" aria-expanded="false" aria-controls="equation-definition-popover"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-info"/></svg></button></div><div class="equation-input-value"><input id="eq-value-${index}" type="number" step="any" inputmode="decimal" data-input-key="${escape(field.key)}" aria-label="${escape(label)}" value="${escape(inputText(saved.inputs[field.key]))}" ${bounds.min!=null?`min="${bounds.min}"`:''} ${bounds.max!=null?`max="${bounds.max}"`:''} aria-describedby="eq-description-${index} eq-error-${index}"><select data-input-unit="${escape(field.key)}" aria-label="${escape(label)} unit" title="${escape(selected)}">${choices(field).map(unit=>`<option value="${escape(unit)}" ${unit===selected?'selected':''}>${escape(unit)}</option>`).join('')}</select></div>${isEfficiency(field)?efficiencySlider(field,saved):''}${field.role&&normalize(field.role)!==normalize(field.label)?`<p class="equation-input-role">${escape(field.role)}</p>`:''}<p id="eq-description-${index}" class="sr-only">${escape(field.description)}</p><p id="eq-error-${index}" class="equation-input-error" hidden></p></div>`;
       }).join('')}</div><div class="equation-calculate-actions"><button type="button" class="equation-reset-inputs">Reset Inputs</button><span class="equation-calculation-state" role="status"></span></div><div class="equation-calculation-error" role="alert" hidden></div></form><div class="equation-calculation-result" hidden></div>`;
       const form=target.querySelector('form');
       form.addEventListener('submit',event=>{event.preventDefault();schedule(entry,0);});
@@ -380,12 +434,17 @@
     }
     function renderCalculationResult(target,result) {
       const saved=calculatorValues.get(result.calculator_id),rows=displayedResults(result,saved);
+      const resultProperty=item=>{
+        const key=(item.conversion_input||item.equivalent_to||item.key).replace(/^(?:mixed_|leaving_|entering_|supply_outlet_|exhaust_outlet_)/,'');
+        const property={dry_air_mass_flow:'mass_flow',supply_dry_air_mass_flow:'mass_flow',exhaust_dry_air_mass_flow:'mass_flow',pressure_kpa:'pressure'}[key]||key;
+        return Object.hasOwn(education.definitions,property)?` data-property-info="${escape(property)}"`:'';
+      };
       const output=target.querySelector('.equation-calculation-result');output.hidden=false;
       target.classList.toggle('equation-many-results',rows.length>4);
       updateLiveEquation('',result);
       window.PsychroProcessVisuals?.render(detail.querySelector('#equation-process-visuals'),result.process_diagrams,{result,exportRequest:requestPayload(entryById.get(result.calculator_id).calculator,saved)});
       detail.querySelector('.equation-selected')?.classList.toggle('has-process-visual',Boolean(result.process_diagrams?.length));
-      output.innerHTML=`<div class="equation-result-heading"><h5>Results</h5><button type="button" class="equation-copy-result">Copy Results</button></div><div class="equation-result-values">${rows.map(item=>`<div><span>${escape(item.label)}</span><div class="equation-result-measure"><output data-output-value="${escape(item.key)}" aria-label="${escape(item.label)}: ${escape(number(item.value))} ${escape(item.unit)}" title="${escape(number(item.value))} ${escape(item.unit)}">${escape(number(item.value))}</output><select class="equation-result-unit" data-output-unit="${escape(item.key)}" aria-label="${escape(item.label)} result unit" title="${escape(item.unit_note||item.unit)}">${choices(item).map(unit=>`<option value="${escape(unit)}" ${unit===item.unit?'selected':''} ${item.conversion_input&&sameUnit(item,saved.input_units[item.conversion_input],unit)?'disabled':''}>${escape(unit)}</option>`).join('')}</select></div></div>`).join('')}</div>`;
+      output.innerHTML=`<div class="equation-result-heading"><h5>Results</h5><button type="button" class="equation-copy-result">Copy Results</button></div><div class="equation-result-values">${rows.map(item=>`<div><span${resultProperty(item)}>${escape(item.label)}</span><div class="equation-result-measure"><output data-output-value="${escape(item.key)}" aria-label="${escape(item.label)}: ${escape(number(item.value))} ${escape(item.unit)}" title="${escape(number(item.value))} ${escape(item.unit)}">${escape(number(item.value))}</output><select class="equation-result-unit" data-output-unit="${escape(item.key)}" aria-label="${escape(item.label)} result unit" title="${escape(item.unit_note||item.unit)}">${choices(item).map(unit=>`<option value="${escape(unit)}" ${unit===item.unit?'selected':''} ${item.conversion_input&&sameUnit(item,saved.input_units[item.conversion_input],unit)?'disabled':''}>${escape(unit)}</option>`).join('')}</select></div></div>`).join('')}</div>`;
       output.querySelectorAll('[data-output-unit]').forEach(select=>select.addEventListener('change',()=>{
         const key=select.dataset.outputUnit,row=result.results.find(item=>item.key===key);
         if(!row||!choices(row).includes(select.value))return;
@@ -441,42 +500,27 @@
     }
     window.addEventListener('hashchange',revealEquation);
     education.openEquation=id=>{location.hash=`equation-${id}`;revealEquation();};
-    education.calculators={
+    const allowedOutputUnits=new Set([...entries.flatMap(({calculator})=>availableFields(calculator).flatMap(fieldUnits)),
+      'kg dry air/m³','lb dry air/ft³']);
+    education.calculators=window.PsychroCalculatorExplorer={
       getEntries:()=>entries.map(({equation,calculator})=>({...calculator,group:equation.group,equation_id:equation.id})),
       getSelectedId:()=>state.selected,
-      open(id,{inputs,input_units={},system,solve_for}={}) {
+      getShareState:()=>{
+        const calculator=entryById.get(state.selected)?.calculator,saved=calculatorValues.get(state.selected);
+        return calculator&&saved?shareState(calculator,saved):null;
+      },
+      open(id,options={}) {
         const entry=entryById.get(id);
         if(!entry)throw new Error('That calculator is unavailable.');
-        const calculator=entry.calculator,configuration={solve_for:solve_for||calculator.default_solve_for,state_properties:{}};
-        if(solve_for&&!calculator.solve_for_options?.some(option=>option.key===solve_for))throw new Error('That calculation target is unavailable.');
-        if(inputs){
-          for(const group of calculator.state_groups||[]){
-            const supplied=group.properties.filter(field=>Object.prototype.hasOwnProperty.call(inputs,field.key));
-            if(supplied.length&&supplied.length!==2)throw new Error(`Choose two known properties for ${group.label}.`);
-            if(supplied.length===2){
-              const pair=supplied.map(field=>field.property);
-              if(!independentPair(...pair))throw new Error(`Choose two independent properties for ${group.label}.`);
-              configuration.state_properties[group.id]=pair;
-            }
-          }
-        }
+        const calculator=entry.calculator,{configuration,fields}=validatePrefill(calculator,options,allowedOutputUnits);
+        const {inputs,input_units={},system,solve_for,output_units,output_system}=options;
         const basis=calculator.input_basis;
-        if(basis&&inputs){
-          const selected=basis.options.filter(option=>Object.hasOwn(inputs,option.field));
-          if(selected.length>1)throw new Error('Choose one purge input basis.');
-          if(selected.length)configuration.input_basis={[basis.id]:selected[0].key};
-        }
-        const fields=activeFields(calculator,configuration);
-        if(inputs && Object.keys(inputs).some(key=>!fields.some(field=>field.key===key)))throw new Error('The calculator received an unknown input.');
-        if(Object.keys(input_units).some(key=>!fields.some(field=>field.key===key)))throw new Error('The calculator received an unknown input unit.');
-        for(const field of fields){if(input_units[field.key] && !choices(field).includes(input_units[field.key]))throw new Error(`Unsupported unit for ${field.label}.`);}
-        if(system==='IP'||system==='SI')state.preferredSystem=system;
+        if(system||output_system)state.preferredSystem=system||output_system;
         if(inputs){
           const previous=calculatorValues.get(id);
-          const saved=initialValues(calculator,input_units,previous?.output_units,previous?.output_system,configuration);
+          const saved=initialValues(calculator,input_units,output_units??previous?.output_units,output_system??previous?.output_system,configuration);
           fields.forEach(field=>{
             const raw=Object.prototype.hasOwnProperty.call(inputs,field.key)?inputs[field.key]:basis?.options.some(option=>option.field===field.key)?field.default:'';
-            if(raw!=='' && raw!=null && !Number.isFinite(Number(raw)))throw new Error(`Invalid value for ${field.label}.`);
             saved.inputs[field.key]=raw??'';
             saved.native_values[field.key]=raw===''||raw==null?null:toNative(field,raw,saved.input_units[field.key]);
           });
@@ -487,7 +531,7 @@
         }
         state.group='All';state.query='';search.value='';
         state.selected=id;renderDetail();renderNavigation();
-        history.replaceState(null,'',`#calculator-${id}`);
+        if(options.updateHash!==false)history.replaceState(null,'',`#calculator-${id}`);
         document.dispatchEvent(new CustomEvent('psychro:calculator-selected',{detail:{id}}));
         return entry.calculator;
       },

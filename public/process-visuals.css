@@ -51,3 +51,8 @@
 }
 
 .process-visual-description{position:absolute!important;width:1px!important;height:1px!important;overflow:hidden!important;clip-path:inset(50%)!important;padding:0!important;white-space:nowrap!important}
+
+.process-visual-explainer{margin:0;padding:12px 18px 15px;border-top:1px solid #eef0f5;background:#fafbff;color:#475569;font:400 12px/1.65 Inter,sans-serif;text-align:left}
+.process-visual-figure[data-process-kind=mixing] .process-visual-explainer{border-left:3px solid #6d28d9}
+.process-visual-figure[data-process-kind=wheel] .process-visual-explainer{border-left:3px solid #0e7490}
+@media(max-width:760px){.process-visual-explainer{padding:12px;line-height:1.6}}

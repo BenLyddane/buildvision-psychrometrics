@@ -106,6 +106,18 @@ test('cancelling a pending calculator does not block a later deliberate open', a
   assert.equal(workspace.panel.classList.contains('has-calculator-drawer'), false);
 });
 
+test('comparing states supersedes a calculator that is still opening', async () => {
+  const workspace = calculatorWorkspace();
+  const pending = workspace.api.open('temperature-check');
+  workspace.api.compare();
+  assert.equal(workspace.byClass('context-comparison').hidden, false);
+  workspace.resolveReady();
+  await pending;
+  assert.deepEqual(workspace.calculatorCalls, []);
+  assert.equal(workspace.byClass('context-comparison').hidden, false);
+  assert.equal(workspace.lookup('#context-drawer-title').textContent, 'Compare States');
+});
+
 test('standalone Equations opens independently of stale process inputs and retains browsing', async () => {
   const workspace = calculatorWorkspace({activeTab: 'equations', fresh: false});
   workspace.drawer.classList.add('context-calculator-focused');

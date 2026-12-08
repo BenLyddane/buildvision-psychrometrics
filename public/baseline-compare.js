@@ -101,7 +101,7 @@
       try {rows = compare(baseline, result, api.getSelectedIndex());} catch {rows = [];}
       panel.querySelector('tbody').innerHTML = rows.map(row => {
         const delta = format(row.delta, row.digits), sign = row.delta > 0 && delta !== '0' ? '+' : '';
-        return `<tr><th>${row.label}<small>${row.unit}</small></th><td>${format(row.before, row.digits)}</td><td>${fresh ? format(row.after, row.digits) : 'Pending'}</td><td class="baseline-delta">${fresh ? sign + delta : 'Pending'}</td></tr>`;
+        return `<tr><th><span data-property-info="${row.key === 'load' ? 'total_load' : row.key}">${row.label}</span><small>${row.unit}</small></th><td>${format(row.before, row.digits)}</td><td>${fresh ? format(row.after, row.digits) : 'Pending'}</td><td class="baseline-delta">${fresh ? sign + delta : 'Pending'}</td></tr>`;
       }).join('');
       panel.querySelector('.baseline-footnote').textContent = rows.some(row => row.key === 'load')
         ? 'Change is current minus baseline. Process heat covers the whole process; cooling is negative.'

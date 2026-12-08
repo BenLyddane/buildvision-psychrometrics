@@ -11,6 +11,8 @@ from typing import Literal
 import psychrolib as psy
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from psychro.input_errors import InputError
+
 psy.SetUnitSystem(psy.SI)
 
 ENGINE = {
@@ -53,7 +55,7 @@ class StateInput(InputModel):
         if sum(getattr(self, name) is not None for name in STATE_PROPERTIES) != 2:
             raise ValueError("Provide exactly two air-state properties: dry_bulb, wet_bulb, dew_point, relative_humidity, humidity_ratio, enthalpy, specific_volume, or density.")
         if self.dew_point is not None and self.humidity_ratio is not None:
-            raise ValueError("Dew point and humidity ratio describe the same moisture content at a fixed pressure. Choose a different pair of independent properties.")
+            raise InputError("Dew point and humidity ratio describe the same moisture content at a fixed pressure. Choose a different pair of independent properties.", ("dew_point",), ("humidity_ratio",))
         return self
 
 
@@ -82,12 +84,12 @@ class Conditions(InputModel):
     @model_validator(mode="after")
     def pressure_or_elevation(self):
         if self.pressure is not None and self.elevation is not None:
-            raise ValueError("Provide pressure or elevation, not both.")
+            raise InputError("Provide pressure or elevation, not both.", ("pressure",), ("elevation",))
         mass_si = self.dry_air_mass_flow
         if mass_si is not None and self.units == "IP":
             mass_si /= LB_PER_KG * 60
         if mass_si is not None and mass_si > 1_000_000:
-            raise ValueError("Dry-air mass flow must not exceed 1,000,000 kg/s (132,277,357.31 lb/min).")
+            raise InputError("Dry-air mass flow must not exceed 1,000,000 kg/s (132,277,357.31 lb/min).", ("dry_air_mass_flow",))
         return self
 
 
@@ -98,6 +100,8 @@ class CalculationRequest(Conditions):
 class ProcessStep(InputModel):
     kind: Literal["sensible", "cooling_coil", "evaporative", "humidification", "wheel"]
     label: str = Field(default="", max_length=64)
+    heat_source: Literal["hot_gas_reheat"] | None = Field(default=None,
+        description="Optional equipment identification for sensible heating. Hot gas reheat uses the air-side sensible model; refrigerant performance is not calculated.")
     target_dry_bulb: float | None = None
     relative_humidity: float | None = Field(default=None, ge=0, le=100)
     efficiency: float | None = Field(default=None, ge=0, le=1)
@@ -107,9 +111,9 @@ class ProcessStep(InputModel):
     sensible_effectiveness: float | None = Field(default=None, ge=0, le=1)
     latent_effectiveness: float | None = Field(default=None, ge=0, le=1)
     exhaust_flow_ratio: float | None = Field(default=None, ge=0.000001, le=1_000_000,
-                                             description="Exhaust inlet dry-air mass flow divided by supply inlet dry-air mass flow. Defaults to 1 when exhaust_volume_flow is omitted.")
+                                             description="Return-air inlet dry-air mass flow divided by supply inlet dry-air mass flow. Defaults to 1 when exhaust_volume_flow is omitted.")
     exhaust_volume_flow: float | None = Field(default=None, gt=0,
-                                              description="Actual volume flow at the exhaust inlet, in m³/s for SI or CFM for IP. Requires supply dry_air_mass_flow and cannot be combined with exhaust_flow_ratio.")
+                                              description="Actual volume flow at the return-air inlet, in m³/s for SI or CFM for IP. Requires supply dry_air_mass_flow and cannot be combined with exhaust_flow_ratio.")
     purge_fraction: float | None = Field(default=None, ge=0, lt=1,
         description="Manual purge allowance as a fraction of gross supply outlet dry-air mass flow. Diverted after recovery; additional purge-sector heat and moisture exchange are neglected.")
     purge_volume_flow: float | None = Field(default=None, ge=0,
@@ -117,23 +121,28 @@ class ProcessStep(InputModel):
 
     @model_validator(mode="after")
     def required_parameters(self):
+        if self.heat_source is not None and self.kind != "sensible":
+            raise InputError("Hot gas reheat is only supported for a sensible heating step.", ("kind",), ("heat_source",))
         ordinary = {"target_dry_bulb", "relative_humidity", "efficiency", "delta_humidity_ratio"}
         wheel = {"wheel_type", "exhaust", "sensible_effectiveness", "latent_effectiveness", "exhaust_flow_ratio", "exhaust_volume_flow", "purge_fraction", "purge_volume_flow"}
         parameters = {name for name in ordinary | wheel if getattr(self, name) is not None}
         if self.kind == "wheel":
             required = {"wheel_type", "exhaust", "sensible_effectiveness"}
             if not required <= parameters or parameters & ordinary:
-                raise ValueError("wheel requires wheel_type, exhaust, and sensible_effectiveness; optional parameters are latent_effectiveness, one exhaust-flow basis, and one purge-flow basis.")
+                invalid = sorted((required - parameters) | (parameters & ordinary))
+                raise InputError("wheel requires wheel_type, exhaust, and sensible_effectiveness; optional parameters are latent_effectiveness, one exhaust-flow basis, and one purge-flow basis.", *((name,) for name in invalid))
             if self.wheel_type == "enthalpy" and self.latent_effectiveness is None:
-                raise ValueError("An enthalpy wheel requires latent_effectiveness between zero and one.")
+                raise InputError("An enthalpy wheel requires latent_effectiveness between zero and one.", ("latent_effectiveness",))
             if self.wheel_type == "dry" and self.latent_effectiveness not in (None, 0):
-                raise ValueError("A dry wheel transfers sensible heat only; latent_effectiveness must be zero or omitted.")
+                raise InputError("A dry wheel transfers sensible heat only; latent_effectiveness must be zero or omitted.", ("wheel_type",), ("latent_effectiveness",))
             if self.exhaust_flow_ratio is not None and self.exhaust_volume_flow is not None:
-                raise ValueError("Provide exhaust_flow_ratio or exhaust_volume_flow, not both.")
+                raise InputError("Provide exhaust_flow_ratio or exhaust_volume_flow, not both.", ("exhaust_flow_ratio",), ("exhaust_volume_flow",))
             if self.purge_fraction is not None and self.purge_volume_flow is not None:
-                raise ValueError("Provide purge_fraction or purge_volume_flow, not both.")
+                raise InputError("Provide purge_fraction or purge_volume_flow, not both.", ("purge_fraction",), ("purge_volume_flow",))
             if self.exhaust_flow_ratio is None and self.exhaust_volume_flow is None:
                 self.exhaust_flow_ratio = 1.0
+            if "label" not in self.exhaust.model_fields_set:
+                self.exhaust = self.exhaust.model_copy(update={"label": "Return air inlet"})
             return self
         expected = {
             "sensible": {"target_dry_bulb"},
@@ -142,7 +151,7 @@ class ProcessStep(InputModel):
             "humidification": {"delta_humidity_ratio"},
         }[self.kind]
         if parameters != expected:
-            raise ValueError(f"{self.kind} requires exactly these parameters: {', '.join(sorted(expected))}.")
+            raise InputError(f"{self.kind} requires exactly these parameters: {', '.join(sorted(expected))}.", *((name,) for name in sorted(parameters ^ expected)))
         return self
 
 
@@ -153,9 +162,9 @@ class ProcessRequest(Conditions):
     @model_validator(mode="after")
     def wheel_volume_requires_supply_flow(self):
         if self.dry_air_mass_flow is None and any(step.exhaust_volume_flow is not None for step in self.steps):
-            raise ValueError("Wheel exhaust_volume_flow requires supply dry_air_mass_flow.")
+            raise InputError("Wheel exhaust_volume_flow requires supply dry_air_mass_flow.", ("dry_air_mass_flow",))
         if self.dry_air_mass_flow is None and any((step.purge_fraction or 0) > 0 or (step.purge_volume_flow or 0) > 0 for step in self.steps):
-            raise ValueError("Wheel purge requires supply dry_air_mass_flow.")
+            raise InputError("Wheel purge requires supply dry_air_mass_flow.", ("dry_air_mass_flow",))
         return self
 
 
@@ -185,12 +194,17 @@ def resolve_pressure(request: Conditions) -> float:
     elif request.elevation is not None:
         elevation = request.elevation * (0.3048 if request.units == "IP" else 1)
         if not -500 <= elevation <= 5500:
-            raise ValueError("Elevation must be between -500 and 5,500 m (or its equivalent in ft).")
+            raise InputError("Elevation must be between -500 and 5,500 m (or its equivalent in ft).", ("elevation",))
         pressure = psy.GetStandardAtmPressure(elevation)
     else:
         pressure = 101325.0
+    # SI/IP conversion and the reported nine-decimal pressure can straddle an
+    # exact endpoint by a few millionths of a pascal.
+    for boundary in (50000., 120000.):
+        if abs(pressure - boundary) <= 1e-5:
+            pressure = boundary
     if not 50000 <= pressure <= 120000:
-        raise ValueError("Pressure must be between 50 and 120 kPa (7.252 and 17.405 psi).")
+        raise InputError("Pressure must be between 50 and 120 kPa (7.252 and 17.405 psi).", ("pressure",))
     return pressure
 
 
@@ -415,7 +429,20 @@ def _state_si(state: StateInput, units: Units, pressure: float) -> dict:
     return _from_tw(t, w, pressure, state.label)
 
 
+def _state_at_path(state: StateInput, units: Units, pressure: float, *path) -> dict:
+    """Retain the supplied pair when a resolved state is physically invalid."""
+    try:
+        return _state_si(state, units, pressure)
+    except ValueError as error:
+        fields = [name for name in STATE_PROPERTIES if getattr(state, name) is not None]
+        raise InputError(str(error), *(path + (field,) for field in fields)) from error
+
+
 def _from_tw(t: float, w: float, pressure: float, label: str) -> dict:
+    # A conserved-enthalpy solve can land a few ULPs outside the supported
+    # endpoints, just like a boundary unit conversion. Preserve valid mixtures
+    # and wheel outlets at those endpoints without widening the physical range.
+    t = temperature_to_si(t, "SI")
     _validate_temperature(t)
     if not math.isfinite(w) or w < 0:
         raise ValueError("Humidity ratio must be a finite, nonnegative number.")
@@ -429,7 +456,9 @@ def _from_tw(t: float, w: float, pressure: float, label: str) -> dict:
         "dry_bulb": t,
         "wet_bulb": _precise_wet_bulb(t, w, pressure),
         "dew_point": psy.GetTDewPointFromHumRatio(t, w, pressure),
-        "relative_humidity": psy.GetRelHumFromHumRatio(t, w, pressure) * 100,
+        # W has already been clamped to saturation. Roundoff in the inverse
+        # equation must not produce an RH that cannot be reused as an input.
+        "relative_humidity": min(100., max(0., psy.GetRelHumFromHumRatio(t, w, pressure) * 100)),
         "humidity_ratio": w,
         "enthalpy": psy.GetMoistAirEnthalpy(t, w) / 1000,
         "specific_volume": psy.GetMoistAirVolume(t, w, pressure),
@@ -601,7 +630,9 @@ def _result(request: Conditions, si_states: list[dict], pressure: float, *, kind
 def calculate_process(request: CalculationRequest | dict) -> dict:
     request = CalculationRequest.model_validate(request)
     pressure = resolve_pressure(request)
-    return _result(request, [_state_si(state, request.units, pressure) for state in request.states], pressure)
+    states = [_state_at_path(state, request.units, pressure, "states", index)
+              for index, state in enumerate(request.states)]
+    return _result(request, states, pressure)
 
 
 def _wheel_outlets(previous: dict, step: ProcessStep, request: ProcessRequest, pressure: float, label: str, mass: float | None) -> tuple[dict, dict]:
@@ -610,20 +641,20 @@ def _wheel_outlets(previous: dict, step: ProcessStep, request: ProcessRequest, p
     The exhaust state follows conserved enthalpy and vapor, including the
     moisture-dependent heat capacity. No condensate or frost is modeled.
     """
-    exhaust = _state_si(step.exhaust, request.units, pressure)
+    exhaust = _state_at_path(step.exhaust, request.units, pressure, "exhaust")
     is_ip = request.units == "IP"
     mass_si = mass / (LB_PER_KG * 60) if mass is not None and is_ip else mass
     ratio = step.exhaust_flow_ratio
     if step.exhaust_volume_flow is not None:
         if mass_si is None or mass_si <= 0:
-            raise ValueError("Wheel exhaust_volume_flow requires a positive supply dry_air_mass_flow in kg/s.")
+            raise InputError("Wheel exhaust_volume_flow requires a positive supply dry_air_mass_flow in kg/s.", ("exhaust_volume_flow",))
         volume_si = step.exhaust_volume_flow / CFM_PER_M3_S if is_ip else step.exhaust_volume_flow
         exhaust_mass_si = volume_si / exhaust["specific_volume"]
         ratio = exhaust_mass_si / mass_si
         if not math.isfinite(ratio) or not 0.000001 <= ratio <= 1_000_000:
-            raise ValueError("Wheel exhaust / supply dry-air mass-flow ratio must be between 0.000001 and 1,000,000.")
+            raise InputError("Wheel exhaust / supply dry-air mass-flow ratio must be between 0.000001 and 1,000,000.", ("exhaust_volume_flow",))
     if mass_si is not None and mass_si * ratio > 1_000_000:
-        raise ValueError("Wheel exhaust dry-air mass flow must not exceed 1,000,000 kg/s (132,277,357.31 lb/min).")
+        raise InputError("Wheel exhaust dry-air mass flow must not exceed 1,000,000 kg/s (132,277,357.31 lb/min).", ("exhaust_volume_flow" if step.exhaust_volume_flow is not None else "exhaust_flow_ratio",))
     sensible_effectiveness = step.sensible_effectiveness
     latent_effectiveness = step.latent_effectiveness or 0.0
     cp_supply = 1.006 + 1.86 * previous["humidity_ratio"]
@@ -644,7 +675,7 @@ def _wheel_outlets(previous: dict, step: ProcessStep, request: ProcessRequest, p
         exhaust_humidity = MIN_HUM_RATIO
     exhaust_temperature = (exhaust_enthalpy - 2501 * exhaust_humidity) / (1.006 + 1.86 * exhaust_humidity)
     try:
-        exhaust_outlet = _from_tw(exhaust_temperature, exhaust_humidity, pressure, "Wheel exhaust leaving")
+        exhaust_outlet = _from_tw(exhaust_temperature, exhaust_humidity, pressure, "Exhaust outlet")
     except ValueError as error:
         raise ValueError(f"Wheel exhaust outlet: {error} This dry-air wheel model excludes condensation and frost; reduce effectiveness or change the inlet conditions.") from error
     exhaust_core_outlet = exhaust_outlet
@@ -652,7 +683,7 @@ def _wheel_outlets(previous: dict, step: ProcessStep, request: ProcessRequest, p
     purge_mass_si = 0.0
     if purge_fraction > 0 or (step.purge_volume_flow or 0) > 0:
         if mass_si is None or mass_si <= 0:
-            raise ValueError("Wheel purge requires a positive supply dry_air_mass_flow in kg/s.")
+            raise InputError("Wheel purge requires a positive supply dry_air_mass_flow in kg/s.", ("purge_volume_flow" if step.purge_volume_flow is not None else "purge_fraction",))
         if step.purge_volume_flow is not None:
             purge_volume_si = step.purge_volume_flow / CFM_PER_M3_S if is_ip else step.purge_volume_flow
             purge_mass_si = purge_volume_si / supply_outlet["specific_volume"]
@@ -660,12 +691,12 @@ def _wheel_outlets(previous: dict, step: ProcessStep, request: ProcessRequest, p
         else:
             purge_mass_si = purge_fraction * mass_si
         if not math.isfinite(purge_mass_si) or not 0 <= purge_mass_si < mass_si or not 0 <= purge_fraction < 1:
-            raise ValueError("Purge airflow must be less than gross supply outlet airflow and leave a positive delivered supply flow.")
+            raise InputError("Purge airflow must be less than gross supply outlet airflow and leave a positive delivered supply flow.", ("purge_volume_flow" if step.purge_volume_flow is not None else "purge_fraction",))
     delivered_mass_si = mass_si - purge_mass_si if mass_si is not None else None
     exhaust_mass_si = mass_si * ratio if mass_si is not None else None
     exhaust_outlet_mass_si = exhaust_mass_si + purge_mass_si if exhaust_mass_si is not None else None
     if exhaust_outlet_mass_si is not None and exhaust_outlet_mass_si > 1_000_000:
-        raise ValueError("Wheel exhaust outlet dry-air mass flow including purge must not exceed 1,000,000 kg/s (132,277,357.31 lb/min).")
+        raise InputError("Wheel exhaust outlet dry-air mass flow including purge must not exceed 1,000,000 kg/s (132,277,357.31 lb/min).", ("purge_volume_flow" if step.purge_volume_flow is not None else "purge_fraction",), ("exhaust_volume_flow" if step.exhaust_volume_flow is not None else "exhaust_flow_ratio",))
     if purge_mass_si > 0:
         # Manual allowance: divert recovered supply, then mix adiabatically.
         # Additional exchange through the physical purge sector is not predicted.
@@ -673,9 +704,9 @@ def _wheel_outlets(previous: dict, step: ProcessStep, request: ProcessRequest, p
         mixed_w = (exhaust_mass_si * exhaust_core_outlet["humidity_ratio"] + purge_mass_si * supply_outlet["humidity_ratio"]) / exhaust_outlet_mass_si
         mixed_t = (mixed_h - 2501 * mixed_w) / (1.006 + 1.86 * mixed_w)
         try:
-            exhaust_outlet = _from_tw(mixed_t, mixed_w, pressure, "Wheel exhaust leaving")
+            exhaust_outlet = _from_tw(mixed_t, mixed_w, pressure, "Exhaust outlet")
         except ValueError as error:
-            raise ValueError(f"Wheel exhaust outlet after purge: {error} The purge allowance model excludes condensation and frost.") from error
+            raise InputError(f"Wheel exhaust outlet after purge: {error} The purge allowance model excludes condensation and frost.", ("purge_volume_flow" if step.purge_volume_flow is not None else "purge_fraction",)) from error
     load_factor = 3412.14163312794 if is_ip else 1.0
     water_factor = LB_PER_KG if is_ip else 1.0
     mass_factor = LB_PER_KG * 60 if is_ip else 1.0
@@ -733,46 +764,63 @@ def _wheel_outlets(previous: dict, step: ProcessStep, request: ProcessRequest, p
 def simulate_process(request: ProcessRequest | dict) -> dict:
     request = ProcessRequest.model_validate(request)
     pressure = resolve_pressure(request)
-    states = [_state_si(request.initial, request.units, pressure)]
+    states = [_state_at_path(request.initial, request.units, pressure, "initial")]
     state_mass_flows = [request.dry_air_mass_flow]
     wheels = {}
     for index, step in enumerate(request.steps):
         previous = states[-1]
-        label = step.label or {"sensible": "Sensible treatment", "cooling_coil": "Coil leaving", "evaporative": "Evaporative cooling", "humidification": "Isothermal humidification", "wheel": "Wheel supply leaving"}[step.kind]
-        if step.kind == "wheel":
-            outlet, wheels[index] = _wheel_outlets(previous, step, request, pressure, label, state_mass_flows[-1])
-            states.append(outlet)
-            state_mass_flows.append(wheels[index]["supply_outlet_dry_air_mass_flow"])
-            continue
-        elif step.kind == "sensible":
-            t = temperature_to_si(step.target_dry_bulb, request.units)
-            w = previous["humidity_ratio"]
-        elif step.kind == "cooling_coil":
-            t = temperature_to_si(step.target_dry_bulb, request.units)
-            _validate_temperature(t)
-            if t > previous["dry_bulb"] + 1e-8:
-                raise ValueError("A cooling coil cannot increase dry-bulb temperature.")
-            w = psy.GetHumRatioFromRelHum(t, step.relative_humidity / 100, pressure)
-            if w > previous["humidity_ratio"] + 1e-9:
-                raise ValueError("A cooling coil cannot add moisture. Choose an outlet humidity ratio no greater than the inlet.")
-        elif step.kind == "evaporative":
-            # Adiabatic direct evaporative cooler with negligible liquid-water
-            # sensible enthalpy. Its saturation endpoint is solved on constant h.
-            h = previous["enthalpy"] * 1000
-            low, high = previous["dew_point"], previous["dry_bulb"]
-            for _ in range(64):
-                midpoint = (low + high) / 2
-                if psy.GetSatAirEnthalpy(midpoint, pressure) > h:
-                    high = midpoint
-                else:
-                    low = midpoint
-            t = previous["dry_bulb"] - step.efficiency * (previous["dry_bulb"] - (low + high) / 2)
-            w = psy.GetHumRatioFromEnthalpyAndTDryBulb(h, t)
-        else:
-            t = previous["dry_bulb"]
-            w = previous["humidity_ratio"] + step.delta_humidity_ratio
-        states.append(_from_tw(t, w, pressure, label))
-        state_mass_flows.append(state_mass_flows[-1])
+        label = step.label or {"sensible": "Reheated air" if step.heat_source == "hot_gas_reheat" else "Leaving air", "cooling_coil": "Cooling coil outlet", "evaporative": "Evaporatively cooled air", "humidification": "Humidified air", "wheel": "Supply outlet"}[step.kind]
+        try:
+            if step.kind == "wheel":
+                outlet, wheels[index] = _wheel_outlets(previous, step, request, pressure, label, state_mass_flows[-1])
+                states.append(outlet)
+                state_mass_flows.append(wheels[index]["supply_outlet_dry_air_mass_flow"])
+                continue
+            elif step.kind == "sensible":
+                t = temperature_to_si(step.target_dry_bulb, request.units)
+                if step.heat_source == "hot_gas_reheat" and t < previous["dry_bulb"] - 1e-8:
+                    raise ValueError("A hot gas reheat coil cannot decrease dry-bulb temperature. Set leaving temperature at or above the entering temperature.")
+                w = previous["humidity_ratio"]
+            elif step.kind == "cooling_coil":
+                t = temperature_to_si(step.target_dry_bulb, request.units)
+                try:
+                    _validate_temperature(t)
+                except ValueError as error:
+                    raise InputError(str(error), ("target_dry_bulb",)) from error
+                if t > previous["dry_bulb"] + 1e-8:
+                    raise InputError("A cooling coil cannot increase dry-bulb temperature.", ("target_dry_bulb",))
+                w = psy.GetHumRatioFromRelHum(t, step.relative_humidity / 100, pressure)
+                if w > previous["humidity_ratio"] + 1e-9:
+                    raise InputError("A cooling coil cannot add moisture. Choose an outlet humidity ratio no greater than the inlet.", ("target_dry_bulb",), ("relative_humidity",))
+            elif step.kind == "evaporative":
+                # Adiabatic direct evaporative cooler with negligible liquid-water
+                # sensible enthalpy. Its saturation endpoint is solved on constant h.
+                h = previous["enthalpy"] * 1000
+                low, high = previous["dew_point"], previous["dry_bulb"]
+                for _ in range(64):
+                    midpoint = (low + high) / 2
+                    if psy.GetSatAirEnthalpy(midpoint, pressure) > h:
+                        high = midpoint
+                    else:
+                        low = midpoint
+                t = previous["dry_bulb"] - step.efficiency * (previous["dry_bulb"] - (low + high) / 2)
+                w = psy.GetHumRatioFromEnthalpyAndTDryBulb(h, t)
+            else:
+                t = previous["dry_bulb"]
+                w = previous["humidity_ratio"] + step.delta_humidity_ratio
+            states.append(_from_tw(t, w, pressure, label))
+            state_mass_flows.append(state_mass_flows[-1])
+        except InputError as error:
+            raise error.prefixed("steps", index) from error
+        except ValueError as error:
+            fields = {
+                "sensible": ["target_dry_bulb"],
+                "cooling_coil": ["target_dry_bulb", "relative_humidity"],
+                "evaporative": ["efficiency"],
+                "humidification": ["delta_humidity_ratio"],
+                "wheel": ["sensible_effectiveness", "latent_effectiveness", "exhaust_flow_ratio", "exhaust_volume_flow"],
+            }[step.kind]
+            raise InputError(str(error), *(("steps", index, field) for field in fields if getattr(step, field) is not None)) from error
     result = _result(request, states, pressure, kind="simulated_process", state_mass_flows=state_mass_flows)
     for index, wheel in wheels.items():
         segment = result["segments"][index]
@@ -786,6 +834,8 @@ def simulate_process(request: ProcessRequest | dict) -> dict:
     result["chart_paths_si"] = _chart_paths(states, [step.kind for step in request.steps])
     result["assumptions"][-1] = "Sensible steps hold humidity ratio; coil steps use specified leaving conditions; evaporative steps hold enthalpy; humidification steps hold dry-bulb temperature. Coil and wheel paths between endpoints are illustrative."
     result["assumptions"].append("Evaporative efficiency is the fraction of the temperature approach to adiabatic saturation under the constant-enthalpy model; liquid-water sensible enthalpy is neglected.")
+    if any(step.heat_source == "hot_gas_reheat" for step in request.steps):
+        result["assumptions"].append("Hot gas reheat uses recovered refrigerant heat to raise air temperature at constant humidity ratio. The calculation gives the required air-side heat; available refrigerant heat and compressor performance are not modeled.")
     if wheels:
         result["assumptions"].extend([
             "Wheel sensible effectiveness uses the minimum inlet moist-air heat-capacity rate. Latent effectiveness uses the minimum dry-air mass flow. Exhaust/supply flow ratio is based on dry-air mass, not volume.",
@@ -800,13 +850,16 @@ def simulate_process(request: ProcessRequest | dict) -> dict:
 def mix_air(request: MixingRequest | dict) -> dict:
     request = MixingRequest.model_validate(request)
     pressure = resolve_pressure(request)
-    a = _state_si(request.stream_a, request.units, pressure)
-    b = _state_si(request.stream_b, request.units, pressure)
+    a = _state_at_path(request.stream_a, request.units, pressure, "stream_a")
+    b = _state_at_path(request.stream_b, request.units, pressure, "stream_b")
     fraction = request.fraction_a
     w = fraction * a["humidity_ratio"] + (1 - fraction) * b["humidity_ratio"]
     h = (fraction * a["enthalpy"] + (1 - fraction) * b["enthalpy"]) * 1000
     t = psy.GetTDryBulbFromEnthalpyAndHumRatio(h, w)
-    mixed = _from_tw(t, w, pressure, "Mixed air")
+    try:
+        mixed = _from_tw(t, w, pressure, "Mixed air")
+    except ValueError as error:
+        raise InputError(str(error), ("fraction_a",), ("stream_a",), ("stream_b",)) from error
     result = _result(request, [a, b, mixed], pressure, kind="mixing")
     # Mixing is not a sequential A -> B -> mixed process. Heating/cooling load
     # deltas on those pairs would be misleading, so return balance data instead.

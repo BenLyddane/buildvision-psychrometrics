@@ -5,8 +5,17 @@ const vm = require('node:vm');
 const units = require('../public/input-units.js');
 
 test('display formatting limits decimals without grouping, trailing zeroes or negative zero', () => {
-  for (const [value, expected] of [[1234.56789, '1234.57'], [24, '24'], [1.2, '1.2'], [-.001, '0'], [.00987, '0.01'], [1e-9, '0'], ['', ''], [' ', ''], [null, '']]) {
+  for (const [value, expected] of [[1234.56789, '1234.57'], [24, '24'], [1.2, '1.2'], [-0, '0'], [-.001, '-1e-3'], [.00987, '0.01'], [1e-9, '1e-9'], ['', ''], [' ', ''], [null, '']]) {
     assert.equal(units.format(value), expected);
+  }
+});
+
+test('small nonzero inputs remain distinguishable from zero without losing their exact values', () => {
+  for (const value of [1e-7, -1e-7, .00000123456789, Number.MIN_VALUE]) {
+    const input = {value: ''};
+    units.setDisplayValue(input, value);
+    assert.notEqual(Number(input.value), 0);
+    assert.equal(units.readDisplayValue(input), value);
   }
 });
 

@@ -23,11 +23,11 @@
   function setStatus(container, message = '', {error = false} = {}) {
     if (!container) return;
     const status = container.querySelector('.process-visual-status');
-    if (status) { status.textContent = message || 'Live'; status.classList.toggle('is-error', error); }
+    if (status) { status.textContent = error ? 'Check inputs' : message || 'Live'; status.classList.toggle('is-error', error); }
     container.classList.toggle('is-pending', Boolean(message));
     container.setAttribute('aria-busy', String(Boolean(message) && !error));
     const pending = container.querySelector('.process-visual-pending');
-    if (pending) { pending.textContent = message ? `${message} Previous calculation shown.` : ''; pending.hidden = !message; }
+    if (pending) { pending.textContent = message ? 'Previous calculation shown.' : ''; pending.hidden = !message; }
     container.querySelectorAll('[data-process-download]').forEach(link => {
       if (link.tagName === 'BUTTON') link.disabled = Boolean(message);
       else { link.setAttribute('aria-disabled', String(Boolean(message))); link.tabIndex = message ? -1 : 0; }
@@ -48,18 +48,19 @@
     const actions = make('div', 'process-visual-actions');
     const svgUrl = safeUrl(result?.process_diagram_url);
     const pngUrl = safeUrl(result?.process_diagram_png_url);
+    const exportLabel = format => `${items.length > 1 ? 'All diagrams' : 'Diagram'} (${format})`;
     for (const [name, url] of [['SVG', svgUrl], ['PNG', pngUrl]]) {
       if (!url) continue;
-      const link = make('a', '', `Save ${name}`); link.href = url; link.download = ''; link.dataset.processDownload = name;
+      const link = make('a', '', exportLabel(name)); link.href = url; link.download = ''; link.dataset.processDownload = name;
       link.addEventListener('click', event => { if (link.getAttribute('aria-disabled') === 'true') event.preventDefault(); });
       actions.append(link);
     }
     if (!svgUrl && items.length === 1) {
-      const button = make('button', '', 'Save SVG'); button.type = 'button'; button.dataset.processDownload = 'svg';
+      const button = make('button', '', exportLabel('SVG')); button.type = 'button'; button.dataset.processDownload = 'svg';
       button.addEventListener('click', () => downloadSvg(items[0].svg, items[0].title)); actions.append(button);
     }
     if (!pngUrl && exportRequest) {
-      const button = make('button', '', 'Save PNG'); button.type = 'button'; button.dataset.processDownload = 'png';
+      const button = make('button', '', exportLabel('PNG')); button.type = 'button'; button.dataset.processDownload = 'png';
       button.addEventListener('click', async () => {
         button.disabled = true; button.textContent = 'Preparing…';
         try {
@@ -71,7 +72,7 @@
         } catch {
           status.textContent = 'Export unavailable. Try again.';status.classList.add('is-error');
         } finally {
-          button.textContent = 'Save PNG';button.disabled = container.classList.contains('is-pending');
+          button.textContent = exportLabel('PNG');button.disabled = container.classList.contains('is-pending');
         }
       });
       actions.append(button);
@@ -87,24 +88,29 @@
     const body = make('div', 'process-visual-body');
     for (const diagram of items) {
       const figure = make('figure', 'process-visual-figure');
+      figure.dataset.processKind = diagram.kind || 'connection';
       const scroll = make('div', 'process-visual-scroll'); scroll.tabIndex = 0;
       scroll.setAttribute('role', 'region'); scroll.setAttribute('aria-label', `${diagram.title || 'Process'} diagram. Scroll horizontally on small screens.`);
       const image = make('img', 'process-visual-image');
       image.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(diagram.svg)}`;
       image.alt = diagram.description || `${diagram.title || 'Process'}: inlet and outlet air conditions, transfer rates and process equations.`;
       image.draggable = false; scroll.append(image); figure.append(scroll);
+      if (diagram.description) {
+        const guide = make('p', 'process-visual-explainer', diagram.description);
+        figure.append(guide);
+      }
       const description = make('figcaption', 'process-visual-description');
       description.id = `process-visual-description-${++descriptionId}`;
       const number = value => value == null ? 'Not supplied' : Number(value).toLocaleString('en-US', {maximumFractionDigits: 2});
       description.textContent = [
-        ...(diagram.streams || []).map(stream => `${stream.label}: ${number(stream.state?.dry_bulb)} ${diagram.units?.temperature || ''}, ${number(stream.state?.relative_humidity)}% relative humidity, enthalpy ${number(stream.state?.enthalpy)} ${diagram.units?.enthalpy || ''}.`),
+        ...(diagram.streams || []).map(stream => `${stream.label}${stream.state?.label && stream.state.label !== stream.label ? ` (${stream.state.label})` : ''}: ${number(stream.state?.dry_bulb)} ${diagram.units?.temperature || ''}, ${number(stream.state?.relative_humidity)}% relative humidity, enthalpy ${number(stream.state?.enthalpy)} ${diagram.units?.enthalpy || ''}.`),
         ...(diagram.metrics || []).map(metric => `${metric.label}: ${number(metric.value)} ${metric.value == null ? '' : metric.unit || ''}.`),
         ...(diagram.equations || []).map(equation => `${equation.label}: ${equation.formula}. ${equation.substitution}.`),
       ].join(' ');
       if (description.textContent) { image.setAttribute('aria-describedby', description.id); figure.append(description); }
       if (items.length > 1 && !svgUrl) {
         const caption = make('figcaption');
-        const button = make('button', '', 'Save SVG'); button.type = 'button'; button.dataset.processDownload = 'svg';
+        const button = make('button', '', 'Diagram (SVG)'); button.type = 'button'; button.dataset.processDownload = 'svg';
         button.addEventListener('click', () => downloadSvg(diagram.svg, diagram.title)); caption.append(button); figure.append(caption);
       }
       body.append(figure);

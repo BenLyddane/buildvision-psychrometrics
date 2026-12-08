@@ -198,6 +198,35 @@ def test_no_historical_coverage_shows_unavailable_instead_of_zero_calls():
     assert "not people or authenticated users" in payload["text"]
 
 
+@pytest.mark.parametrize("coverage,status,reason", [
+    ("2026-12-07T15:00:00Z", "skipped", "week_predates_collection"),
+    (None, "unavailable", "collection_coverage_unknown"),
+])
+def test_uncovered_weeks_never_claim_or_send_a_report(coverage, status, reason):
+    store = OutboxStore()
+    store.calls = 0
+    store.coverage = coverage
+    result = run_send(store, lambda request: pytest.fail("No historical report may be emailed"))
+    assert result == {"report_id": "mcp-usage:2026-11-30", "status": status, "reason": reason}
+    assert store.pending is None
+    assert store.receipt is None
+
+
+@pytest.mark.parametrize("coverage", ["2026-11-01T00:00:00Z", "2026-12-02T18:00:00Z"])
+def test_zero_activity_weeks_with_full_or_partial_coverage_still_send(coverage):
+    store, submitted = OutboxStore(), []
+    store.calls = 0
+    store.coverage = coverage
+    def provider(request):
+        submitted.append(json.loads(request.content))
+        return httpx.Response(200, json={"id": "zero-activity-report"})
+    result = run_send(store, provider)
+    assert result["status"] == "sent"
+    assert len(submitted) == 1
+    assert "Recorded tool calls: 0" in submitted[0]["text"]
+    assert "Recorded tool calls: Unavailable" not in submitted[0]["text"]
+
+
 def test_email_html_escapes_category_labels_and_uses_plain_text_equivalent():
     report = asyncio.run(build_weekly_report(OutboxStore(), now=NOW))
     report["current"]["tools"][0]["tool"] = "<script>alert(1)</script>"

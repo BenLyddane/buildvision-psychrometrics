@@ -5,12 +5,12 @@ Implemented with an individual implementation subagent for each of the fourteen 
 ## User workflows
 
 - Persistent input/chart/results workspace with editable fullscreen, compact toolbar, state selection, zoom and pan.
-- Contextual calculators prefilled from the selected state pair, with favorites and recent tools.
+- Contextual calculators prefilled from the selected state pair.
 - Continue a solved point through cooling, heating, evaporative cooling, humidification or mixing. Branches preserve the selected source's actual dry-air mass flow; appends preserve the existing reference state.
 - Enter process airflow in CFM, L/s, m³/s, kg/s or lb/min. Volume inputs use the selected reference state's actual specific volume.
 - Mixing accepts an independent airflow and arbitrary valid property pair for each entering stream. Mixed air is solved by dry-air mass, enthalpy and water-vapor balance. The UI exposes weighted contributions and leaving volume flow.
 - Compact state chain with a single selected editor. Modeled process step settings show one selected step at a time. Mixed air and modeled outputs remain calculated results.
-- Local draft recovery, named setups, recent locations and remembered preferences. Mere field focus or location search does not discard a pending draft. Process step drafts require Apply Process; saved setups contain the applied recipe.
+- Calculation inputs and pending process edits stay in memory for the current session. Browser saving, resume prompts, named setups and remembered preferences are removed.
 - Copy a value, a complete state or a table suitable for spreadsheet paste, with units and a manual clipboard fallback.
 - DB + RH, DB + WB, DB + DP and h + W shortcuts preserve the solved state.
 - Explicit units typed into property fields, such as `75 F`, `24 C` or `65 gr/lb`, normalize on commit and reject incompatible units.
@@ -22,7 +22,7 @@ Implemented with an individual implementation subagent for each of the fourteen 
 ## Integration fixes
 
 - Location selection recalculates the current mixing/process route.
-- Snapshot restoration explicitly resets pending process editor state, so Undo or loading another setup cannot retain an unrelated draft.
+- Snapshot restoration retains the matching pending process edits when using Undo or switching tabs, and clears unrelated drafts.
 - Asynchronous process operations cannot overwrite a newer restore.
 - Mixing always clears an unrelated modeled recipe.
 - Fullscreen uses the same live nodes; exports retain their original report layout. Live SVG framing clips report furniture that would otherwise appear in mobile letterboxing.

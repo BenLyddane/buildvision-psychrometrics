@@ -136,6 +136,11 @@ async def send_weekly_report(store: UpstashUsageRecorder | None, *, now: datetim
     report = await build_weekly_report(store, now=now)
     if report["status"] == "unavailable":
         return {**base, "status": "unavailable", "reason": "usage_storage_unavailable"}
+    coverage = report["current"]["coverage"]
+    if coverage == "none":
+        return {**base, "status": "skipped", "reason": "week_predates_collection"}
+    if coverage == "unknown":
+        return {**base, "status": "unavailable", "reason": "collection_coverage_unknown"}
     owner = uuid4().hex
     try:
         claim = await store.prepare_delivery(week, owner, render_report_email(report, sender), now=now)

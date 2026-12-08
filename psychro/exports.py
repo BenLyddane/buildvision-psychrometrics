@@ -128,6 +128,32 @@ def _basis(result):
     return facts
 
 
+def _condition_rows(result):
+    units = result["units"]
+    engine = result["engine"]
+    rows = [
+        ["Parameter", "Value"],
+        ["Property model", f'{engine["name"]} {engine["version"]}'],
+        ["Unit system", units["system"]],
+        [f'Pressure ({units["pressure"]})', _num(result["pressure"], 3)],
+        ["Pressure basis", result.get("pressure_basis", "specified")],
+        [f'Dry-air mass flow ({units["mass_flow"]})', _num(result.get("dry_air_mass_flow"), 4)],
+        ["Enthalpy reference", "PsychroLib SI"],
+    ]
+    if any(step.get("heat_source") == "hot_gas_reheat" for step in result.get("process_steps", [])):
+        rows.extend([
+            ["Reheat source", "Hot gas reheat"],
+            ["Reheat model", "Air-side load; refrigerant capacity excluded"],
+        ])
+    if result.get("mixing"):
+        mix = result["mixing"]
+        rows.extend([
+            ["Mixing model", "Adiabatic; dry-air mass fractions"],
+            ["Stream A / Stream B", f'{mix["fraction_a"] * 100:.1f}% / {mix["fraction_b"] * 100:.1f}%'],
+        ])
+    return rows
+
+
 def _source_lines(result):
     lines = ["PsychroLib documentation: https://psychrometrics.github.io/psychrolib/api_docs.html"]
     if any(segment.get("wheel") for segment in result.get("segments", [])):
@@ -145,7 +171,7 @@ def _wheel_state_rows(result, segment):
     wheel = segment["wheel"]
     states = [result["states"][segment["from"]], result["states"][segment["to"]],
               wheel["exhaust_inlet"], wheel["exhaust_outlet"]]
-    rows = [["Air property", "Supply inlet", "Supply leaving", "Exhaust inlet", "Exhaust leaving"]]
+    rows = [["Air property", "Supply inlet", "Supply outlet", "Return air inlet", "Exhaust outlet"]]
     for key, label, unit, places in [
         ("dry_bulb", "Dry bulb", "temperature", 2),
         ("wet_bulb", "Wet bulb", "temperature", 2),
@@ -170,16 +196,16 @@ def _wheel_state_rows(result, segment):
 
 
 def _wheel_settings(wheel):
-    return (f'Sensible effectiveness: {_num(wheel["sensible_effectiveness"] * 100, 1)}%. '
-            f'Latent effectiveness: {_num(wheel["latent_effectiveness"] * 100, 1)}%. '
-            f'Exhaust/supply dry-air mass ratio: {_num(wheel["exhaust_flow_ratio"], 4)}.')
+    return (f'Sensible effectiveness: {_num(wheel["sensible_effectiveness"] * 100, 1)}% | '
+            f'Latent effectiveness: {_num(wheel["latent_effectiveness"] * 100, 1)}% | '
+            f'Exhaust/supply dry-air mass ratio: {_num(wheel["exhaust_flow_ratio"], 4)}')
 
 
 def _purge_caption(wheel, units):
     volume_unit = "CFM" if units["system"] == "IP" else "m³/s"
-    return (f'Purge: {_num(wheel["purge_fraction"] * 100)}% of gross supply outlet airflow, '
-            f'{_num(wheel["purge_volume_flow"])} {volume_unit} actual at the supply outlet, '
-            f'or {_num(wheel["purge_dry_air_mass_flow"], 4)} {units["mass_flow"]}.')
+    return (f'Purge: {_num(wheel["purge_fraction"] * 100)}% of gross supply dry-air mass flow | '
+            f'{_num(wheel["purge_volume_flow"])} {volume_unit} actual at supply outlet | '
+            f'{_num(wheel["purge_dry_air_mass_flow"], 4)} {units["mass_flow"]}')
 
 
 def _purge_transfer_rows(wheel, units):
@@ -273,7 +299,7 @@ def render_report(result: dict) -> bytes:
     rows = [["Air state", f'Dry bulb\n{units["temperature"]}', f'Wet bulb\n{units["temperature"]}', f'Dew point\n{units["temperature"]}', "RH\n%", f'Humidity ratio\n{_humidity_unit(units)}', f'Enthalpy\n{units["enthalpy"]}']]
     for index, state in enumerate(result["states"]):
         rows.append([f'{index + 1}. {_plain(state["label"])}', _num(state["dry_bulb"]), _num(state["wet_bulb"]), _num(state["dew_point"]), _num(state["relative_humidity"], 1), _humidity_num(state["humidity_ratio"], units), _num(state["enthalpy"])])
-    story.extend([table(rows, [content_w * value for value in [.28,.10,.10,.10,.08,.17,.17]]), Spacer(1, 12), p("Humidity ratio and enthalpy are per unit mass of dry air. Enthalpy uses the PsychroLib SI reference in both unit systems.", small)])
+    story.extend([table(rows, [content_w * value for value in [.28,.10,.10,.10,.08,.17,.17]]), Spacer(1, 12), p("Humidity ratio and enthalpy basis: dry-air mass | Enthalpy reference: PsychroLib SI", small)])
     for segment in result.get("segments", []):
         if not segment.get("wheel"):
             continue
@@ -287,30 +313,33 @@ def render_report(result: dict) -> bytes:
                  f'Latent heat ({units["load"]})', f'Vapor transfer ({units["water_rate"]})'],
                 [_num(wheel[key]) for key in ("total_load", "sensible_load", "latent_load", "moisture_transfer_rate")]]
         story.extend([table(rows, [content_w / 4] * 4), Spacer(1, 10),
-                      p("Gross core transfers refer to the supply stream before purge. Core exhaust heat and vapor transfer are equal and opposite. Transferred vapor is not condensate.", small),
-                      p(wheel["basis"], small)])
+                      p("Transfer basis: supply, before purge | Core exhaust transfer: opposite sign | Water transfer: vapor", small),
+                      p("Sensible effectiveness basis: minimum inlet heat-capacity rate | Latent effectiveness basis: minimum dry-air mass flow", small),
+                      p("Excluded: condensation, frost, seal leakage, carryover/EATR, purge-angle performance, pressure loss, motor heat, speed-control effects", small)])
         if wheel.get("purge_fraction", 0) > 0:
             story.extend([PageBreak(), p(f'Wheel purge and delivered recovery: step {segment["to"]}', heading),
                           p(_purge_caption(wheel, units)),
                           table(_purge_transfer_rows(wheel, units), [content_w / 4] * 4), Spacer(1, 12),
-                          p(wheel["purge_basis"], small),
-                          p("Process load totals include gross wheel core transfer and the later process steps. Later steps use the reduced delivered dry-air mass flow.", small)])
-    story.extend([PageBreak(), p("Process loads and calculation basis", heading), cards, Spacer(1, 14)])
+                          p("Purge model: supply-to-exhaust diversion; adiabatic mixing; fixed effectiveness", small),
+                          p("Excluded: additional purge-sector exchange, EATR, seal leakage, purge-angle performance, pressure effects", small),
+                          p("Process load total: gross core + downstream | Downstream flow: delivered supply", small)])
     segments = result.get("segments", [])
+    section = "Process loads" if segments else "Mixing data" if result.get("mixing") else "Calculation conditions"
+    story.extend([PageBreak(), p(section, heading), cards, Spacer(1, 14)])
     if segments:
         rows = [["Process", f'Total\n{units["load"]}', f'Sensible\n{units["load"]}', f'Latent\n{units["load"]}', f'Condensate\n{units["water_rate"]}']]
         for segment in segments:
             rows.append([f'{segment["from"] + 1} to {segment["to"] + 1}', _num(segment["total_load"]), _num(segment["sensible_load"]), _num(segment["latent_load"]), _num(segment["condensate_rate"])])
-        story.extend([table(rows, [content_w * value for value in [.20,.20,.20,.20,.20]]), Spacer(1, 13)])
-    elif result.get("mixing"):
-        mix = result["mixing"]
-        story.append(p(f'Adiabatic mixture: stream A {_num(mix["fraction_a"] * 100, 1)}%, stream B {_num(mix["fraction_b"] * 100, 1)}%, on a dry-air mass basis. No sequential heating or cooling load is assigned.'))
+        story.extend([table(rows, [content_w * value for value in [.20,.20,.20,.20,.20]]), Spacer(1, 8),
+                      p("Heat sign: + added / - removed | Liquid condensate enthalpy: excluded", small),
+                      p("Sensible heat basis: inlet humidity ratio | Latent heat: total - sensible", small)])
     else:
-        story.append(p("A single air state has no process heat or moisture transfer."))
+        story.append(p("Process loads: not applicable", small))
     if len(segments) > 6:
-        story.extend([PageBreak(), p("Calculation basis and references", heading)])
-    story.extend(p(line, small) for line in _basis(result))
-    story.extend([Spacer(1, 8), p("References", ParagraphStyle("references", parent=small, fontName=bold))])
+        story.extend([PageBreak(), p("Calculation conditions", heading)])
+    story.extend([table(_condition_rows(result), [content_w * .35, content_w * .65]), Spacer(1, 8),
+                  p(f'Calculation ID: {result.get("calculation_id", "unavailable")}', small),
+                  p("References", ParagraphStyle("references", parent=small, fontName=bold))])
     story.extend(p(line, small) for line in _source_lines(result))
     doc.build(story, canvasmaker=StableCanvas)
     return output.getvalue()
@@ -325,7 +354,7 @@ def render_slides(result: dict) -> bytes:
     prs.slide_width, prs.slide_height = Inches(13.333333), Inches(7.5)
     props = prs.core_properties
     props.title = _clean(_plain(result["title"]))
-    props.subject = "Psychrometric process analysis"
+    props.subject = "Psychrometric calculation results"
     props.author = "BuildVision"
     props.last_modified_by = "BuildVision"
     props.created = props.modified = STAMP
@@ -344,7 +373,7 @@ def render_slides(result: dict) -> bytes:
             p.font.bold = bold; p.font.color.rgb = _rgb(color)
             p.space_after = Pt(5)
         return shape
-    def new_slide(title, eyebrow="PROCESS ANALYSIS"):
+    def new_slide(title, eyebrow="CALCULATION RESULTS"):
         slide = prs.slides.add_slide(prs.slide_layouts[6])
         slide.background.fill.solid(); slide.background.fill.fore_color.rgb = _rgb(WHITE)
         slide.shapes.add_picture(BytesIO(logo), Inches(.55), Inches(.36), width=Inches(1.7))
@@ -390,7 +419,7 @@ def render_slides(result: dict) -> bytes:
     text(slide, f'{_num(result["pressure"], 3)} {units["pressure"]} | {units["system"]}', 10.35, .18, 2.55, .28, 10, MUTED)
     slide.shapes.add_picture(BytesIO(plot_buffer.getvalue()), Inches((13.333333 - image_w) / 2),
                              Inches(.57), width=Inches(image_w), height=Inches(image_h))
-    text(slide, f'Enthalpy: {units["enthalpy"]} (PsychroLib SI reference). Wet bulb: {units["temperature"]}. Specific volume: {units["specific_volume"]}.', .40, 7.25, 11.9, .16, 8, MUTED)
+    text(slide, f'Enthalpy: {units["enthalpy"]} (PsychroLib SI) | Wet bulb: {units["temperature"]} | Specific volume: {units["specific_volume"]}', .40, 7.25, 11.9, .16, 8, MUTED)
     text(slide, "1", 12.6, 7.25, .3, .16, 8, MUTED)
     slide.notes_slide.notes_text_frame.text = "\n".join(_basis(result) + _source_lines(result))
     for diagram in _diagrams(result):
@@ -416,7 +445,7 @@ def render_slides(result: dict) -> bytes:
         for index, state in enumerate(states):
             rows.append([f'{offset + index + 1}. {_plain(state["label"])}', _num(state["dry_bulb"]), _num(state["wet_bulb"]), _num(state["relative_humidity"], 1), _humidity_num(state["humidity_ratio"], units), _num(state["enthalpy"])])
         add_table(slide, rows, [3.42, 1.35, 1.35, .9, 2.6, 2.6], height=min(3.9, .72 * len(rows)))
-        text(slide, f'Pressure: {_num(result["pressure"], 3)} {units["pressure"]}  |  Enthalpy: PsychroLib SI reference in both unit systems', .55, 6.35, 12.2, .45, 12, MUTED)
+        text(slide, f'Pressure: {_num(result["pressure"], 3)} {units["pressure"]} | Enthalpy reference: PsychroLib SI', .55, 6.35, 12.2, .45, 12, MUTED)
         slide.notes_slide.notes_text_frame.text = "\n".join(_basis(result) + _source_lines(result))
     segments = result.get("segments", [])
     for segment in segments:
@@ -427,9 +456,9 @@ def render_slides(result: dict) -> bytes:
         slide = new_slide(f'{name}: step {segment["to"]}', "WHEEL AIR STATES AND TRANSFERS")
         add_table(slide, _wheel_state_rows(result, segment), [4.1, 2.03, 2.03, 2.03, 2.03], y=2.05, height=3.9)
         text(slide, _wheel_settings(wheel), .55, 6.08, 12.22, .35, 12, MUTED)
-        text(slide, f'Gross core heat: {_num(wheel["total_load"])} {units["load"]} total; '
-                    f'{_num(wheel["sensible_load"])} sensible; {_num(wheel["latent_load"])} latent. '
-                    f'Vapor transfer: {_num(wheel["moisture_transfer_rate"])} {units["water_rate"]}.',
+        text(slide, f'Gross core heat ({units["load"]}): {_num(wheel["total_load"])} total | '
+                    f'{_num(wheel["sensible_load"])} sensible | {_num(wheel["latent_load"])} latent | '
+                    f'Vapor transfer: {_num(wheel["moisture_transfer_rate"])} {units["water_rate"]}',
              .55, 6.48, 12.22, .4, 12, NAVY)
         slide.notes_slide.notes_text_frame.text = "\n".join([
             wheel["basis"],
@@ -440,7 +469,7 @@ def render_slides(result: dict) -> bytes:
             slide = new_slide(f'Wheel purge and delivered recovery: step {segment["to"]}', "PURGE FLOW AND RECOVERY")
             add_table(slide, _purge_transfer_rows(wheel, units), [3.4, 2.94, 2.94, 2.94], height=2.9)
             text(slide, _purge_caption(wheel, units), .55, 5.2, 12.22, .65, 14, NAVY)
-            text(slide, "Manual supply-to-exhaust diversion after core exchange. Additional purge-sector exchange and leakage are not modeled.",
+            text(slide, "Purge model: supply-to-exhaust diversion | Additional purge exchange and leakage: excluded",
                  .55, 6.12, 12.22, .55, 13, MUTED)
             slide.notes_slide.notes_text_frame.text = "\n".join([
                 wheel["purge_basis"],
@@ -454,22 +483,14 @@ def render_slides(result: dict) -> bytes:
         for segment in chunk:
             rows.append([f'{segment["from"] + 1} to {segment["to"] + 1}', _num(segment["total_load"]), _num(segment["sensible_load"]), _num(segment["latent_load"]), _num(segment["condensate_rate"])])
         add_table(slide, rows, [2.22,2.5,2.5,2.5,2.5], height=min(3.8, .72 * len(rows)))
-        text(slide, "Positive heat is added to air. Negative heat is removed. Loads require dry-air mass flow.", .55, 6.35, 12.2, .5, 13, MUTED)
+        text(slide, "Heat sign: + added / - removed | Load basis: dry-air mass flow", .55, 6.35, 12.2, .5, 13, MUTED)
         slide.notes_slide.notes_text_frame.text = "\n".join(_basis(result) + _source_lines(result))
-    slide = new_slide("Calculation basis", "BASIS AND REFERENCES")
-    facts = _basis(result)
-    # This slide summarizes methodology; the complete basis also lives in notes.
-    lines = [f'{result["engine"]["name"]} {result["engine"]["version"]}',
-             f'{_num(result["pressure"], 3)} {units["pressure"]} | {result.get("pressure_basis", "specified pressure")}',
-             "Moist-air properties and energy balances use one common pressure.",
-             "Enthalpy retains the PsychroLib SI reference in SI and IP outputs.",
-             "Input states and equipment assumptions determine the process model."]
-    for index, line in enumerate(lines):
-        text(slide, f"0{index + 1}", .55, 2.15 + index * .7, .6, .35, 16, INDIGO, True)
-        text(slide, line, 1.4, 2.15 + index * .7, 10.9, .5, 18, NAVY)
-    text(slide, "SOURCE", .55, 6.0, 1.0, .25, 10, MUTED, True)
-    text(slide, _source_lines(result)[0], 1.4, 6.0, 10.9, .5, 12, MUTED)
-    slide.notes_slide.notes_text_frame.text = "\n".join(facts + _source_lines(result))
+    slide = new_slide("Calculation conditions", "CALCULATION DATA")
+    rows = _condition_rows(result)
+    add_table(slide, rows, [4.1, 8.12], height=.44 * len(rows))
+    if not segments:
+        text(slide, "Process loads: not applicable", .55, 6.35, 12.2, .45, 12, MUTED)
+    slide.notes_slide.notes_text_frame.text = "\n".join(_basis(result) + _source_lines(result))
     buffer = BytesIO(); prs.save(buffer)
     # ZIP serialization timestamps otherwise change even when calculation inputs do not.
     stable = BytesIO()

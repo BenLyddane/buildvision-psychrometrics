@@ -7,7 +7,7 @@
     atmosphere.classList.add('atmosphere-always-visible');
     atmosphere.open = true;
     // Keep the original element and controls so layout moves, validation,
-    // pressure/elevation conversion, undo, and saved setups retain their bindings.
+    // pressure/elevation conversion and undo retain their bindings.
     atmosphere.addEventListener('toggle', () => { if (!atmosphere.open) atmosphere.open = true; });
   }
   document.addEventListener('psychro:layout', mount);

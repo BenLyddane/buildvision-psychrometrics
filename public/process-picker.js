@@ -3,14 +3,14 @@
   'use strict';
   let initialized = false;
   const processes = [
-    {id: 'cooling', name: 'Cooling + Reheat', effect: 'Cool, Dry, Reheat', description: 'Remove heat and moisture, then warm the supply air.', image: 'cooling-coil'},
+    {id: 'cooling', name: 'Cooling + Reheat', effect: 'Cool, Dry, Hot Gas Reheat', description: 'Remove heat and moisture, then warm the supply air with a hot gas reheat (HGRH) coil.', image: 'cooling-coil'},
     {id: 'heating', name: 'Sensible Heating', effect: 'Add Heat', description: 'Raise air temperature without adding moisture.', image: 'heating-coil'},
     {id: 'dehumidification', name: 'Cooling + Dehumidification', effect: 'Remove Heat + Moisture', description: 'Cool the air and remove moisture at a cooling coil.', image: 'cooling-coil'},
     {id: 'evaporative', name: 'Evaporative Cooling', effect: 'Cool + Add Moisture', description: 'Evaporate water to cool the air and increase humidity.', image: 'evaporative-media'},
-    {id: 'mixing', name: 'Air Mixing', effect: 'Combine Two Air Streams', description: 'Blend outdoor and return air by dry-air mass flow.', image: 'air-mixing'},
+    {id: 'mixing', name: 'Air Mixing', effect: 'Two Inlets, One Mixed Outlet', description: 'Combine Stream A and Stream B. Set each inlet condition and airflow to find the mixed-air state.', image: 'air-mixing'},
     {id: 'humidification', name: 'Isothermal Humidification', effect: 'Add Moisture', description: 'Add moisture while holding the air temperature constant.', image: 'steam-humidifier'},
     {id: 'dry_wheel', name: 'Dry Sensible Wheel', effect: 'Recover Heat Only', description: 'Recover heat between air streams without transferring moisture.', image: 'recovery-wheel'},
-    {id: 'enthalpy_wheel', name: 'Enthalpy Wheel', effect: 'Recover Heat + Moisture', description: 'Exchange heat and moisture between supply and exhaust air.', image: 'recovery-wheel'},
+    {id: 'enthalpy_wheel', name: 'Enthalpy Wheel', effect: 'Recover Heat + Moisture', description: 'Exchange heat and moisture between supply and exhaust air.', image: 'enthalpy-wheel'},
     {id: 'custom', name: 'Custom Process', effect: 'Define Your Air States', description: 'Set each air state directly to build your own process.'},
   ];
 

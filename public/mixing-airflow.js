@@ -87,6 +87,7 @@
     let result;
     try { result = await response.json(); } catch { throw new Error('Unable to read the mixing calculation. Please try again.'); }
     if (!response.ok) {
+      if(window.PsychroValidation)throw window.PsychroValidation.fromResponse(result);
       const detail = result.detail || result.error || 'Unable to calculate these air streams.';
       throw new Error(Array.isArray(detail) ? detail.map(item => item.msg || String(item)).join(' ') : typeof detail === 'string' ? detail : JSON.stringify(detail));
     }
@@ -95,8 +96,10 @@
   async function prepareRequest(snapshot, signal) {
     if (!snapshot || snapshot.states.length < 2) throw new Error('Mixing needs two entering air states.');
     const config = flowConfig(snapshot);
-    nonnegative(config.valueA, 'Stream A airflow');
-    nonnegative(config.valueB, 'Stream B airflow');
+    for(const letter of ['A','B']){
+      try{nonnegative(config[`value${letter}`],`Stream ${letter} airflow`);}
+      catch(error){error.issues=[{path:['mixing_flow',letter],message:error.message}];throw error;}
+    }
     const streamA = stateInput(snapshot.states[0], 0), streamB = stateInput(snapshot.states[1], 1);
     const conditions = {units: snapshot.units, chart_options: snapshot.chartOptions};
     if (!['number','string'].includes(typeof snapshot.atmosphereValue) || String(snapshot.atmosphereValue).trim() === '' || !Number.isFinite(Number(snapshot.atmosphereValue))) throw new Error('Enter the pressure or elevation for mixing.');
@@ -104,9 +107,11 @@
     const response = await fetch('/api/calculate', {method: 'POST', headers: {'Content-Type': 'application/json'}, signal,
       body: JSON.stringify({...conditions, title: 'Mixing air streams', states: [streamA, streamB]})});
     const streams = await responseJson(response);
-    const balance = balanceFlows(streams.states[0], streams.states[1], config, snapshot.units);
+    let balance;
+    try{balance=balanceFlows(streams.states[0],streams.states[1],config,snapshot.units);}
+    catch(error){error.issues=['A','B'].map(letter=>({path:['mixing_flow',letter],message:error.message}));throw error;}
     const mass = balance.totalMass * (snapshot.units === 'IP' ? KG_S_TO_LB_MIN : 1);
-    if (balance.totalMass > 1_000_000) throw new Error('The total dry-air mass flow exceeds the calculation limit. Reduce the stream airflows.');
+    if (balance.totalMass > 1_000_000){const error=new Error('The total dry-air mass flow exceeds the calculation limit. Reduce the stream airflows.');error.issues=['A','B'].map(letter=>({path:['mixing_flow',letter],message:error.message}));throw error;}
     return {...conditions, title: 'Air mixing', stream_a: streamA, stream_b: streamB,
       fraction_a: balance.fractionA, dry_air_mass_flow: mass};
   }
@@ -114,8 +119,18 @@
     const status = host?.querySelector('.mixing-flow-status');
     if (status) { status.textContent = text; status.classList.toggle('is-error', error); }
   }
+  function setPending(pending) {
+    if (!summary) return;
+    summary.classList.toggle('is-pending', pending);
+    const status = summary.querySelector('.mixing-balance-status');
+    status.hidden = !pending;
+    status.textContent = pending ? 'Complete valid inputs to update the mixing balance.' : '';
+    if (pending) {
+      for (const letter of ['A', 'B']) host.querySelector(`[data-mixing-mass="${letter}"]`).textContent = 'Awaiting calculation';
+    }
+  }
   function scheduleRefresh() {
-    summary?.classList.add('is-pending');
+    setPending(true);
     setStatus('Updating mixed air…');
     clearTimeout(refreshTimer);
     refreshTimer = setTimeout(() => { if (isActive(api.getSnapshot())) api.refresh(); }, 250);
@@ -145,7 +160,7 @@
     const balanceButton=document.createElement('button');balanceButton.type='button';balanceButton.className='mixing-balance-shortcut';balanceButton.textContent='Mixing Balance';balanceButton.addEventListener('click',()=>window.PsychroWorkspace?.showPane('results'));host.append(balanceButton);
     summary = document.createElement('section');summary.className = 'mixing-balance-panel';summary.hidden = true;
     summary.setAttribute('aria-label', 'Mixed air and mixing balance');
-    summary.innerHTML = '<div class="mixing-balance-heading"><h3>Mixed Air</h3><span class="mixing-balance-total"></span></div><dl class="mixing-result-values"></dl><p class="mixing-leaving-flow"></p><details class="mixing-balance-details"><summary>Enthalpy & Moisture Balance</summary><div class="mixing-balance-content"></div></details>';
+    summary.innerHTML = '<div class="mixing-balance-heading"><h3>Mixed Air</h3><span class="mixing-balance-total"></span></div><p class="mixing-balance-status" role="status" hidden></p><dl class="mixing-result-values"></dl><p class="mixing-leaving-flow"></p><details class="mixing-balance-details"><summary>Enthalpy & Moisture Balance</summary><div class="mixing-balance-content"></div></details>';
     (document.getElementById('workspace-results-pane') || legacy).prepend(summary);
     host.addEventListener('input', event => {
       const letter = event.target.dataset.mixingValue;
@@ -195,6 +210,10 @@
       document.querySelectorAll('[data-mixing-readonly]').forEach(control=>{control.disabled=false;delete control.dataset.mixingReadonly;});
       return;
     }
+    if (!api.isFresh()) {
+      setPending(true);
+      if (!host.querySelector('.mixing-flow-status').classList.contains('is-error')) setStatus('Complete valid inputs to update mixed air.');
+    }
     const config=flowConfig(snapshot);
     if(Object.entries(config).some(([key,value])=>snapshot.extras?.mixingFlow?.[key]!==value))api.setExtra('mixingFlow',config);
     ['A','B'].forEach((letter,index)=>{
@@ -203,7 +222,8 @@
       try {nonnegative(config[`value${letter}`], `Stream ${letter} airflow`);value.setCustomValidity('');}
       catch(error) {value.setCustomValidity(error.message);}
       unit.value=config[`unit${letter}`];
-      host.querySelector(`[data-mixing-label="${letter}"]`).textContent=snapshot.states[index]?.label||`Stream ${letter}`;
+      const name=host.querySelector(`[data-mixing-label="${letter}"]`),label=snapshot.states[index]?.label||`Stream ${letter}`;
+      name.textContent=label;name.hidden=label===`Stream ${letter}`;
     });
     // The third state is the calculated mixture. Its values come from the balance.
     document.querySelectorAll('#state-inputs [data-card-index="2"] input,#state-inputs [data-card-index="2"] select,#state-inputs [data-card-index="2"] button').forEach(control=>{control.disabled=true;control.dataset.mixingReadonly='true';});
@@ -212,7 +232,7 @@
   function renderResult(result, snapshot) {
     renderInputs(snapshot);
     if(!isActive(snapshot)||result?.kind!=='mixing'||result.states.length<3)return;
-    summary.classList.remove('is-pending');
+    setPending(false);
     const [a,b,mixed]=result.states,system=result.units.system,ip=system==='IP',config=flowConfig(snapshot);
     const massTotalSI=result.dry_air_mass_flow/(ip?KG_S_TO_LB_MIN:1);
     if(!Number.isFinite(massTotalSI)||massTotalSI<=0){setStatus('Enter both stream airflows to see their contributions.');return;}
@@ -251,6 +271,6 @@
     document.addEventListener('psychro:result',event=>renderResult(event.detail.result,event.detail.snapshot||api.getSnapshot()));
     document.addEventListener('psychro:layout',()=>{createUI();const pane=document.getElementById('workspace-results-pane');if(summary&&pane&&summary.parentNode!==pane)pane.prepend(summary);});
   }
-  window.PsychroMixing={prepareRequest,open,isActive,reportError(error){if(error?.name!=='AbortError')setStatus(error?.message||String(error),true);}};
+  window.PsychroMixing={prepareRequest,open,isActive,reportError(error){if(error?.name!=='AbortError')setStatus('Check highlighted inputs.',true);}};
   if(window.PsychroApp)setup();else document.addEventListener('psychro:ready',setup,{once:true});
 })();

@@ -62,6 +62,9 @@ class SecurityHeadersMiddleware:
                 for name, value in SECURITY_HEADERS.items():
                     headers[name] = value
                 headers["Content-Security-Policy"] = content_security_policy(scope["path"])
+                # Chart URLs and exports encode user-supplied calculation inputs.
+                if scope["path"].startswith("/charts/") or scope["path"] == "/chart.html":
+                    headers["X-Robots-Tag"] = "noindex, nofollow, noarchive"
             await send(message)
 
         await self.app(scope, receive, secure_send)

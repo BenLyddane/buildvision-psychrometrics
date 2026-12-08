@@ -37,7 +37,8 @@
 .mixing-balance-table-scroll th,.mixing-balance-table-scroll td{padding:8px;border-bottom:1px solid #e2e8f0}
 .mixing-balance-table-scroll th{font-weight:500;color:#475569;background:#f8fafc}
 .mixing-balance-content .mixing-reference-note{font-size:11px;color:#64748b}
-.mixing-balance-panel.is-pending .mixing-result-values,.mixing-balance-panel.is-pending .mixing-balance-content{opacity:.5}
+.mixing-balance-status{font-size:12px;color:#64748b;line-height:1.5;margin:0}
+.mixing-balance-panel.is-pending .mixing-result-values,.mixing-balance-panel.is-pending .mixing-balance-total,.mixing-balance-panel.is-pending .mixing-leaving-flow,.mixing-balance-panel.is-pending .mixing-balance-details{display:none}
 .mixing-flow-editor button:focus-visible,.mixing-balance-details>summary:focus-visible,.mixing-balance-table-scroll:focus-visible{outline:2px solid #7383ff;outline-offset:3px}
 @media(max-width:900px){.mixing-result-values{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:600px){.mixing-flow-field input,.mixing-flow-field select{height:44px;font-size:16px}.mixing-stream-heading button{min-height:40px;padding:8px;font-size:12px}.mixing-flow-heading h4{font-size:14px}.mixing-stream-heading label{font-size:13px}#mixing-controls .mixing-flow-note,#mixing-controls .mixing-flow-status{font-size:12px}.mixing-result-values dd{font-size:18px}.mixing-balance-details>summary{padding:6px 0}.mixing-flow-field{grid-template-columns:minmax(0,1fr) 104px}}

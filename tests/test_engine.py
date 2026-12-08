@@ -222,6 +222,26 @@ def test_mixing_allows_full_bypass(fraction, index):
     assert result["mixing"]["fraction_a"] == fraction
 
 
+@pytest.mark.parametrize("temperature", [-80, 80])
+@pytest.mark.parametrize("fraction", [0, .1, .5, .9, 1])
+@pytest.mark.parametrize("units", ["SI", "IP"])
+def test_mixing_supported_temperature_endpoints_survives_roundoff(temperature, fraction, units):
+    display_temperature = temperature * 1.8 + 32 if units == "IP" else temperature
+    inlet = {"dry_bulb": display_temperature, "relative_humidity": 50}
+    result = mix_air({"units": units, "stream_a": inlet, "stream_b": inlet, "fraction_a": fraction})
+    mixed = result["states"][2]
+    assert mixed["dry_bulb"] == display_temperature
+    assert mixed["humidity_ratio"] == pytest.approx(result["states"][0]["humidity_ratio"], abs=1e-14)
+    assert mixed["enthalpy"] == pytest.approx(result["states"][0]["enthalpy"], abs=1e-10)
+
+
+@pytest.mark.parametrize("temperature", [-80.000001, 80.000001])
+def test_temperature_roundoff_tolerance_does_not_expand_supported_range(temperature):
+    with pytest.raises(ValueError, match="between -80 and 80"):
+        simulate_process({"initial": {"dry_bulb": 25, "relative_humidity": 50},
+                          "steps": [{"kind": "sensible", "target_dry_bulb": temperature}]})
+
+
 def test_humidification_uses_saturation_instead_of_an_arbitrary_moisture_cap():
     result = simulate_process({"initial": {"dry_bulb": 75, "relative_humidity": 10},
                                "steps": [{"kind": "humidification", "delta_humidity_ratio": .2}]})

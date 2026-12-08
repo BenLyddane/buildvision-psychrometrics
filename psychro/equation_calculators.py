@@ -441,7 +441,7 @@ def _evaporate(v):
 
 WHEEL_ASSUMPTIONS = [
     "Steady, adiabatic, noncondensing heat recovery at one pressure. A dry wheel transfers sensible heat only; an enthalpy wheel also transfers water vapor.",
-    "Supply and exhaust airflow are actual volumes at their own inlet states. Dry-air mass flow equals actual volume flow divided by that inlet specific volume; equal CFM need not mean equal dry-air mass flow.",
+    "Supply and return airflow are actual volumes at their own inlet states. Dry-air mass flow equals actual volume flow divided by that inlet specific volume; equal CFM need not mean equal dry-air mass flow.",
     "Sensible effectiveness uses the minimum entering heat-capacity rate, with cp = 1.006 + 1.86W kJ/(kg dry air·K). Moisture effectiveness uses the minimum dry-air mass flow. Enter effectiveness values consistent with these bases at the operating conditions.",
     "The sensible approach follows the cited effectiveness method. The moisture-transfer convention and exhaust h,W conservation equations are explicitly defined here; this is not the complete EnergyPlus heat-exchanger model or an AHRI-certified rating calculation.",
     "Core transfer conserves total enthalpy and water vapor exactly. Positive heat and moisture rates add to the supply stream. Moisture removed from the supply transfers to exhaust; it is not condensate.",
@@ -473,13 +473,13 @@ def _wheel_fields(latent=False):
     fields = [
         _temperature("entering_temperature", "Supply inlet dry bulb", 35),
         _rh("entering_rh", "Supply inlet relative humidity", 50),
-        _temperature("leaving_temperature", "Exhaust inlet dry bulb", 24),
-        _rh("leaving_rh", "Exhaust inlet relative humidity", 50),
+        _temperature("leaving_temperature", "Return air inlet dry bulb", 24),
+        _rh("leaving_rh", "Return air inlet relative humidity", 50),
         _pressure(),
         _input("supply_airflow", "Actual supply inlet airflow", "V̇s", "m³/s", 1, .000001, 1000000,
                "Actual volume at the supply inlet state, not standardized airflow."),
-        _input("exhaust_airflow", "Actual exhaust inlet airflow", "V̇e", "m³/s", 1, .000001, 1000000,
-               "Actual volume at the exhaust inlet state, not standardized airflow."),
+        _input("exhaust_airflow", "Actual return inlet airflow", "V̇e", "m³/s", 1, .000001, 1000000,
+               "Actual volume at the return air inlet state, not standardized airflow."),
         _input("sensible_effectiveness", "Sensible effectiveness", "εs", "fraction", .75, 0, 1),
     ]
     if latent:
@@ -519,8 +519,8 @@ def _wheel_calculation(v, wheel_type):
         *_wheel_outlet_rows(supply_out, "supply_outlet_", "Supply outlet"),
         *_wheel_outlet_rows(exhaust_out, "exhaust_outlet_", "Exhaust outlet"),
         _out("supply_dry_air_mass_flow", "Supply inlet dry-air mass flow", supply_mass, "kg/s"),
-        _out("exhaust_dry_air_mass_flow", "Exhaust inlet dry-air mass flow", exhaust_mass, "kg/s"),
-        _out("exhaust_flow_ratio", "Exhaust / supply dry-air mass-flow ratio", exhaust_mass / supply_mass, "fraction"),
+        _out("exhaust_dry_air_mass_flow", "Return air inlet dry-air mass flow", exhaust_mass, "kg/s"),
+        _out("exhaust_flow_ratio", "Return / supply inlet dry-air mass-flow ratio", exhaust_mass / supply_mass, "fraction"),
         _out("supply_outlet_airflow", "Delivered supply outlet airflow", wheel["supply_outlet_volume_flow"], "m³/s"),
         _out("exhaust_outlet_airflow", "Actual exhaust outlet airflow including purge", wheel["exhaust_outlet_volume_flow"], "m³/s"),
         _out("supply_outlet_dry_air_mass_flow", "Delivered supply dry-air mass flow", wheel["supply_outlet_dry_air_mass_flow"], "kg/s"),
@@ -754,7 +754,7 @@ for _id, _pair in {
 for _id in ("state-heat-loads", "actual-cfm-heat-loads", "adiabatic-air-mixing", "dry-wheel", "enthalpy-wheel"):
     _wheel = _id in {"dry-wheel", "enthalpy-wheel"}
     for _prefix, _label in (("entering", "Supply inlet" if _wheel else "Stream A" if _id == "adiabatic-air-mixing" else "Entering air"),
-                            ("leaving", "Exhaust inlet" if _wheel else "Stream B" if _id == "adiabatic-air-mixing" else "Leaving air")):
+                            ("leaving", "Return air inlet" if _wheel else "Stream B" if _id == "adiabatic-air-mixing" else "Leaving air")):
         _add_state_group(_id, _prefix, _label, ("dry_bulb", "relative_humidity"),
                          {"dry_bulb": _prefix + "_temperature", "relative_humidity": _prefix + "_rh"}, _prefix + "_")
 

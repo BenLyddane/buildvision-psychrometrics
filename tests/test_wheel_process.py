@@ -188,8 +188,8 @@ def test_wheel_exports_include_both_streams_all_properties_and_transfers(units):
     result = execute("process", ProcessRequest.model_validate(get_preset("enthalpy_wheel", units)["request"]))
     pdf = PdfReader(BytesIO(render_report(result)))
     text = "\n".join(page.extract_text() for page in pdf.pages)
-    for value in ["Enthalpy recovery wheel: step 1", "Exhaust inlet", "Exhaust leaving",
-                  "Moist-air density", "Specific volume", "Vapor transfer", "65.0%", "not condensate"]:
+    for value in ["Enthalpy recovery wheel: step 1", "Return air inlet", "Exhaust outlet",
+                  "Moist-air density", "Specific volume", "Vapor transfer", "65.0%", "Water transfer: vapor"]:
         assert value in text
     wheel_pages = [page.extract_text() for page in pdf.pages if "Enthalpy recovery wheel: step 1" in page.extract_text()]
     assert len(wheel_pages) == 1
@@ -197,7 +197,7 @@ def test_wheel_exports_include_both_streams_all_properties_and_transfers(units):
     slides = Presentation(BytesIO(render_slides(result)))
     table_text = "\n".join(cell.text for slide in slides.slides for shape in slide.shapes
                            if shape.has_table for row in shape.table.rows for cell in row.cells)
-    assert "Exhaust inlet" in table_text and "Exhaust leaving" in table_text
+    assert "Return air inlet" in table_text and "Exhaust outlet" in table_text
     assert "Moist-air density" in table_text
     notes = "\n".join(slide.notes_slide.notes_text_frame.text for slide in slides.slides)
     assert "equal and opposite" in notes

@@ -14,6 +14,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from psychro.charts import render_svg
 from psychro.climate import database_info, get_location, search_locations
 from psychro.engine import CalculationRequest, MixingRequest, ProcessRequest
+from psychro.input_errors import InputError
 from psychro.exports import render_report, render_slides
 from psychro.mcp_server import mcp
 from psychro.service import VERSION, decode_chart, execute, render_png
@@ -74,13 +75,25 @@ app.include_router(create_usage_delivery_router(
 
 @app.exception_handler(ValueError)
 async def invalid_value(request, exc):
-    return JSONResponse(status_code=422, content={"detail": str(exc)})
+    content = {"detail": str(exc)}
+    if isinstance(exc, InputError):
+        content["issues"] = exc.issues
+    return JSONResponse(status_code=422, content=content)
 
 
 @app.exception_handler(RequestValidationError)
 async def invalid_request(request, exc):
-    errors = [{"loc": list(error["loc"]), "msg": error["msg"], "type": error["type"]} for error in exc.errors()]
-    return JSONResponse(status_code=422, content={"detail": errors})
+    errors, issues = [], []
+    for error in exc.errors():
+        location = list(error["loc"])
+        errors.append({"loc": location, "msg": error["msg"], "type": error["type"]})
+        path = location[1:] if location and location[0] == "body" else location
+        cause = error.get("ctx", {}).get("error")
+        if isinstance(cause, InputError):
+            issues.extend(cause.prefixed(*path).issues)
+        else:
+            issues.append({"path": path, "message": error["msg"]})
+    return JSONResponse(status_code=422, content={"detail": errors, "issues": issues})
 
 
 def origin(request):
@@ -93,6 +106,16 @@ def origin(request):
 @app.get("/", include_in_schema=False)
 def homepage():
     return FileResponse(ROOT / "public" / "index.html")
+
+
+@app.get("/privacy", include_in_schema=False)
+def privacy_policy():
+    return FileResponse(ROOT / "public" / "privacy.html")
+
+
+@app.get("/terms", include_in_schema=False)
+def terms_conditions():
+    return FileResponse(ROOT / "public" / "terms.html")
 
 
 @app.get("/api/health")

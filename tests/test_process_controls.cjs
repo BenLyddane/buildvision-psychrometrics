@@ -37,6 +37,25 @@ test('system change converts all process temperatures and the independent initia
   assert.equal(result.dry_air_mass_flow, 200);
 });
 
+test('hot gas reheat equipment survives process edits and unit changes without being inferred for generic heat', () => {
+  const {equipmentForStep} = require('../public/process-workspace.js');
+  const draft = {...recipe, steps: [
+    {kind: 'cooling_coil', target_dry_bulb: 13, relative_humidity: 95, label: 'Coil leaving'},
+    {kind: 'sensible', target_dry_bulb: 23, heat_source: 'hot_gas_reheat', label: 'Renamed supply'},
+  ]};
+  const edited = buildPayload({...snapshot, preset: 'custom'}, draft);
+  assert.equal(edited.steps[1].heat_source, 'hot_gas_reheat');
+  assert.equal(edited.steps[1].label, 'Renamed supply');
+  assert.equal(equipmentForStep(edited.steps[1]).image, 'hot-gas-reheat-coil');
+  const converted = buildPayload({...snapshot, units: 'IP', atmosphereValue: '14.7'}, edited);
+  close(converted.steps[1].target_dry_bulb, 73.4);
+  assert.equal(converted.steps[1].heat_source, 'hot_gas_reheat');
+  assert.equal(equipmentForStep(converted.steps[1]).image, 'hot-gas-reheat-coil');
+  const generic = buildPayload(snapshot, recipe).steps[0];
+  assert.ok(!Object.hasOwn(generic, 'heat_source'));
+  assert.equal(equipmentForStep(generic).image, 'heating-coil');
+});
+
 test('independent target units preserve the same process request', () => {
   for (const unit of units.options('target_dry_bulb')) {
     const display = units.convert(30, 'target_dry_bulb', '°C', unit);
@@ -97,4 +116,78 @@ test('new step defaults stay within temperature boundaries in either system', ()
       }
     }
   }
+});
+
+test('cooling defaults remove moisture from the solved entering state in SI and IP', () => {
+  for (const system of ['SI', 'IP']) {
+    const state = {dry_bulb: units.convert(24, 'dry_bulb', '°C', units.nativeUnit('dry_bulb', system)),
+      dew_point: units.convert(12.946369520162639, 'dew_point', '°C', units.nativeUnit('dew_point', system)), relative_humidity: 50};
+    const step = defaultStep('cooling_coil', state.dry_bulb, system, state);
+    assert.ok(step.target_dry_bulb < state.dew_point);
+    assert.equal(step.relative_humidity, 95);
+    const unresolved = defaultStep('cooling_coil', state.dry_bulb, system, {relative_humidity: 30});
+    assert.equal(unresolved.relative_humidity, 30);
+    const cold = {dry_bulb: units.convert(-80, 'dry_bulb', '°C', units.nativeUnit('dry_bulb', system)),
+      dew_point: units.convert(-84.12649612996296, 'dew_point', '°C', units.nativeUnit('dew_point', system)), relative_humidity: 50};
+    const boundary = defaultStep('cooling_coil', cold.dry_bulb, system, cold);
+    close(boundary.target_dry_bulb, cold.dry_bulb);
+    assert.equal(boundary.relative_humidity, 50);
+  }
+});
+
+test('humidification defaults use available moisture capacity and require input at saturation', () => {
+  for (const system of ['SI', 'IP']) {
+    const t = units.convert(24, 'dry_bulb', '°C', units.nativeUnit('dry_bulb', system));
+    const nearlySaturated = {relative_humidity: 99.9, humidity_ratio: .018859816625412};
+    const step = defaultStep('humidification', t, system, nearlySaturated);
+    assert.ok(step.delta_humidity_ratio > 0);
+    assert.ok(nearlySaturated.humidity_ratio + step.delta_humidity_ratio < .018879268387412);
+    assert.equal(defaultStep('humidification', t, system, {relative_humidity: 50, humidity_ratio: .00929850517522}).delta_humidity_ratio, .001);
+    assert.equal(defaultStep('humidification', t, system, {relative_humidity: 100, humidity_ratio: .018879268387412}).delta_humidity_ratio, '');
+  }
+});
+
+test('sensible defaults never cool saturated entering air near the upper temperature limit', () => {
+  for (const system of ['SI', 'IP']) for (const t of [76, 80]) {
+    const temperature = units.convert(t, 'dry_bulb', '°C', units.nativeUnit('dry_bulb', system));
+    const step = defaultStep('sensible', temperature, system, {relative_humidity: 100, dew_point: temperature});
+    assert.ok(step.target_dry_bulb >= temperature);
+    close(units.convert(step.target_dry_bulb, 'dry_bulb', units.nativeUnit('dry_bulb', system), '°C'), 80);
+  }
+});
+
+test('evaporative defaults cannot cool below the supported temperature floor', () => {
+  assert.equal(defaultStep('evaporative', -80, 'SI').efficiency, 0);
+  assert.equal(defaultStep('evaporative', -112, 'IP').efficiency, 0);
+  assert.equal(defaultStep('evaporative', 24, 'SI').efficiency, .8);
+});
+
+test('local process validation identifies the exact invalid field before unit conversion', () => {
+  const cases = [
+    [{...recipe, initial: {dry_bulb: NaN, relative_humidity: 50}}, ['initial', 'dry_bulb']],
+    [{...recipe, initial: {dry_bulb: 25, relative_humidity: 101}}, ['initial', 'relative_humidity']],
+    [{...recipe, steps: [...recipe.steps, {kind: 'humidification', delta_humidity_ratio: 0}]}, ['steps', 1, 'delta_humidity_ratio']],
+    [{...recipe, steps: [{kind: 'cooling_coil', target_dry_bulb: '', relative_humidity: 95}]}, ['steps', 0, 'target_dry_bulb']],
+    [{...recipe, steps: [{kind: 'evaporative', efficiency: 1.1}]}, ['steps', 0, 'efficiency']],
+  ];
+  for (const [draft, path] of cases) assert.throws(() => buildPayload({...snapshot, units: 'IP'}, draft), error => {
+    assert.deepEqual(error.issues.map(issue => issue.path), [path]);
+    assert.equal(error.issues[0].message, error.message);
+    return true;
+  });
+});
+
+test('wheel validation points to exclusive bounds, stream properties, and conflicting controls', () => {
+  const {validateWheelStep} = require('../public/process-controls.js');
+  const wheel = defaultStep('wheel', 35, 'SI');
+  const cases = [
+    [{...wheel, purge_fraction: 1}, [['steps', 2, 'purge_fraction']]],
+    [{...wheel, exhaust: {dry_bulb: 24, relative_humidity: ''}}, [['steps', 2, 'exhaust', 'relative_humidity']]],
+    [{...wheel, exhaust: {dew_point: 10, humidity_ratio: .008}}, [['steps', 2, 'exhaust', 'dew_point'], ['steps', 2, 'exhaust', 'humidity_ratio']]],
+    [{...wheel, exhaust_volume_flow: 1}, [['steps', 2, 'exhaust_volume_flow'], ['steps', 2, 'exhaust_flow_ratio']]],
+  ];
+  for (const [step, paths] of cases) assert.throws(() => validateWheelStep(step, 'SI', 2), error => {
+    assert.deepEqual(error.issues.map(issue => issue.path), paths);
+    return true;
+  });
 });

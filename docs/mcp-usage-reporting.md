@@ -64,6 +64,8 @@ Week-over-week percentages are supplied only for two fully covered, completed we
 
 `vercel.json` schedules `GET /api/internal/mcp-usage-report/send` at `0 13,14,15 * * 1` UTC. The handler accepts production runs only on New York Mondays at or after 9 a.m. The first eligible slot is 9 a.m. in either standard or daylight time; later Monday slots provide retries. The endpoint authenticates `CRON_SECRET`, not the read-only report secret. If storage is unavailable, the sender fails without fabricating an email containing zero activity.
 
+Weeks entirely before collection began are skipped before creating an outbox entry or sending email. An unknown collection start returns an unavailable status for investigation. Covered weeks with zero tool calls still produce a report, including partially covered weeks with the collection period clearly explained.
+
 `psychro/usage_delivery.py` generates the aggregate email, then uses the single durable outbox in `UpstashUsageRecorder`:
 
 1. `prepare_delivery(week_start, owner, payload, now=...)` atomically persists the first complete Resend payload and the first-attempt time, then leases the send for five minutes. Only a `claimed` response permits sending. Other responses are `busy`, `sent`, or `reconcile`.

@@ -73,8 +73,17 @@ def test_twelve_long_labels_survive_pdf_and_slide_pagination():
 def test_no_heat_load_is_invented_for_single_state_or_mixing():
     state = execute('states',CalculationRequest(states=[{'label':'Room','dry_bulb':24,'relative_humidity':50}]))
     report = '\n'.join(page.extract_text() for page in PdfReader(BytesIO(render_report(state))).pages)
-    assert 'A single air state has no process heat or moisture transfer' in report
+    assert 'Process loads: not applicable' in report
     mixture = execute('mixing',MixingRequest(stream_a={'dry_bulb':35,'relative_humidity':40},stream_b={'dry_bulb':24,'relative_humidity':50},fraction_a=.3))
     text = '\n'.join(page.extract_text() for page in PdfReader(BytesIO(render_report(mixture))).pages)
-    assert 'No sequential heating or cooling load is assigned' in text
+    assert 'Process loads: not applicable' in text
     assert '30.0%' in text and '70.0%' in text
+    for result in (state, mixture):
+        deck = Presentation(BytesIO(render_slides(result)))
+        slide_text = '\n'.join(shape.text for slide in deck.slides for shape in slide.shapes if shape.has_text_frame)
+        assert 'Process loads: not applicable' in slide_text
+        conditions = deck.slides[-1]
+        values = '\n'.join(cell.text for shape in conditions.shapes if shape.has_table for row in shape.table.rows for cell in row.cells)
+        assert 'Not supplied' in values
+        if result is mixture:
+            assert '30.0% / 70.0%' in values

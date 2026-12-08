@@ -12,15 +12,14 @@ Root owns public/app.js, public/index.html and global integration. Feature agent
 - setPair(index,firstProperty,property): changes both known properties using current calculated values, preserves state. Returns false if no fresh solution or invalid pair.
 - duplicateState(index): clone current input, select clone, change to custom process and calculate.
 - removeState(index): remove state, never last, undoable.
-- applySnapshot(snapshot,{label='Restore setup',record=true}={}): validate and restore inputs/options, recalculate. No need to persist result.
-- startNew(): undoable fresh point calculation retaining current units.
+- applySnapshot(snapshot,{label='Restore calculation',record=true}={}): validate and restore inputs/options for session undo and redo, then recalculate.
 - setMassFlow(value): value in current UI mass units, no undo event for internal derived-flow updates, recalculates preserving preset/active recipe. Avoid loops by checking equality.
 - execute(endpoint,payload,{label='Create process'}={}): async call existing /api/simulate, /api/mix, /api/calculate, with supplied full payload. Records beforechange and replaces workspace with result's inputs/states, sets process mode. Returns result. Errors throw, stale earlier request ignored. Current state may include two arbitrary properties. Prefer canonical {dry_bulb,humidity_ratio} from fresh result.
 - selectLocation(id): apply design condition via existing flow. Returns Promise.
 - notify(text): toast visible in fullscreen.
 - refresh(): recalculate.
 - checkpoint(label): dispatch beforechange current snapshot before DOM changes (undo integration).
-- getExtras(), setExtra(key,value): JSON feature state included as snapshot.extras for draft/history. setExtra emits change (no beforechange).
+- getExtras(), setExtra(key,value): JSON feature state included as snapshot.extras for session history. setExtra emits change (no beforechange). No browser persistence.
 - convertProperty(value, property, fromSystem,toSystem)
 - on(name,callback): subscribe events below, return unsubscribe.
 

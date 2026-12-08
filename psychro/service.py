@@ -5,6 +5,7 @@ import binascii
 import hashlib
 import json
 import math
+import zlib
 from pathlib import Path
 from typing import Literal
 from xml.etree import ElementTree
@@ -24,6 +25,8 @@ from psychro.engine import (
 )
 
 VERSION = "1.0.0"
+MAX_CHART_TOKEN_LENGTH = 16000
+MAX_CHART_PAYLOAD_BYTES = 65536
 FONT = Path(__file__).resolve().parent.parent / "data" / "fonts" / "Inter.ttf"
 Mode = Literal["states", "process", "mixing"]
 MODELS = {"states": CalculationRequest, "process": ProcessRequest, "mixing": MixingRequest}
@@ -42,19 +45,35 @@ def canonical_json(value: dict) -> str:
 
 
 def encode_chart(mode: Mode, inputs: BaseModel) -> tuple[str, str]:
-    payload = canonical_json({"version": VERSION, "mode": mode, "inputs": inputs.model_dump(exclude_none=True)})
-    token = base64.urlsafe_b64encode(payload.encode()).decode().rstrip("=")
-    return token, hashlib.sha256(payload.encode()).hexdigest()
+    payload = canonical_json({"version": VERSION, "mode": mode, "inputs": inputs.model_dump(exclude_none=True)}).encode()
+    token = base64.urlsafe_b64encode(payload).decode().rstrip("=")
+    # Long, valid Unicode labels can exceed the URL ceiling after JSON escaping
+    # and base64 encoding. Compress only oversized links so existing links and
+    # calculation identities remain stable.
+    if len(token) > MAX_CHART_TOKEN_LENGTH:
+        token = "z." + base64.urlsafe_b64encode(zlib.compress(payload)).decode().rstrip("=")
+    if len(token) > MAX_CHART_TOKEN_LENGTH or len(payload) > MAX_CHART_PAYLOAD_BYTES:
+        raise ValueError("Chart URL exceeds the supported size.")
+    return token, hashlib.sha256(payload).hexdigest()
 
 
 def decode_chart(token: str) -> tuple[Mode, BaseModel]:
-    if len(token) > 16000:
+    if len(token) > MAX_CHART_TOKEN_LENGTH:
         raise ValueError("Chart URL exceeds the supported size.")
     try:
+        compressed = token.startswith("z.")
+        if compressed:
+            token = token[2:]
         payload = base64.b64decode(token + "=" * (-len(token) % 4), altchars=b"-_", validate=True)
+        if compressed:
+            decoder = zlib.decompressobj()
+            payload = decoder.decompress(payload, MAX_CHART_PAYLOAD_BYTES + 1)
+            if (len(payload) > MAX_CHART_PAYLOAD_BYTES or not decoder.eof
+                    or decoder.unused_data or decoder.unconsumed_tail):
+                raise ValueError("Invalid compressed chart payload.")
         envelope = ChartEnvelope.model_validate_json(payload)
         return envelope.mode, MODELS[envelope.mode].model_validate(envelope.inputs)
-    except (ValueError, binascii.Error) as exc:
+    except (ValueError, binascii.Error, zlib.error) as exc:
         raise ValueError("Invalid chart URL. Generate a new chart from the calculation tools.") from exc
 
 

@@ -278,7 +278,13 @@ def export_tool(
     chart_options: ChartOptions | None = None,
     visual: Literal["chart", "process"] = "chart",
 ) -> CallToolResult:
-    """Export a calculation as a branded SVG, PNG, PDF report, PowerPoint slides, full JSON, or interactive chart link.
+    """Export calculation charts, result tables, diagrams or JSON data.
+
+    SVG/PNG: psychrometric chart, or equipment diagrams with visual='process'.
+    PDF: chart, process diagrams, state/load tables, calculation conditions and references.
+    PPTX: chart, process diagrams and editable state/load/conditions tables; references in slide notes.
+    JSON: complete calculation results, inputs, units, metadata and chart data.
+    Interactive: link to the chart and results.
 
     mode='states': request uses calculate_process's CalculationRequest (states contains 1-12 points).
     mode='process': request uses simulate_process's ProcessRequest (initial plus steps).

@@ -46,11 +46,25 @@ Use case: product-mockup. Asset type: small equipment thumbnail for a profession
 
 Asset: public/assets/processes/recovery-wheel.webp
 
+Used for the Dry Sensible Wheel picker card and the generic wheel workspace illustration.
+
 Original: /Users/benjaminlyddane/.codex/generated_images/01a25303-6b92-7fd2-b7fd-c737efa7a354/exec-360f2a67-ce9a-4151-90e7-fa5f7bd3fc31.png
 
 Prompt:
 
 Use case: product-mockup. Asset type: small equipment thumbnail for a professional HVAC process chooser. Photorealistic studio product illustration of generic unbranded HVAC equipment, three-quarter view, crisp realistic metal and material details, soft shadow, pale neutral white background. Center the entire single assembly with comfortable margin, landscape 3:2 composition. No text, no logos, no arrows, no diagrams, no people, no room, no building. Subject: A rotary energy recovery wheel assembly: large circular dense corrugated aluminum honeycomb rotor held in a square galvanized metal frame, small belt drive motor at side and visible perimeter drive belt. Front three-quarter view, complete circular face visible, central divider across two semicircular airstream regions. No spiral turbine blades or fans.
+
+## enthalpy-wheel
+
+Asset: public/assets/processes/enthalpy-wheel.webp
+
+Used for the Enthalpy Wheel picker card and its selected-process preview. Generated with the built-in image_gen tool on 2026-12-07 and optimized to 640 × 427 WebP. The golden segmented rotor distinguishes this illustration from the silver dry sensible wheel.
+
+Original: /Users/benjaminlyddane/.codex/generated_images/01a2533c-0e44-7132-924c-faa772e311d5/exec-a2539bbb-62c1-457c-940c-61df137695b7.png
+
+Prompt:
+
+Use case: product-mockup. Asset type: small equipment thumbnail for a professional HVAC process chooser. Create one photorealistic studio product illustration of an unbranded enthalpy energy recovery wheel. Landscape 3:2 composition, pale neutral white background, soft grounding shadow, complete assembly centered with comfortable margin, realistic crisp metal details. Subject: a rotary total energy recovery wheel with an unmistakably warm gold/ochre desiccant-coated corrugated honeycomb rotor face, divided into eight clear wedge-shaped removable media segments by thin radial metal spokes. Enclose the large circular rotor in a square galvanized steel support frame. Small perimeter belt drive and motor at the lower left, thin horizontal seal/divider across the middle separates two semicircular airstream regions. Show the whole circular face from a front three-quarter view with the left side depth of the frame visible. The golden honeycomb media should occupy most of the rotor face and remain obvious at thumbnail size. This thumbnail will sit beside a silver bare-aluminum dry sensible wheel, so make the golden segmented media and opposite camera angle visually distinct, while retaining a clean industrial equipment catalog style. No text, no labels, no logos, no arrows, no people, no diagrams, no room, no building, no visible water, no steam, no turbine or fan blades. Only one wheel assembly.
 
 ## air-mixing
 

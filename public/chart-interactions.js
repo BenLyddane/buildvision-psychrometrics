@@ -287,8 +287,8 @@
       stateTabs.querySelectorAll('button').forEach((button,i)=>button.setAttribute('aria-pressed',String(i===index)));
       if(!state){stateValues.replaceChildren();return;}
       const units=result.units || {}, ip=units.system==='IP';
-      const values=[['Dry bulb',state.dry_bulb,units.temperature,1],['Wet bulb',state.wet_bulb,units.temperature,1],['Relative humidity',state.relative_humidity,'%',1],['Dew point',state.dew_point,units.temperature,1],['Humidity ratio',state.humidity_ratio*(ip?7000:1000),ip?'gr/lb':'g/kg',2],['Enthalpy',state.enthalpy,ip?'Btu/lb':'kJ/kg',2]];
-      stateValues.innerHTML=values.map(([label,value,unit,digits])=>`<div><dt>${escape(label)}</dt><dd>${number(value,digits)} <span>${escape(unit)}</span></dd></div>`).join('');
+      const values=[['dry_bulb','Dry bulb',state.dry_bulb,units.temperature,1],['wet_bulb','Wet bulb',state.wet_bulb,units.temperature,1],['relative_humidity','Relative humidity',state.relative_humidity,'%',1],['dew_point','Dew point',state.dew_point,units.temperature,1],['humidity_ratio','Humidity ratio',state.humidity_ratio*(ip?7000:1000),ip?'gr/lb':'g/kg',2],['enthalpy','Enthalpy',state.enthalpy,ip?'Btu/lb':'kJ/kg',2]];
+      stateValues.innerHTML=values.map(([key,label,value,unit,digits])=>`<div><dt data-property-info="${key}">${escape(label)}</dt><dd>${number(value,digits)} <span>${escape(unit)}</span></dd></div>`).join('');
     }
     const format = (label, value) => `<div class="tooltip-row"><span>${escape(label)}</span><span>${escape(value)}</span></div>`;
     function tooltipContent(index) {

@@ -146,7 +146,7 @@
     resultsButton.addEventListener('click', () => showPane(visiblePane === 'chart' ? 'results' : 'chart'));
     editButton.addEventListener('click', () => showEditor());
 
-    // Compute available height from the actual header, including saved-setup tools.
+    // Compute available height from the actual workspace header.
     let frame = 0;
     function updateAvailableHeight() {
       cancelAnimationFrame(frame);

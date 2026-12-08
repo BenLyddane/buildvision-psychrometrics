@@ -147,7 +147,7 @@ test('wheel actions reject missing, nonnumeric and out-of-range control values',
   for (const exhaust of [undefined, {}, {dry_bulb: 24}, {dry_bulb: 24, relative_humidity: 50, enthalpy: 48}, {dew_point: 13, humidity_ratio: .009}, {bogus: 24, relative_humidity: 50}]) {
     assert.throws(() => buildRequest('enthalpy_wheel', {...values, exhaust}, ctx), /two independent/);
   }
-  for (const bad of ['', ' ', null, true, NaN, Infinity]) assert.throws(() => buildRequest('enthalpy_wheel', {...values, exhaust: {dry_bulb: bad, relative_humidity: 50}}, ctx), /Enter a valid exhaust/);
+  for (const bad of ['', ' ', null, true, NaN, Infinity]) assert.throws(() => buildRequest('enthalpy_wheel', {...values, exhaust: {dry_bulb: bad, relative_humidity: 50}}, ctx), /Enter a valid return air/);
   assert.throws(() => convertField(24, 'exhaust_dry_bulb', 'kg/kg', '°C'), /compatible units/);
   assert.throws(() => convertField('oops', 'exhaust_dry_bulb', '°F', '°C'), /finite numeric/);
   assert.throws(() => convertField(50, 'exhaust_bogus', '%', 'fraction'), /supported process input/);

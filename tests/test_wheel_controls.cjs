@@ -91,7 +91,7 @@ test('invalid and missing wheel values fail before an API call', () => {
   for (const bad of [0, -1, .000000999999, 1000001]) assert.throws(() => validateWheelStep({...step, exhaust_flow_ratio: bad}), /outside the supported range/);
   for (const bound of [.000001, 1000000]) assert.equal(validateWheelStep({...step, exhaust_flow_ratio: bound}).exhaust_flow_ratio, bound);
   assert.throws(() => validateWheelStep({...step, wheel_type: 'unknown'}), /choose a dry or enthalpy/);
-  assert.throws(() => validateWheelStep({...step, exhaust: null}), /enter the exhaust air/);
+  assert.throws(() => validateWheelStep({...step, exhaust: null}), /enter the return air inlet/);
   assert.throws(() => validateWheelStep({...step, exhaust: {dry_bulb: 24}}), /two known properties/);
   assert.throws(() => validateWheelStep({...step, exhaust: {dew_point: 12, humidity_ratio: .01}}), /same moisture content/);
   for (const exhaust of [{dry_bulb: 81, relative_humidity: 50}, {dry_bulb: 24, relative_humidity: 101}, {dry_bulb: 24, density: 0}, {dry_bulb: 24, humidity_ratio: -1}]) {
@@ -107,7 +107,7 @@ test('exhaust property changes reuse the computed state only when supplied, and 
   assert.equal(original.dry_bulb, 24);
   assert.deepEqual(replaceExhaustProperty(original, 'dry_bulb', 'wet_bulb'), {label: 'Exhaust', relative_humidity: 50, wet_bulb: ''});
   assert.throws(() => replaceExhaustProperty(original, 'dry_bulb', 'relative_humidity'), /two different/);
-  assert.throws(() => replaceExhaustProperty(original, 'dry_bulb', '__proto__'), /supported exhaust property/);
+  assert.throws(() => replaceExhaustProperty(original, 'dry_bulb', '__proto__'), /supported return air property/);
 });
 
 function actualFlowStep(value = .75, system = 'SI') {
@@ -203,7 +203,7 @@ test('pressure, supply and exhaust air edits retain actual exhaust volume in reb
     assert.equal(payload.pressure, atmosphereValue);
     assert.equal(payload.dry_air_mass_flow, massFlow);
     assert.equal(payload.initial.dry_bulb, 38);
-    assert.deepEqual(payload.steps[0].exhaust, {label: 'Exhaust entering', dry_bulb: 28, relative_humidity: 40});
+    assert.deepEqual(payload.steps[0].exhaust, {label: 'Return air inlet', dry_bulb: 28, relative_humidity: 40});
   }
 });
 

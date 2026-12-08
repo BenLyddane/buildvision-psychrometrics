@@ -19,6 +19,7 @@
 .chart-workspace .chart-zoom-tools .icon{width:16px;height:16px}
 .chart-workspace .chart-zoom-tools span{font-family:var(--mono,monospace);font-size:11px;color:#475569;min-width:48px;padding:0 4px;text-align:center}
 .chart-layers-menu,.chart-workspace .export-menu{position:relative;z-index:15}
+.chart-workspace .export-menu[open]{z-index:25}
 .chart-layers-menu>summary::-webkit-details-marker,.chart-workspace .export-menu>summary::-webkit-details-marker{display:none}
 .chart-layer-count{display:inline-flex;align-items:center;justify-content:center;min-width:19px;min-height:19px;border-radius:4px;background:#e9eeff;color:#3f31de;font-size:10px}
 .chart-layer-options{position:absolute;right:0;top:calc(100% + 7px);width:240px;max-width:calc(100vw - 32px);padding:10px;background:#fff;border:1px solid #e2e8f0;border-radius:8px;box-shadow:0 8px 24px #1e1a4d18;max-height:min(440px,65dvh);overflow:auto}
@@ -31,6 +32,9 @@
 .chart-workspace .export-options{z-index:20;max-width:calc(100vw - 32px);max-height:65dvh;overflow:auto}
 .chart-workspace .export-options a{display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;padding:10px;border-radius:4px;text-decoration:none;font-size:12px;color:#475569}
 .chart-workspace .export-options a:hover{background:#f5f3ff;color:#3f31de}
+.chart-workspace .export-options .export-copy{display:block;min-width:0;color:inherit;font-size:inherit;line-height:1.4}
+.chart-workspace .export-copy small{display:block;margin-top:3px;color:#64748b;font-size:10px;font-weight:400;line-height:1.4}
+.chart-workspace .export-options .export-format{flex:none;color:#64748b;font-size:10px}
 .chart-workspace .chart-view{padding:0;min-height:0;overflow:visible;display:block}
 .chart-workspace .chart-interactive{min-height:0;display:flex;flex-direction:column}
 .chart-workspace .chart-stage{min-height:0;padding:8px;aspect-ratio:var(--chart-aspect,1440/1000);max-height:620px;overflow:hidden;background:#fff}
@@ -74,7 +78,7 @@
 .chart-workspace.is-fullscreen .chart-help[open]{max-height:30dvh;overflow:auto}
 .chart-workspace.is-fullscreen .chart-layer-options{max-height:calc(100dvh - 160px)}
 @media(max-width:1100px){.chart-state-values{grid-template-columns:repeat(3,minmax(0,1fr));gap:12px 16px}.chart-workspace .chart-control-label{display:none}.chart-workspace .chart-heading{padding:16px;gap:10px}.chart-workspace .calculation-status{width:100%;margin:0}.chart-workspace .chart-toolbar{padding:10px 16px}.chart-workspace.is-fullscreen .chart-state-values{grid-template-columns:repeat(6,minmax(0,1fr))}.chart-workspace.is-fullscreen .calculation-status{width:auto}}
-@media(max-width:600px){.chart-workspace .chart-heading{align-items:flex-start}.chart-workspace .chart-actions{gap:6px}.chart-workspace .calculation-status{display:inline-flex;width:auto;font-size:10px}.chart-workspace .chart-heading h3{font-size:14px}.chart-workspace .chart-heading{padding:14px}.chart-workspace .chart-toolbar{padding:8px 12px}.chart-control-button,.chart-layers-menu>summary,.chart-workspace .export-menu>summary{min-height:40px;padding:8px 10px;font-size:11px}.chart-workspace .chart-view-controls{gap:6px}.chart-workspace .chart-zoom-tools button{width:40px;height:38px}.chart-workspace .chart-zoom-tools span{min-width:42px}.chart-state-inspector{padding:10px 14px 12px}.chart-state-values dd{font-size:14px}.chart-workspace.is-fullscreen .chart-state-values{grid-template-columns:repeat(3,minmax(0,1fr))}.chart-workspace .chart-stage{padding:0;min-height:210px}.chart-workspace .chart-help{padding:8px 14px}.chart-workspace .chart-interaction-hint{padding:0 14px 10px}.chart-workspace.is-fullscreen .chart-stage{padding:4px}.chart-workspace.is-fullscreen .chart-stage svg{inset:4px;width:calc(100% - 8px);height:calc(100% - 8px)}.chart-workspace .chart-state-chip{min-height:40px}.chart-workspace .export-options{right:auto;left:0}}
+@media(max-width:600px){.chart-workspace .chart-heading{align-items:flex-start}.chart-workspace .chart-actions{gap:6px}.chart-workspace .calculation-status{display:inline-flex;width:auto;font-size:10px}.chart-workspace .chart-heading h3{font-size:14px}.chart-workspace .chart-heading{padding:14px}.chart-workspace .chart-toolbar{padding:8px 12px}.chart-control-button,.chart-layers-menu>summary,.chart-workspace .export-menu>summary{min-height:40px;padding:8px 10px;font-size:11px}.chart-workspace .chart-view-controls{gap:6px}.chart-workspace .chart-zoom-tools button{width:40px;height:38px}.chart-workspace .chart-zoom-tools span{min-width:42px}.chart-state-inspector{padding:10px 14px 12px}.chart-state-values dd{font-size:14px}.chart-workspace.is-fullscreen .chart-state-values{grid-template-columns:repeat(3,minmax(0,1fr))}.chart-workspace .chart-stage{padding:0;min-height:210px}.chart-workspace .chart-help{padding:8px 14px}.chart-workspace .chart-interaction-hint{padding:0 14px 10px}.chart-workspace.is-fullscreen .chart-stage{padding:4px}.chart-workspace.is-fullscreen .chart-stage svg{inset:4px;width:calc(100% - 8px);height:calc(100% - 8px)}.chart-workspace .chart-state-chip{min-height:40px}.chart-workspace .export-options{right:0;left:auto}}
 @media(max-height:550px) and (min-width:601px){.chart-workspace.is-fullscreen .chart-heading{padding:8px 16px}.chart-workspace.is-fullscreen .chart-toolbar{padding:6px 16px}.chart-workspace.is-fullscreen .chart-state-inspector{padding:6px 16px}.chart-workspace.is-fullscreen .chart-state-tabs{margin-bottom:5px}.chart-workspace.is-fullscreen .chart-interaction-hint{display:none}.chart-workspace.is-fullscreen .chart-help{padding:4px 16px}}
 
 /* Keep chart menus and readings inside narrow viewports. */
@@ -113,7 +117,7 @@
   .chart-workspace .chart-view-controls{gap:0}
   .chart-layers-menu{margin-left:auto}
   .chart-workspace .export-menu{position:static}
-  .chart-workspace .export-options{left:0;right:auto;width:248px;max-width:calc(100vw - 64px)}
+  .chart-workspace .export-options{left:auto;right:0;width:248px;max-width:calc(100vw - 64px)}
   .chart-layer-options{max-width:calc(100vw - 64px)}
   .chart-workspace .chart-stage{min-height:200px}
   .chart-state-values{gap:14px 10px}

@@ -99,6 +99,7 @@
   .has-mobile-workspace .studio-tools{margin-left:0;flex:0 0 auto}
   .has-mobile-workspace .unit-toggle{height:38px;padding:2px}
   .has-mobile-workspace .unit-toggle button{min-height:32px;padding:4px 5px;font-size:9px}
-  body.has-editable-workspace:has(.has-mobile-workspace){overflow:hidden}
-  body.has-editable-workspace:has(.has-mobile-workspace)>.utility-footer{display:none}
+  body.has-editable-workspace:has(.has-mobile-workspace){overflow-x:hidden;overflow-y:auto}
+  body.has-editable-workspace:has(.has-mobile-workspace)>.utility-footer{display:grid;grid-template-columns:repeat(2,max-content);gap:0 20px;color:#64748b}
+  body.has-editable-workspace:has(.has-mobile-workspace)>.utility-footer>span{display:none}
 }

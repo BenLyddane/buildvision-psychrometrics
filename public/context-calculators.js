@@ -157,6 +157,7 @@
     }
     function compare(){
       if(!pairIsReady())return;
+      openRequest++;
       const {result,first,second}=selectedStates(),ip=result.units.system==='IP';
       const fields=[['Dry bulb','dry_bulb',ip?'°F':'°C',1],['Wet bulb','wet_bulb',ip?'°F':'°C',1],['Relative humidity','relative_humidity','%',1],['Dew point','dew_point',ip?'°F':'°C',1],['Humidity ratio','humidity_ratio',ip?'gr/lb':'g/kg',ip?7000:1000],['Enthalpy','enthalpy',ip?'Btu/lb':'kJ/kg',1],['Specific volume','specific_volume',ip?'ft³/lb':'m³/kg',1]];
       comparison.innerHTML=`<div class="context-comparison-table"><table><thead><tr><th>Property</th><th>${escape(first.label)}</th><th>${escape(second.label)}</th><th>Change</th></tr></thead><tbody>${fields.map(([label,key,unit,factor])=>{const delta=(second[key]-first[key])*factor;return`<tr><th>${label}<small>${unit}</small></th><td>${number(first[key]*factor)}</td><td>${number(second[key]*factor)}</td><td>${delta>0?'+':''}${number(delta)}</td></tr>`;}).join('')}</tbody></table></div><p>Change is the second state minus the first. Enthalpy uses the common SI reference in both unit systems.</p>`;

@@ -99,7 +99,7 @@ def test_custom_state_sequence_is_not_mislabeled_as_a_coil():
     result = calculate_process({"states": [{"dry_bulb": 18, "relative_humidity": 40}, {"dry_bulb": 25, "relative_humidity": 50}]})
     diagram, = build_process_diagrams(result)
     assert diagram["kind"] == "connection"
-    assert "without assuming a particular piece of equipment" in diagram["note"]
+    assert "Equipment: unspecified" in diagram["note"]
     assert "supply airflow for Q" in diagram["equations"][0]["substitution"]
 
 
@@ -232,3 +232,45 @@ def test_zero_purge_diagram_has_no_diversion_branch():
     explicit, = build_process_diagrams(simulate_process(request))
     assert omitted == explicit
     assert 'class="process-purge"' not in explicit["svg"]
+
+
+def test_mixing_draws_two_distinct_inlet_paths_with_the_solved_shares():
+    request = get_preset('mixing')['request']
+    request['fraction_a'] = .3
+    diagram, = build_process_diagrams(mix_air(request))
+    root = ET.fromstring(diagram['svg'])
+    branches = [node for node in root.iter() if node.attrib.get('class') == 'process-flow-branch']
+    assert {node.attrib['data-stream']: float(node.attrib['data-fraction']) for node in branches} == pytest.approx({'stream_a': .3, 'stream_b': .7})
+    for branch in branches:
+        # Both inputs have a visible arrowhead, instead of a single arrow
+        # wrongly presenting two inputs as sequential state changes.
+        assert any(node.tag.endswith('path') and node.attrib.get('fill') not in (None, 'none') for node in branch)
+    assert 'A + B → M' in diagram['svg']
+    assert 'ONE MIXED STREAM' in diagram['svg']
+    assert [stream['role'] for stream in diagram['streams']] == ['inlet', 'inlet', 'outlet']
+
+
+def test_wheel_has_separate_supply_and_return_roles_and_a_circular_rotor():
+    diagram, = build_process_diagrams(solved('enthalpy_wheel'))
+    streams = {stream['id']: stream for stream in diagram['streams']}
+    assert streams['supply_inlet']['label'] == 'Supply inlet'
+    assert streams['supply_outlet']['label'] == 'Supply outlet'
+    assert streams['exhaust_inlet']['label'] == 'Return air inlet'
+    assert streams['exhaust_outlet']['label'] == 'Exhaust outlet'
+    root = ET.fromstring(diagram['svg'])
+    assert any(float(node.attrib.get('r', 0)) >= 120 for node in root.iter('{http://www.w3.org/2000/svg}circle'))
+    assert 'separately' in diagram['description']
+    assert 'HEAT' in diagram['svg'] and 'VAPOR' in diagram['svg']
+    dry, = build_process_diagrams(solved('dry_wheel'))
+    assert 'VAPOR' not in dry['svg']
+
+
+def test_zero_change_process_descriptions_do_not_claim_heat_or_evaporation():
+    initial = {'dry_bulb': 24, 'relative_humidity': 40}
+    sensible, = build_process_diagrams(simulate_process({'initial': initial, 'steps': [{'kind': 'sensible', 'target_dry_bulb': 24}]}))
+    assert 'No sensible heat change' in sensible['svg']
+    evaporative, = build_process_diagrams(simulate_process({'initial': initial, 'steps': [{'kind': 'evaporative', 'efficiency': 0}]}))
+    assert 'No evaporative change' in evaporative['svg']
+    cooling, = build_process_diagrams(simulate_process({'initial': initial, 'steps': [{'kind': 'cooling_coil', 'target_dry_bulb': 24, 'relative_humidity': 40}]}))
+    assert cooling['title'] == 'Cooling coil'
+    assert 'No condensate' in cooling['svg']

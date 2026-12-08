@@ -315,10 +315,10 @@ def render_svg(result: dict) -> str:
             f'<text x="{lx+8}" y="{ly-1}" text-anchor="middle" font-size="8" font-weight="700" fill="#FFF">{i+1}</text>',
             f'<text x="{lx+24}" y="{ly}" font-size="11.5" font-weight="600"{label_fit}>{_escape(label)}</text>',
             f'<text x="{lx+24}" y="{ly+20}" font-size="10.5" fill="#536172">{state["dry_bulb"]:.1f}{t_unit}  ·  {state["relative_humidity"]:.1f}% RH  ·  {state["enthalpy"]:.1f} {"Btu/lb" if is_ip else "kJ/kg"}</text>'])
-    note = "Coil and specified-state connections are illustrative." if any(p["illustrative"] for p in result.get("chart_paths_si", [])) else "Process paths follow the stated physical model."
+    note = "Coil / specified-state paths: illustrative · " if any(p["illustrative"] for p in result.get("chart_paths_si", [])) else ""
     out.extend([
-        f'<text x="47" y="{height-37}" font-size="10" fill="#5C6878">{note} Enthalpy: PsychroLib SI reference in both unit systems.</text>',
-        f'<text x="47" y="{height-19}" font-size="9.5" fill="#778291">PsychroLib 2.5.0 · ASHRAE Fundamentals (2017), Chapter 1 · Specific volume is per mass of dry air; density is moist-air mass per volume.</text>',
+        f'<text x="47" y="{height-37}" font-size="10" fill="#5C6878">{note}Enthalpy reference: PsychroLib SI · Specific volume: dry-air basis · Density: moist-air basis</text>',
+        f'<text x="47" y="{height-19}" font-size="9.5" fill="#778291">PsychroLib 2.5.0 · ASHRAE Fundamentals (2017), Chapter 1</text>',
         f'<g data-chart-logo="true"{logo_visibility}><text x="1393" y="{height-19}" font-size="10" fill="#3F31DE" text-anchor="end">BuildVision</text></g>',
         '</g></svg>'])
     selected = set(result.get("chart_options", {}).get("layers", ["grid", "rh", "enthalpy", "wetbulb", "volume"]))

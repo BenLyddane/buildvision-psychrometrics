@@ -4,7 +4,8 @@
   const fields = [['dry_bulb','Dry bulb'],['wet_bulb','Wet bulb'],['dew_point','Dew point'],['relative_humidity','Relative humidity'],['humidity_ratio','Humidity ratio'],['enthalpy','Enthalpy'],['specific_volume','Specific volume'],['density','Moist-air density']];
   const clean = value => String(value ?? '').replace(/[\t\r\n]+/g, ' ').trim();
   const labelCell = value => /^[=+\-@]/.test(clean(value)) ? `'${clean(value)}` : clean(value);
-  const number = value => Number.isFinite(Number(value)) ? Number(value).toLocaleString('en-US', {maximumFractionDigits:2, useGrouping:false}) : '';
+  const number = value => value != null && String(value).trim() !== '' && Number.isFinite(Number(value))
+    ? String(Number(Number(value).toPrecision(12))) : '';
   let api, workspace, fallback, lastFocus;
   function button(text, action, className = 'copy-result-button') {
     const element = document.createElement('button');
@@ -50,14 +51,6 @@
     fallback.innerHTML = '<div class="copy-manual-card"><div class="copy-manual-heading"><h3 id="copy-manual-title">Copy results</h3><button type="button" aria-label="Close copy results">Close</button></div><p>Clipboard access is unavailable. Copy the selected text with your device’s copy command.</p><textarea readonly aria-label="Results ready to copy" spellcheck="false"></textarea></div>';
     fallback.querySelector('textarea').value = text;
     fallback.querySelector('button').addEventListener('click',closeFallback);
-    fallback.addEventListener('keydown', event => {
-      if (event.key === 'Escape') {event.preventDefault();event.stopPropagation();closeFallback();}
-      if (event.key === 'Tab') {
-        const controls = Array.from(fallback.querySelectorAll('button,textarea'));
-        const index = controls.indexOf(document.activeElement);
-        event.preventDefault();controls[(index+(event.shiftKey?-1:1)+controls.length)%controls.length].focus();
-      }
-    });
     workspace.append(fallback);
     fallback.querySelector('textarea').focus();fallback.querySelector('textarea').select();
   }
@@ -105,6 +98,17 @@
     if (api || !window.PsychroApp) return;
     workspace = document.querySelector('.chart-workspace');if (!workspace) return;
     api = window.PsychroApp;
+    // Handle the local dialog before the fullscreen workspace's capture listener.
+    window.addEventListener('keydown', event => {
+      if (!fallback || !['Escape', 'Tab'].includes(event.key)) return;
+      event.preventDefault();event.stopImmediatePropagation();
+      if (event.key === 'Escape') { closeFallback();return; }
+      const controls = Array.from(fallback.querySelectorAll('button,textarea'));
+      const index = controls.indexOf(document.activeElement);
+      const next = index < 0 ? (event.shiftKey ? controls.length - 1 : 0)
+        : (index + (event.shiftKey ? -1 : 1) + controls.length) % controls.length;
+      controls[next].focus();
+    }, true);
     workspace.addEventListener('click', event => {
       const control = event.target.closest('[data-copy-result]');if (!control || control.disabled) return;
       event.preventDefault();event.stopPropagation();
