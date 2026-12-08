@@ -4,7 +4,7 @@
   const unitTools = typeof window === 'undefined' ? require('./input-units.js') : window.PsychroInputUnits;
   const kinds = {sensible: 'Sensible heating or cooling', cooling_coil: 'Cooling coil', evaporative: 'Evaporative cooling', humidification: 'Isothermal humidification', wheel: 'Recovery wheel'};
   const fields = {sensible: ['target_dry_bulb'], cooling_coil: ['target_dry_bulb', 'relative_humidity'], evaporative: ['efficiency'], humidification: ['delta_humidity_ratio']};
-  const labels = {target_dry_bulb: 'Leaving dry bulb', relative_humidity: 'Leaving relative humidity', efficiency: 'Saturation effectiveness', delta_humidity_ratio: 'Moisture added', sensible_effectiveness: 'Sensible wheel efficiency', latent_effectiveness: 'Latent wheel efficiency', exhaust_flow_ratio: 'Exhaust / supply dry-air mass ratio', exhaust_volume_flow: 'Exhaust airflow'};
+  const labels = {target_dry_bulb: 'Leaving dry bulb', relative_humidity: 'Leaving relative humidity', efficiency: 'Saturation effectiveness', delta_humidity_ratio: 'Moisture added', sensible_effectiveness: 'Sensible wheel efficiency', latent_effectiveness: 'Latent wheel efficiency', exhaust_flow_ratio: 'Exhaust / supply dry-air mass ratio', exhaust_volume_flow: 'Exhaust airflow', purge_fraction: 'Purge percentage', purge_volume_flow: 'Purge airflow'};
   const stateLabels = {dry_bulb: 'Dry-bulb temperature', wet_bulb: 'Wet-bulb temperature', dew_point: 'Dew-point temperature', relative_humidity: 'Relative humidity', humidity_ratio: 'Humidity ratio', enthalpy: 'Enthalpy', specific_volume: 'Specific volume', density: 'Moist-air density'};
   const propertyNames = Object.keys(stateLabels);
   const notes = {
@@ -29,7 +29,7 @@
     return {kind, target_dry_bulb: unitTools.convert(target, 'dry_bulb', '°C', unitTools.nativeUnit('dry_bulb', system)), ...(kind === 'cooling_coil' ? {relative_humidity: 95} : {})};
   }
   function stepFields(step) {
-    return step.kind === 'wheel' ? ['sensible_effectiveness', ...(step.wheel_type === 'enthalpy' ? ['latent_effectiveness'] : []), step.exhaust_volume_flow != null ? 'exhaust_volume_flow' : 'exhaust_flow_ratio'] : fields[step.kind];
+    return step.kind === 'wheel' ? ['sensible_effectiveness', ...(step.wheel_type === 'enthalpy' ? ['latent_effectiveness'] : []), step.exhaust_volume_flow != null ? 'exhaust_volume_flow' : 'exhaust_flow_ratio', step.purge_volume_flow != null ? 'purge_volume_flow' : 'purge_fraction'] : fields[step.kind];
   }
   function validateWheelStep(step, system = 'SI', index = 0) {
     if (!['dry', 'enthalpy'].includes(step.wheel_type)) throw new Error(`Step ${index + 1}: choose a dry or enthalpy wheel.`);
@@ -47,7 +47,14 @@
     }
     if (step.wheel_type === 'dry' && step.latent_effectiveness != null && finite(step.latent_effectiveness, 'Latent effectiveness') !== 0) throw new Error('A dry wheel cannot transfer moisture. Choose an enthalpy wheel for latent effectiveness.');
     if (step.exhaust_volume_flow != null && step.exhaust_flow_ratio != null) throw new Error('Choose exhaust airflow or a mass flow ratio, not both.');
+    if (step.purge_volume_flow != null && step.purge_fraction != null) throw new Error('Choose purge airflow or a purge percentage, not both.');
     for (const field of stepFields(step)) {
+      if (field.startsWith('purge_')) {
+        const value = finite(step[field] === undefined ? 0 : step[field], labels[field]);
+        if (value < 0 || field === 'purge_fraction' && value >= 1) throw new Error('Purge must be zero or greater and less than the gross supply outlet airflow.');
+        if (step[field] !== undefined) result[field] = value;
+        continue;
+      }
       const value = finite(step[field], labels[field]);
       if (field === 'exhaust_volume_flow' ? value <= 0 : field === 'exhaust_flow_ratio' ? value < .000001 || value > 1000000 : value < 0 || value > 1) throw new Error(`Step ${index + 1}: ${labels[field]} is outside the supported range${field === 'exhaust_flow_ratio' ? ' (0.000001 to 1,000,000)' : ''}.`);
       result[field] = value;
@@ -143,7 +150,7 @@
   function fieldUnit(field, index) {
     const options = field === 'efficiency' ? ['%', 'fraction'] : unitTools.options(field);
     const chosen = unitChoices[index]?.[field];
-    return options.includes(chosen) ? chosen : ['efficiency', 'sensible_effectiveness', 'latent_effectiveness'].includes(field) ? '%' : field === 'delta_humidity_ratio' ? draft.units === 'IP' ? 'grains/lb' : 'g/kg' : unitTools.nativeUnit(field, draft.units);
+    return options.includes(chosen) ? chosen : ['efficiency', 'sensible_effectiveness', 'latent_effectiveness', 'purge_fraction'].includes(field) ? '%' : field === 'delta_humidity_ratio' ? draft.units === 'IP' ? 'grains/lb' : 'g/kg' : unitTools.nativeUnit(field, draft.units);
   }
   function toDisplay(value, field, unit) {
     if (value === '' || value == null) return '';
@@ -170,6 +177,7 @@
     document.dispatchEvent(new CustomEvent('psychro:process-status',{detail:{message:failed?message:busy?'Calculating process…':dirty?'Updating process…':'',error:failed}}));
   }
   function fieldMarkup(step, index, field) {
+    if (field.startsWith('purge_') && step[field] === undefined) step = {...step, [field]: 0};
     const selected = fieldUnit(field, index), options = field === 'efficiency' ? ['%', 'fraction'] : unitTools.options(field);
     const bounds = field === 'efficiency' ? {min: 0, max: selected === '%' ? 100 : 1} : unitTools.bounds(field, selected);
     if (bounds.min != null) bounds.min = Math.floor(bounds.min * 100) / 100;
@@ -194,7 +202,7 @@
       if (!(wheel.exhaust_dry_air_mass_flow > 0)) throw new Error('Enter supply airflow before setting actual exhaust airflow.');
       value = wheel.exhaust_dry_air_mass_flow * wheel.exhaust_inlet.specific_volume;
       const config = flow.configFor(snapshot);
-      const firstAbsolute = draft.steps.findIndex(item => item.exhaust_volume_flow != null);
+      const firstAbsolute = draft.steps.findIndex(item => item.kind === 'wheel');
       const limit = firstAbsolute < 0 ? index : Math.min(index, firstAbsolute);
       if (flow.isVolume(config.unit) && config.referenceIndex > limit) {
         const massSI = result.dry_air_mass_flow / (draft.units === 'IP' ? flow.KG_S_TO_LB_MIN : 1);
@@ -219,13 +227,31 @@
   function wheelMarkup(step, index) {
     return `<label class="process-parameter process-wheel-type"><span>Wheel type</span><select data-wheel-type data-step="${index}" aria-label="Step ${index + 1} wheel type"><option value="dry"${step.wheel_type === 'dry' ? ' selected' : ''}>Dry wheel (sensible only)</option><option value="enthalpy"${step.wheel_type === 'enthalpy' ? ' selected' : ''}>Enthalpy wheel (sensible + latent)</option></select></label>${exhaustMarkup(step, index)}`;
   }
+  function purgeMarkup(step, index) {
+    const volume = step.purge_volume_flow != null;
+    return `<section class="process-wheel-purge"><label class="process-wheel-property-name"><span>Purge input</span><select data-wheel-purge-basis data-step="${index}" aria-label="Step ${index + 1} purge input"><option value="fraction"${volume ? '' : ' selected'}>Percentage of gross supply</option><option value="volume"${volume ? ' selected' : ''}>Actual airflow</option></select></label>${fieldMarkup(step, index, volume ? 'purge_volume_flow' : 'purge_fraction')}<p>${volume ? 'Actual airflow at the calculated supply outlet.' : 'Percentage of gross supply outlet airflow.'} Use 0 for no purge. Diverted air leaves through the exhaust.</p><output data-purge-result="${index}" class="process-purge-result" aria-live="polite"></output><p class="process-purge-assumption">Purge allowance holds wheel effectiveness fixed and neglects additional exchange in the purge sector.</p></section>`;
+  }
+  function changePurgeBasis(index, basis) {
+    const step = draft?.steps[index];
+    if (!step || step.kind !== 'wheel') return;
+    const currentField = step.purge_volume_flow != null ? 'purge_volume_flow' : 'purge_fraction';
+    const targetField = basis === 'volume' ? 'purge_volume_flow' : 'purge_fraction';
+    if (currentField === targetField) return;
+    let value = 0;
+    if (finite(step[currentField] ?? 0, labels[currentField]) !== 0) {
+      const result = api.getResult(), wheel = result?.segments?.[index]?.wheel;
+      if (!api.isFresh() || result?.units?.system !== draft.units || wheel?.[targetField] == null) throw new Error('Wait for the current calculation before changing the purge input.');
+      value = wheel[targetField];
+    }
+    markEdited(); delete step[currentField]; step[targetField] = value;
+  }
   function render() {
     if (!host) return;
     restoreExhaust();controlsEvent('before-render');
     host.hidden = !draft;
     if (!draft) { host.replaceChildren();controlsEvent('after-render');return; }
     host.innerHTML = `<div class="process-editor-heading"><h4>Process Steps</h4><span>${draft.steps.length} / 11</span></div><p class="process-editor-start">Starting air: <strong>${escape(draft.initial.label || 'Air state')}</strong>.</p>
-      <div class="process-editor-list">${draft.steps.map((step, index) => `<fieldset class="process-editor-step"><legend>Step ${index + 1}</legend><div class="process-step-heading"><select data-process-kind data-step="${index}" aria-label="Step ${index + 1} process type">${Object.entries(kinds).map(([kind, label]) => `<option value="${kind}"${kind === step.kind ? ' selected' : ''}>${label}</option>`).join('')}</select><button type="button" data-process-remove="${index}" aria-label="Remove step ${index + 1}" ${draft.steps.length === 1 ? 'disabled title="A process needs at least one step."' : ''}>Remove</button></div><label class="process-parameter process-step-name"><span>Leaving state name <small>(optional)</small></span><input type="text" maxlength="64" value="${escape(step.label || '')}" placeholder="${escape(kinds[step.kind])}" data-process-label data-step="${index}" aria-label="Step ${index + 1} leaving state name"></label>${step.kind === 'wheel' ? wheelMarkup(step, index) : ''}${stepFields(step).filter(field => !['exhaust_volume_flow', 'exhaust_flow_ratio'].includes(field)).map(field => fieldMarkup(step, index, field)).join('')}<p class="process-editor-note">${notes[step.kind]}</p></fieldset>`).join('')}</div>
+      <div class="process-editor-list">${draft.steps.map((step, index) => `<fieldset class="process-editor-step"><legend>Step ${index + 1}</legend><div class="process-step-heading"><select data-process-kind data-step="${index}" aria-label="Step ${index + 1} process type">${Object.entries(kinds).map(([kind, label]) => `<option value="${kind}"${kind === step.kind ? ' selected' : ''}>${label}</option>`).join('')}</select><button type="button" data-process-remove="${index}" aria-label="Remove step ${index + 1}" ${draft.steps.length === 1 ? 'disabled title="A process needs at least one step."' : ''}>Remove</button></div><label class="process-parameter process-step-name"><span>Leaving state name <small>(optional)</small></span><input type="text" maxlength="64" value="${escape(step.label || '')}" placeholder="${escape(kinds[step.kind])}" data-process-label data-step="${index}" aria-label="Step ${index + 1} leaving state name"></label>${step.kind === 'wheel' ? wheelMarkup(step, index) : ''}${stepFields(step).filter(field => !['exhaust_volume_flow', 'exhaust_flow_ratio', 'purge_fraction', 'purge_volume_flow'].includes(field)).map(field => fieldMarkup(step, index, field)).join('')}${step.kind === 'wheel' ? purgeMarkup(step, index) : ''}<p class="process-editor-note">${notes[step.kind]}</p></fieldset>`).join('')}</div>
       <div class="process-editor-actions"><button type="button" class="secondary-button" data-process-add ${draft.steps.length >= 11 ? 'disabled' : ''}>Add Step</button><button type="button" class="secondary-button" data-process-reset>${source ? 'Discard Edits' : 'Cancel'}</button><button type="button" class="primary-button" data-process-apply>Apply Process</button></div><p class="process-editor-status" role="status" aria-live="polite"></p>`;
     editingStep=Math.min(Math.max(0,editingStep),draft.steps.length-1);
     host.querySelectorAll('.process-editor-step').forEach((step,index)=>{step.hidden=index!==editingStep;});
@@ -373,6 +399,10 @@
       if(!ownsEvent(event))return;
       const index = Number(event.target.dataset.step), field = event.target.dataset.processUnit;
       if (field) { unitChoices[index] = {...unitChoices[index], [field]: event.target.value}; api.setExtra('processFieldUnits', unitChoices); render(); findControl(`[data-process-unit="${field}"][data-step="${index}"]`)?.focus(); }
+      else if (event.target.hasAttribute('data-wheel-purge-basis')) {
+        try { changePurgeBasis(index, event.target.value); render(); findControl(`[data-wheel-purge-basis][data-step="${index}"]`)?.focus(); }
+        catch (error) { event.target.value = draft.steps[index].purge_volume_flow != null ? 'volume' : 'fraction'; message = error.message; failed = true; updateStatus(); }
+      }
       else if (event.target.hasAttribute('data-wheel-flow-basis')) {
         try { changeWheelFlowBasis(index, event.target.value); render(); findControl(`[data-wheel-flow-basis][data-step="${index}"]`)?.focus(); }
         catch (error) { event.target.value = draft.steps[index].exhaust_volume_flow != null ? 'volume' : 'ratio'; message = error.message; failed = true; updateStatus(); }

@@ -2,7 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
-const {activeFields, independentPair, selectedFormula, requestPayload} = require('../public/methodology.js');
+const {activeFields, availableFields, independentPair, selectedFormula, requestPayload} = require('../public/methodology.js');
 
 const properties = ['dry_bulb', 'relative_humidity', 'enthalpy', 'humidity_ratio', 'wet_bulb', 'dew_point'];
 const group = prefix => ({id: prefix, label: prefix, default_properties: ['dry_bulb', 'relative_humidity'],
@@ -68,14 +68,14 @@ function solveHarness(equation, {system = 'IP', calculate} = {}) {
   const selection = {value: equation.default_solve_for, focus() {}}, calculatorValues = new Map();
   const state = {selected: equation.id, preferredSystem: system};
   const context = {
-    activeFields, calculatorValues, state, solveRevision: 0, debounce: null, clearTimeout,
+    activeFields, availableFields, calculatorValues, state, solveRevision: 0, debounce: null, clearTimeout,
     detail: {querySelector: () => selection},
     requestSignature: (calculator, saved) => JSON.stringify(requestPayload(calculator, saved)),
     calculate: () => calculate?.(calculatorValues.get(equation.id)),
     invalidate() {const saved = calculatorValues.get(equation.id); saved.result = null; saved.signature = null;},
     renderCalculator() {},
   };
-  const handlers = vm.runInNewContext(`${helpers}; ({initialValues, changeSolveFor});`, context);
+  const handlers = vm.runInNewContext(`${helpers}; ({initialValues, changeSolveFor, changeInputBasis});`, context);
   const saved = handlers.initialValues(equation);
   calculatorValues.set(equation.id, saved);
   return {saved, selection, state, calculatorValues, context, ...handlers,
@@ -190,4 +190,39 @@ test('rapid solve changes keep only the latest request even when the target repe
   await latest;
   assert.equal(h.saved.solve_for, 'gpm');
   assert.equal(h.saved.inputs.heat_btuh, 119952);
+});
+
+test('purge basis selects only the requested numeric field and compatible units', () => {
+  const wheel={id:'enthalpy-wheel',inputs:[{key:'supply_airflow'},{key:'purge_fraction'}],optional_inputs:[{key:'purge_volume_flow'}],input_basis:{id:'purge',default:'fraction',options:[{key:'fraction',field:'purge_fraction'},{key:'volume',field:'purge_volume_flow'}]}};
+  const saved={inputs:{supply_airflow:2000,purge_fraction:5,purge_volume_flow:100},input_units:{supply_airflow:'CFM',purge_fraction:'%',purge_volume_flow:'CFM'}};
+  assert.deepEqual(activeFields(wheel,saved).map(field=>field.key),['supply_airflow','purge_fraction']);
+  assert.deepEqual(requestPayload(wheel,{...saved,input_basis:{purge:'volume'}}),{calculator_id:'enthalpy-wheel',inputs:{supply_airflow:2000,purge_volume_flow:100},input_units:{supply_airflow:'CFM',purge_volume_flow:'CFM'}});
+});
+
+function purgeEquation() {
+  return {id:'enthalpy-wheel',inputs:[{key:'supply_airflow',default:1,unit:'m³/s'},
+    {key:'purge_fraction',default:.05,unit:'fraction',units:['fraction','%'],preferred_units:{IP:'%',SI:'%'},unit_conversions:{'%':{scale:.01,offset:0}}}],
+    optional_inputs:[{key:'purge_volume_flow',default:0,unit:'m³/s',units:['m³/s','CFM'],preferred_units:{IP:'CFM',SI:'m³/s'},unit_conversions:{CFM:{scale:1/2118.880003289315,offset:0}}}],
+    input_basis:{id:'purge',default:'fraction',options:[{key:'fraction',field:'purge_fraction'},{key:'volume',field:'purge_volume_flow'}]}};
+}
+
+test('purge basis changes preserve full precision using native result values', async () => {
+  const equation=purgeEquation(),precise=.0456789012345678;
+  const h=solveHarness(equation,{calculate:saved=>{saved.result={results:[{key:'purge_volume_flow',native_value:precise,native_unit:'m³/s',value:96.79,unit:'CFM'}]};}});
+  h.selection.value='volume';await h.changeInputBasis({calculator:equation},'volume');
+  assert.equal(h.saved.input_basis.purge,'volume');
+  assert.equal(h.saved.native_values.purge_volume_flow,precise);
+  assert.equal(h.saved.inputs.purge_volume_flow,precise*2118.880003289315);
+  assert.ok(!Object.hasOwn(requestPayload(equation,h.saved).inputs,'purge_fraction'));
+});
+
+test('editing during a pending purge basis change restores the visible current basis', async () => {
+  const equation=purgeEquation();let finish;
+  const h=solveHarness(equation,{calculate:()=>new Promise(resolve=>{finish=resolve;})});
+  h.selection.value='volume';const pending=h.changeInputBasis({calculator:equation},'volume');
+  h.saved.inputs.supply_airflow=2;finish();await pending;
+  assert.equal(h.selection.value,'fraction');
+  assert.equal(h.saved.input_basis.purge,undefined);
+  assert.equal(h.saved.inputs.supply_airflow,2);
+  assert.ok(!Object.hasOwn(h.saved.inputs,'purge_volume_flow'));
 });

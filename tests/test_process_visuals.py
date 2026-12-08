@@ -168,3 +168,67 @@ def test_maximum_supported_airflow_loads_fit_metric_tiles(units):
     assert "e+" in "".join(metric_lines[2].itertext())
     image = Image.open(BytesIO(render_png(diagram["svg"])))
     assert image.size == (1120, diagram["height"])
+
+
+@pytest.mark.parametrize("wheel_type", ["dry", "enthalpy"])
+@pytest.mark.parametrize("units", ["SI", "IP"])
+def test_purge_diagram_four_station_flows_and_core_mixing_balances(wheel_type, units):
+    request = get_preset(f"{wheel_type}_wheel", units)["request"]
+    request["steps"][0].update(purge_fraction=.1, exhaust_flow_ratio=.8)
+    result = simulate_process(request)
+    original = deepcopy(result)
+    diagram, = build_process_diagrams(result)
+    wheel = result["segments"][0]["wheel"]
+    streams = {stream["id"]: stream for stream in diagram["streams"]}
+    assert streams["supply_outlet"]["mass_flow"] == pytest.approx(wheel["supply_outlet_dry_air_mass_flow"])
+    assert streams["exhaust_outlet"]["mass_flow"] == pytest.approx(wheel["exhaust_outlet_dry_air_mass_flow"])
+    assert streams["supply_outlet"]["volume_flow"] == pytest.approx(wheel["supply_outlet_volume_flow"])
+    assert streams["exhaust_outlet"]["volume_flow"] == pytest.approx(wheel["exhaust_outlet_volume_flow"])
+    for property in (None, "enthalpy", "humidity_ratio"):
+        entering = sum(s["mass_flow"] * (s["state"][property] if property else 1) for s in streams.values() if s["role"] == "inlet")
+        leaving = sum(s["mass_flow"] * (s["state"][property] if property else 1) for s in streams.values() if s["role"] == "outlet")
+        assert entering == pytest.approx(leaving, abs=1e-10)
+    assert len(diagram["equations"]) == 8
+    assert diagram["equations"][2]["label"] == "Core exhaust enthalpy"
+    assert diagram["equations"][4]["label"] == "Exhaust enthalpy after purge mixing"
+    assert diagram["purge"]["mass_flow"] == wheel["purge_dry_air_mass_flow"]
+    assert "Purge to exhaust:" in diagram["svg"]
+    assert "Gross core recovery" in diagram["svg"] and "Delivered recovery" in diagram["svg"]
+    assert "Additional purge-sector exchange" in diagram["note"]
+    image = Image.open(BytesIO(render_png(diagram["svg"])))
+    assert image.size == (1120, 1068)
+    assert result == original
+
+
+@pytest.mark.parametrize("native,target", [("SI", "IP"), ("IP", "SI")])
+def test_purge_and_downstream_diagrams_match_native_unit_solves(native, target):
+    def request(units):
+        value = get_preset("enthalpy_wheel", units)["request"]
+        value["steps"][0].update(purge_fraction=.12, exhaust_flow_ratio=.8)
+        value["steps"].append({"kind": "cooling_coil", "target_dry_bulb": 55.4 if units == "IP" else 13, "relative_humidity": 95})
+        return value
+    source = simulate_process(request(native))
+    expected = simulate_process(request(target))
+    actual_diagrams = build_process_diagrams(source, target)
+    expected_diagrams = build_process_diagrams(expected)
+    for actual, reference in zip(actual_diagrams, expected_diagrams):
+        for stream, expected_stream in zip(actual["streams"], reference["streams"]):
+            assert stream["mass_flow"] == pytest.approx(expected_stream["mass_flow"])
+            assert stream.get("volume_flow") == pytest.approx(expected_stream.get("volume_flow"))
+        for metric, expected_metric in zip(actual["metrics"], reference["metrics"]):
+            assert metric["value"] == pytest.approx(expected_metric["value"], abs=1e-5)
+        assert actual["equations"] == reference["equations"]
+    for key in ("mass_flow", "volume_flow", "fraction"):
+        assert actual_diagrams[0]["purge"][key] == pytest.approx(expected_diagrams[0]["purge"][key])
+    downstream = actual_diagrams[1]
+    assert downstream["streams"][0]["mass_flow"] == pytest.approx(expected["dry_air_mass_flow"] * .88)
+    assert downstream["streams"][0]["mass_flow"] == pytest.approx(actual_diagrams[0]["streams"][1]["mass_flow"])
+
+
+def test_zero_purge_diagram_has_no_diversion_branch():
+    request = get_preset("enthalpy_wheel")["request"]
+    omitted, = build_process_diagrams(simulate_process(request))
+    request["steps"][0]["purge_fraction"] = 0
+    explicit, = build_process_diagrams(simulate_process(request))
+    assert omitted == explicit
+    assert 'class="process-purge"' not in explicit["svg"]

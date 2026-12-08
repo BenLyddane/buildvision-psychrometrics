@@ -108,7 +108,7 @@ def test_equation_catalog_exact_filters_and_search():
     filtered = structured(call("get_equations", equation_id="wet_bulb"))
     assert [item["id"] for item in filtered["equations"]] == ["wet-bulb"]
     filtered = structured(call("get_equations", category="Process models", query="mixing"))
-    assert [item["id"] for item in filtered["equations"]] == ["mixing"]
+    assert [item["id"] for item in filtered["equations"]] == ["mixing", "wheel"]
     assert structured(call("get_equations", query="no matching equation"))["equations"] == []
 
 

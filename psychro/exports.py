@@ -110,7 +110,8 @@ def _summary(result):
     total = None if result.get("dry_air_mass_flow") is None else sum(s["total_load"] for s in segments)
     sensible = None if total is None else sum(s["sensible_load"] for s in segments)
     water = None if total is None else sum(s["condensate_rate"] for s in segments)
-    return [("NET HEAT TRANSFER", _num(total), units["load"]),
+    has_purge = any(segment.get("wheel", {}).get("purge_fraction", 0) > 0 for segment in segments)
+    return [("CORE + DOWNSTREAM HEAT" if has_purge else "NET HEAT TRANSFER", _num(total), units["load"]),
             ("SENSIBLE HEAT", _num(sensible), units["load"]),
             ("CONDENSATE REMOVED", _num(water), units["water_rate"])]
 
@@ -158,9 +159,13 @@ def _wheel_state_rows(result, segment):
         display_unit = _humidity_unit(units) if key == "humidity_ratio" else units[unit]
         values = [_humidity_num(state[key], units) if key == "humidity_ratio" else _num(state[key], places) for state in states]
         rows.append([f'{label} ({display_unit})', *values])
-    rows.append([f'Dry-air flow ({units["mass_flow"]})',
-                 *[_num(wheel["supply_dry_air_mass_flow"], 4)] * 2,
-                 *[_num(wheel["exhaust_dry_air_mass_flow"], 4)] * 2])
+    masses = [wheel["supply_dry_air_mass_flow"], wheel.get("supply_outlet_dry_air_mass_flow", wheel["supply_dry_air_mass_flow"]),
+              wheel["exhaust_dry_air_mass_flow"], wheel.get("exhaust_outlet_dry_air_mass_flow", wheel["exhaust_dry_air_mass_flow"])]
+    rows.append([f'Dry-air flow ({units["mass_flow"]})', *[_num(mass, 4) for mass in masses]])
+    volume_unit = "CFM" if units["system"] == "IP" else "m³/s"
+    rows.append([f'Actual airflow ({volume_unit})',
+                 *[_num(mass * state["specific_volume"] if mass is not None else None, 4)
+                   for mass, state in zip(masses, states)]])
     return rows
 
 
@@ -168,6 +173,24 @@ def _wheel_settings(wheel):
     return (f'Sensible effectiveness: {_num(wheel["sensible_effectiveness"] * 100, 1)}%. '
             f'Latent effectiveness: {_num(wheel["latent_effectiveness"] * 100, 1)}%. '
             f'Exhaust/supply dry-air mass ratio: {_num(wheel["exhaust_flow_ratio"], 4)}.')
+
+
+def _purge_caption(wheel, units):
+    volume_unit = "CFM" if units["system"] == "IP" else "m³/s"
+    return (f'Purge: {_num(wheel["purge_fraction"] * 100)}% of gross supply outlet airflow, '
+            f'{_num(wheel["purge_volume_flow"])} {volume_unit} actual at the supply outlet, '
+            f'or {_num(wheel["purge_dry_air_mass_flow"], 4)} {units["mass_flow"]}.')
+
+
+def _purge_transfer_rows(wheel, units):
+    rows = [["Transfer", "Gross core", "Delivered supply", "Diverted with purge"]]
+    for key, label, unit in [("total_load", "Total heat", units["load"]),
+                             ("sensible_load", "Sensible heat", units["load"]),
+                             ("latent_load", "Latent heat", units["load"]),
+                             ("moisture_transfer_rate", "Water vapor", units["water_rate"])]:
+        gross, delivered = wheel[key], wheel[f"delivered_{key}"]
+        rows.append([f'{label} ({unit})', _num(gross), _num(delivered), _num(gross - delivered)])
+    return rows
 
 
 def render_report(result: dict) -> bytes:
@@ -264,8 +287,14 @@ def render_report(result: dict) -> bytes:
                  f'Latent heat ({units["load"]})', f'Vapor transfer ({units["water_rate"]})'],
                 [_num(wheel[key]) for key in ("total_load", "sensible_load", "latent_load", "moisture_transfer_rate")]]
         story.extend([table(rows, [content_w / 4] * 4), Spacer(1, 10),
-                      p("Signed transfers refer to the supply stream. Exhaust total heat and vapor transfer are equal and opposite. Transferred vapor is not condensate.", small),
+                      p("Gross core transfers refer to the supply stream before purge. Core exhaust heat and vapor transfer are equal and opposite. Transferred vapor is not condensate.", small),
                       p(wheel["basis"], small)])
+        if wheel.get("purge_fraction", 0) > 0:
+            story.extend([PageBreak(), p(f'Wheel purge and delivered recovery: step {segment["to"]}', heading),
+                          p(_purge_caption(wheel, units)),
+                          table(_purge_transfer_rows(wheel, units), [content_w / 4] * 4), Spacer(1, 12),
+                          p(wheel["purge_basis"], small),
+                          p("Process load totals include gross wheel core transfer and the later process steps. Later steps use the reduced delivered dry-air mass flow.", small)])
     story.extend([PageBreak(), p("Process loads and calculation basis", heading), cards, Spacer(1, 14)])
     segments = result.get("segments", [])
     if segments:
@@ -398,15 +427,26 @@ def render_slides(result: dict) -> bytes:
         slide = new_slide(f'{name}: step {segment["to"]}', "WHEEL AIR STATES AND TRANSFERS")
         add_table(slide, _wheel_state_rows(result, segment), [4.1, 2.03, 2.03, 2.03, 2.03], y=2.05, height=3.9)
         text(slide, _wheel_settings(wheel), .55, 6.08, 12.22, .35, 12, MUTED)
-        text(slide, f'Supply heat: {_num(wheel["total_load"])} {units["load"]} total; '
+        text(slide, f'Gross core heat: {_num(wheel["total_load"])} {units["load"]} total; '
                     f'{_num(wheel["sensible_load"])} sensible; {_num(wheel["latent_load"])} latent. '
                     f'Vapor transfer: {_num(wheel["moisture_transfer_rate"])} {units["water_rate"]}.',
              .55, 6.48, 12.22, .4, 12, NAVY)
         slide.notes_slide.notes_text_frame.text = "\n".join([
             wheel["basis"],
-            "Signed transfers refer to supply. Exhaust total heat and vapor transfer are equal and opposite. Transferred vapor is not condensate.",
+            "Gross core transfers refer to supply before purge. Core exhaust heat and vapor transfer are equal and opposite. Transferred vapor is not condensate.",
             *_basis(result), *_source_lines(result),
         ])
+        if wheel.get("purge_fraction", 0) > 0:
+            slide = new_slide(f'Wheel purge and delivered recovery: step {segment["to"]}', "PURGE FLOW AND RECOVERY")
+            add_table(slide, _purge_transfer_rows(wheel, units), [3.4, 2.94, 2.94, 2.94], height=2.9)
+            text(slide, _purge_caption(wheel, units), .55, 5.2, 12.22, .65, 14, NAVY)
+            text(slide, "Manual supply-to-exhaust diversion after core exchange. Additional purge-sector exchange and leakage are not modeled.",
+                 .55, 6.12, 12.22, .55, 13, MUTED)
+            slide.notes_slide.notes_text_frame.text = "\n".join([
+                wheel["purge_basis"],
+                "Process load totals include gross core transfer. Downstream steps use reduced supply dry-air mass flow.",
+                *_basis(result), *_source_lines(result),
+            ])
     for offset in range(0, len(segments), 6):
         chunk = segments[offset:offset + 6]
         slide = new_slide("Process loads", "PROCESS LOADS")

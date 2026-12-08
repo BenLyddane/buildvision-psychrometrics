@@ -71,7 +71,7 @@ function calculatorWorkspace({activeTab = 'process', fresh = true} = {}) {
     CustomEvent: class { constructor(type, options) { this.type = type; this.detail = options?.detail; } },
   });
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../public/context-calculators.js'), 'utf8'), context);
-  return {api: window.PsychroCalculators, drawer, panel, events, calculatorCalls, resolveReady, searchFocuses: () => searchFocuses,
+  return {api: window.PsychroCalculators, drawer, panel, events, calculatorCalls, result, entries, resolveReady, searchFocuses: () => searchFocuses,
     byClass: name => created.find(node => node.className === name), lookup,
     setTab(tab) { activeTab = tab;document.dispatchEvent({type: 'psychro:tab-change', detail: {tab}}); },
     activeElement: () => document.activeElement,
@@ -133,6 +133,37 @@ test('a contextual calculator copies fresh process values with their display uni
     context: 'Using Outdoor air. Values copied from the current calculation.',
   }}]);
   assert.equal(workspace.drawer.classList.contains('context-calculator-focused'), true);
+});
+
+test('contextual downstream loads use the dry-air mass remaining after purge', async () => {
+  const workspace=calculatorWorkspace();
+  workspace.result.dry_air_mass_flow=100;
+  workspace.result.state_dry_air_mass_flows=[100,90];
+  workspace.result.states[1].specific_volume=14;
+  workspace.entries.push({id:'downstream-load',inputs:[{key:'mass_flow',unit:'lb/min'},{key:'cfm',unit:'CFM'}]});
+  workspace.lookup('#context-state-from').value='1';
+  await workspace.lookup('#context-state-from').dispatchEvent({type:'change'});
+  workspace.resolveReady();await workspace.api.open('downstream-load');
+  assert.deepEqual(workspace.calculatorCalls[0].options.inputs,{mass_flow:90,cfm:1260});
+});
+
+test('contextual wheel copies its manual purge basis and exact resolved value', async () => {
+  for(const basis of ['fraction','volume','unspecified']) {
+    const workspace=calculatorWorkspace();
+    workspace.result.dry_air_mass_flow=100;
+    workspace.result.states[0].specific_volume=14;
+    workspace.result.inputs={steps:[basis==='volume'?{purge_volume_flow:123.456789}:basis==='fraction'?{purge_fraction:.0754321}:{}]};
+    workspace.result.segments=[{from:0,to:1,wheel:{exhaust_inlet:{dry_bulb:75,relative_humidity:50,specific_volume:13},exhaust_dry_air_mass_flow:90,
+      sensible_effectiveness:.75,latent_effectiveness:.65,purge_fraction:basis==='unspecified'?0:.0754321,purge_volume_flow:basis==='unspecified'?0:123.456789}}];
+    workspace.entries.push({id:'enthalpy-wheel',inputs:[{key:'supply_airflow',unit:'m³/s',units:['m³/s','CFM']},{key:'purge_fraction',unit:'fraction',units:['fraction','%']}],
+      optional_inputs:[{key:'purge_volume_flow',unit:'m³/s',units:['m³/s','CFM']}]});
+    workspace.resolveReady();await workspace.api.open('enthalpy-wheel');
+    const {inputs,input_units}=workspace.calculatorCalls[0].options;
+    assert.equal(inputs.supply_airflow,1400);
+    assert.equal(inputs[basis==='volume'?'purge_volume_flow':'purge_fraction'],basis==='volume'?123.456789:basis==='fraction'?.0754321:0);
+    assert.equal(input_units[basis==='volume'?'purge_volume_flow':'purge_fraction'],basis==='volume'?'CFM':'fraction');
+    assert.ok(!Object.hasOwn(inputs,basis==='volume'?'purge_fraction':'purge_volume_flow'));
+  }
 });
 
 test('State Tools belongs only to Process, even while results from another tab remain', () => {

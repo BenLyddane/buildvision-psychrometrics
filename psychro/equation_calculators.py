@@ -54,7 +54,7 @@ class _EquationInputsRequest(BaseModel):
 
 
 class EquationCalculationRequest(_EquationInputsRequest):
-    output_units: dict[str, str] = Field(default_factory=dict, max_length=32,
+    output_units: dict[str, str] = Field(default_factory=dict, max_length=64,
                                        description="Selected unit for each result key. Omitted results retain their native unit.")
     diagram_units: Literal["SI", "IP"] | None = Field(default=None,
         description="Unit system for the physical process diagram. Omitted diagrams use the calculator's native system.")
@@ -128,6 +128,10 @@ def _unit_metadata(key: str, native_unit: str) -> dict:
 
 
 def _physical_help(key: str, quantity: str) -> tuple[str | None, str]:
+    if key == "purge_fraction":
+        return None, "Manual purge share of the gross supply outlet airflow. That air is diverted into the exhaust after core heat and moisture transfer. Zero means no purge; the share must be less than 100%."
+    if key == "purge_volume_flow":
+        return None, "Manual actual purge airflow measured at the calculated supply outlet state. Purge reduces delivered supply airflow and mixes into the core exhaust. Zero means no purge."
     if quantity == "liquid_volume_flow":
         return None, "Liquid volume passing through the circuit per unit time. US GPM means US gallons per minute, not Imperial gallons."
     if quantity == "liquid_density":
@@ -440,15 +444,29 @@ WHEEL_ASSUMPTIONS = [
     "Supply and exhaust airflow are actual volumes at their own inlet states. Dry-air mass flow equals actual volume flow divided by that inlet specific volume; equal CFM need not mean equal dry-air mass flow.",
     "Sensible effectiveness uses the minimum entering heat-capacity rate, with cp = 1.006 + 1.86W kJ/(kg dry air·K). Moisture effectiveness uses the minimum dry-air mass flow. Enter effectiveness values consistent with these bases at the operating conditions.",
     "The sensible approach follows the cited effectiveness method. The moisture-transfer convention and exhaust h,W conservation equations are explicitly defined here; this is not the complete EnergyPlus heat-exchanger model or an AHRI-certified rating calculation.",
-    "The exhaust outlet conserves total enthalpy and water vapor exactly. Positive heat and moisture rates add to the supply stream. Moisture removed from the supply transfers to exhaust; it is not condensate.",
-    "Either supersaturated outlet is rejected. Condensation, frost control, leakage, carryover, purge air, bypass, motor and fan heat, pressure loss, and desiccant regeneration are outside this model. Use manufacturer data for equipment performance.",
+    "Core transfer conserves total enthalpy and water vapor exactly. Positive heat and moisture rates add to the supply stream. Moisture removed from the supply transfers to exhaust; it is not condensate.",
+    "Optional manual purge is a percentage of gross supply outlet airflow or an actual volume measured at that outlet. After core transfer, purge air is diverted from supply and mixed adiabatically into core exhaust. The supplied effectiveness stays fixed; no extra purge-sector heat or moisture exchange is inferred.",
+    "Gross recovery uses supply inlet mass flow. Delivered recovery uses the remaining supply outlet mass flow. Purge reduces supply delivery and increases exhaust outlet flow. The model does not determine purge flow from geometry or manufacturer data.",
+    "Supersaturated core or mixed outlets are rejected. Condensation, frost control, leakage, carryover, bypass, motor and fan heat, pressure loss, and desiccant regeneration are outside this model. Use manufacturer data for equipment performance.",
     "Enthalpy retains the PsychroLib SI reference in every display unit. Sensible and latent rates use the supply entering-humidity convention, so latent is total minus sensible.",
 ]
 WHEEL_FORMULA = ("ṁs = V̇s / vs; ṁe = V̇e / ve; C = ṁ(1.006 + 1.86W); "
                  "Ts,out = Ts,in + εs min(Cs,Ce)/Cs (Te,in − Ts,in); "
                  "Ws,out = Ws,in + εl min(ṁs,ṁe)/ṁs (We,in − Ws,in); "
-                 "he,out = he,in − ṁs/ṁe (hs,out − hs,in); "
-                 "We,out = We,in − ṁs/ṁe (Ws,out − Ws,in)")
+                 "he,core = he,in − ṁs/ṁe (hs,out − hs,in); "
+                 "We,core = We,in − ṁs/ṁe (Ws,out − Ws,in); "
+                 "p = V̇purge / (ṁs vs,out); ṁpurge = p ṁs; ṁs,out = (1 − p) ṁs; ṁe,out = ṁe + ṁpurge; "
+                 "he,out = (ṁe he,core + ṁpurge hs,out) / ṁe,out; "
+                 "We,out = (ṁe We,core + ṁpurge Ws,out) / ṁe,out; "
+                 "Q̇gross = ṁs (hs,out − hs,in); Q̇delivered = ṁs,out (hs,out − hs,in)")
+
+
+def _wheel_purge_fraction():
+    return {**_input("purge_fraction", "Purge percentage", "p", "fraction", 0, 0, 1), "exclusiveMax": True}
+
+
+def _wheel_purge_volume():
+    return _input("purge_volume_flow", "Actual purge airflow", "V̇purge", "m³/s", 0, 0, None)
 
 
 def _wheel_fields(latent=False):
@@ -466,6 +484,7 @@ def _wheel_fields(latent=False):
     ]
     if latent:
         fields.append(_input("latent_effectiveness", "Latent effectiveness", "εl", "fraction", .65, 0, 1))
+    fields.append(_wheel_purge_fraction())
     return fields
 
 
@@ -489,6 +508,9 @@ def _wheel_calculation(v, wheel_type):
             "sensible_effectiveness": v["sensible_effectiveness"], "exhaust_flow_ratio": exhaust_mass / supply_mass}
     if wheel_type == "enthalpy":
         step["latent_effectiveness"] = v["latent_effectiveness"]
+    for key in ("purge_fraction", "purge_volume_flow"):
+        if key in v:
+            step[key] = v[key]
     result = simulate_process({"initial": supply_input, "steps": [step], "pressure": v["pressure"],
                                "dry_air_mass_flow": supply_mass})
     wheel = result["segments"][0]["wheel"]
@@ -496,23 +518,38 @@ def _wheel_calculation(v, wheel_type):
     rows = [
         *_wheel_outlet_rows(supply_out, "supply_outlet_", "Supply outlet"),
         *_wheel_outlet_rows(exhaust_out, "exhaust_outlet_", "Exhaust outlet"),
-        _out("supply_dry_air_mass_flow", "Supply dry-air mass flow", supply_mass, "kg/s"),
-        _out("exhaust_dry_air_mass_flow", "Exhaust dry-air mass flow", exhaust_mass, "kg/s"),
+        _out("supply_dry_air_mass_flow", "Supply inlet dry-air mass flow", supply_mass, "kg/s"),
+        _out("exhaust_dry_air_mass_flow", "Exhaust inlet dry-air mass flow", exhaust_mass, "kg/s"),
         _out("exhaust_flow_ratio", "Exhaust / supply dry-air mass-flow ratio", exhaust_mass / supply_mass, "fraction"),
-        _out("supply_outlet_airflow", "Actual supply outlet airflow", supply_mass * supply_out["specific_volume"], "m³/s"),
-        _out("exhaust_outlet_airflow", "Actual exhaust outlet airflow", exhaust_mass * exhaust_out["specific_volume"], "m³/s"),
+        _out("supply_outlet_airflow", "Delivered supply outlet airflow", wheel["supply_outlet_volume_flow"], "m³/s"),
+        _out("exhaust_outlet_airflow", "Actual exhaust outlet airflow including purge", wheel["exhaust_outlet_volume_flow"], "m³/s"),
+        _out("supply_outlet_dry_air_mass_flow", "Delivered supply dry-air mass flow", wheel["supply_outlet_dry_air_mass_flow"], "kg/s"),
+        _out("exhaust_outlet_dry_air_mass_flow", "Exhaust outlet dry-air mass flow including purge", wheel["exhaust_outlet_dry_air_mass_flow"], "kg/s"),
+        _out("purge_fraction", "Purge share of gross supply outlet airflow", wheel["purge_fraction"], "fraction"),
+        _out("purge_volume_flow", "Actual purge airflow at supply outlet", wheel["purge_volume_flow"], "m³/s"),
+        _out("purge_dry_air_mass_flow", "Purge dry-air mass flow", wheel["purge_dry_air_mass_flow"], "kg/s"),
         *[_out(key, label, wheel[key], "kW") for key, label in (
-            ("total_load", "Total heat added to supply"), ("sensible_load", "Sensible heat added to supply"),
-            ("latent_load", "Latent heat added to supply"), ("exhaust_total_load", "Total heat added to exhaust"))],
-        _out("moisture_transfer_rate", "Moisture transferred into supply", wheel["moisture_transfer_rate"], "kg/h"),
-        _out("exhaust_moisture_transfer_rate", "Moisture transferred into exhaust", wheel["exhaust_moisture_transfer_rate"], "kg/h"),
+            ("total_load", "Gross core total recovery"), ("sensible_load", "Gross core sensible recovery"),
+            ("latent_load", "Gross core latent recovery"), ("exhaust_total_load", "Gross core heat added to exhaust"),
+            ("delivered_total_load", "Delivered total recovery"), ("delivered_sensible_load", "Delivered sensible recovery"),
+            ("delivered_latent_load", "Delivered latent recovery"), ("purge_total_load", "Recovery diverted with purge"))],
+        _out("moisture_transfer_rate", "Gross core moisture transferred into supply", wheel["moisture_transfer_rate"], "kg/h"),
+        _out("exhaust_moisture_transfer_rate", "Gross core moisture transferred into exhaust", wheel["exhaust_moisture_transfer_rate"], "kg/h"),
+        _out("delivered_moisture_transfer_rate", "Delivered moisture transfer", wheel["delivered_moisture_transfer_rate"], "kg/h"),
     ]
     substitution = (f"ṁs = {_display_number(v['supply_airflow'])} / {_display_number(supply['specific_volume'])} = {_display_number(supply_mass)} kg/s; "
                     f"ṁe = {_display_number(v['exhaust_airflow'])} / {_display_number(exhaust['specific_volume'])} = {_display_number(exhaust_mass)} kg/s; "
-                    f"Qtotal,s = {_display_number(supply_mass)} × ({_display_number(supply_out['enthalpy'])} − {_display_number(supply['enthalpy'])}) "
+                    f"p = {_display_number(wheel['purge_volume_flow'])} / ({_display_number(supply_mass)} × {_display_number(supply_out['specific_volume'])}) = {_display_number(wheel['purge_fraction'])}; "
+                    f"ṁpurge = {_display_number(wheel['purge_fraction'])} × {_display_number(supply_mass)} = {_display_number(wheel['purge_dry_air_mass_flow'])} kg/s; "
+                    f"ṁs,out = {_display_number(supply_mass)} − {_display_number(wheel['purge_dry_air_mass_flow'])} = {_display_number(wheel['supply_outlet_dry_air_mass_flow'])} kg/s; "
+                    f"ṁe,out = {_display_number(exhaust_mass)} + {_display_number(wheel['purge_dry_air_mass_flow'])} = {_display_number(wheel['exhaust_outlet_dry_air_mass_flow'])} kg/s; "
+                    f"he,out = ({_display_number(exhaust_mass)} × {_display_number(wheel['exhaust_core_outlet']['enthalpy'])} + {_display_number(wheel['purge_dry_air_mass_flow'])} × {_display_number(supply_out['enthalpy'])}) / {_display_number(wheel['exhaust_outlet_dry_air_mass_flow'])} = {_display_number(exhaust_out['enthalpy'])} kJ/kg dry air; "
+                    f"We,out = ({_display_number(exhaust_mass)} × {_display_number(wheel['exhaust_core_outlet']['humidity_ratio'])} + {_display_number(wheel['purge_dry_air_mass_flow'])} × {_display_number(supply_out['humidity_ratio'])}) / {_display_number(wheel['exhaust_outlet_dry_air_mass_flow'])} = {_display_number(exhaust_out['humidity_ratio'])} kg/kg dry air; "
+                    f"Q̇gross = {_display_number(supply_mass)} × ({_display_number(supply_out['enthalpy'])} − {_display_number(supply['enthalpy'])}) "
                     f"= {_display_number(wheel['total_load'])} kW; "
-                    f"ṁwater,s = 3600 × {_display_number(supply_mass)} × ({_display_number(supply_out['humidity_ratio'])} − {_display_number(supply['humidity_ratio'])}) "
-                    f"= {_display_number(wheel['moisture_transfer_rate'])} kg/h")
+                    f"Q̇delivered = {_display_number(wheel['supply_outlet_dry_air_mass_flow'])} × ({_display_number(supply_out['enthalpy'])} − {_display_number(supply['enthalpy'])}) = {_display_number(wheel['delivered_total_load'])} kW; "
+                    f"ṁwater,delivered = 3600 × {_display_number(wheel['supply_outlet_dry_air_mass_flow'])} × ({_display_number(supply_out['humidity_ratio'])} − {_display_number(supply['humidity_ratio'])}) "
+                    f"= {_display_number(wheel['delivered_moisture_transfer_rate'])} kg/h")
     return rows, substitution, result
 
 
@@ -528,6 +565,16 @@ def _dry_wheel(v):
            WHEEL_ASSUMPTIONS, sources=[PSY_SOURCE, WHEEL_SOURCE])
 def _enthalpy_wheel(v):
     return _wheel_calculation(v, "enthalpy")
+
+
+for _wheel_id in ("dry-wheel", "enthalpy-wheel"):
+    _CATALOG[_wheel_id]["optional_inputs"] = [_wheel_purge_volume()]
+    _CATALOG[_wheel_id]["input_basis"] = {
+        "id": "purge", "label": "Purge input", "default": "fraction", "options": [
+            {"key": "fraction", "label": "Percentage", "field": "purge_fraction"},
+            {"key": "volume", "label": "Actual airflow", "field": "purge_volume_flow"},
+        ],
+    }
 
 
 @_register("temperature-unit-conversion", "conversions", "Temperature conversion", [_input("temperature_c", "Temperature", "T", "°C", 25, -273.15, 10000)],
@@ -806,6 +853,21 @@ def _selected_definition(request):
         if selected is None:
             raise ValueError("Unsupported solve_for variable. Choose one of this calculator's solve_for_options.")
         definition.update(inputs=selected["inputs"], formula=selected["formula"])
+    if basis := definition.get("input_basis"):
+        basis_keys = {option["field"] for option in basis["options"]}
+        supplied = basis_keys & request.inputs.keys()
+        if len(supplied) > 1:
+            raise ValueError(f"{basis['label']} accepts only one of: {', '.join(sorted(basis_keys))}.")
+        available = {field["key"]: field for field in [*definition["inputs"], *definition.get("optional_inputs", [])]}
+        selected = available[next(iter(supplied))] if supplied else None
+        fields = []
+        for field in definition["inputs"]:
+            if field["key"] not in basis_keys:
+                fields.append(field)
+            elif selected is not None:
+                fields.append(selected)
+                selected = None
+        definition["inputs"] = fields
     for group in definition.get("state_groups", []):
         selected = [field for field in group["properties"] if field["key"] in request.inputs]
         if len(selected) != 2:
@@ -877,6 +939,8 @@ def _normalize_inputs(request: _EquationInputsRequest) -> tuple[dict, dict, dict
         if field["min"] is not None and value < field["min"] or field["max"] is not None and value > field["max"]:
             allowed = f"between {_display_number(low)} and {_display_number(high)}" if low is not None and high is not None else f"at least {_display_number(low)}" if low is not None else f"at most {_display_number(high)}"
             raise ValueError(f"{field['label']} must be {allowed} {unit}.")
+        if field.get("exclusiveMax") and field["max"] is not None and value >= field["max"]:
+            raise ValueError(f"{field['label']} must be less than {_display_number(high)} {unit}.")
         normalized[key], effective_units[key] = value, unit
     return definition, normalized, effective_units
 
@@ -910,6 +974,8 @@ def convert_equation_inputs(calculator_id: str, inputs: dict[str, float], input_
         constraints[key] = {bound: None if field[bound] is None else float(f"{(field[bound] - conversion['offset']) / conversion['scale']:.12g}")
                             for bound in ("min", "max")}
         constraints[key]["unit"] = unit
+        if field.get("exclusiveMax"):
+            constraints[key]["exclusiveMax"] = True
     return {"calculator_id": calculator_id, "solve_for": solve_for, "inputs": converted, "input_units": units,
             "normalized_inputs": normalized, "normalized_input_units": {field["key"]: field["unit"] for field in definition["inputs"]},
             "constraints": constraints}

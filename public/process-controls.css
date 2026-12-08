@@ -43,3 +43,7 @@
 .process-wheel-airflow{margin-top:16px;padding-top:12px;border-top:1px solid #e2e8f0}
 .process-wheel-airflow>p{margin:7px 0 0;color:#64748b;font-size:10px;line-height:1.5}
 .process-wheel-airflow .process-parameter>span:first-child{font-weight:600;color:#334155}
+
+.process-wheel-purge{margin-top:14px;padding-top:12px;border-top:1px solid #e2e8f0}
+.process-wheel-purge>p{font-size:10px;color:#64748b;line-height:1.5;margin:6px 0 0}
+.process-wheel-purge .process-purge-assumption{font-size:9px}

@@ -55,7 +55,7 @@
     return Math.max(0, Math.min(Math.max(0, count - 1), Number.isInteger(index) ? index : 0));
   }
   function firstWheelIndex(steps, {absoluteOnly = false} = {}) {
-    return (Array.isArray(steps) ? steps : []).findIndex(step => step.kind === 'wheel' && (!absoluteOnly || step.exhaust_volume_flow != null));
+    return (Array.isArray(steps) ? steps : []).findIndex(step => step.kind === 'wheel' && (!absoluteOnly || step.exhaust_volume_flow != null || step.purge_fraction > 0 || step.purge_volume_flow > 0));
   }
   async function requestJson(endpoint, payload, signal) {
     const response = await fetch(endpoint, {method: 'POST', headers: {'Content-Type': 'application/json'}, signal, body: JSON.stringify(payload)});
@@ -75,7 +75,7 @@
     const absoluteWheel = endpoint === '/api/simulate' ? firstWheelIndex(payload.steps, {absoluteOnly: true}) : -1;
     delete payload.dry_air_mass_flow;
     if (String(config.value ?? '').trim() === '') {
-      if (absoluteWheel >= 0) throw new Error('Enter supply airflow before calculating a wheel with actual exhaust airflow.');
+      if (absoluteWheel >= 0) throw new Error('Enter supply airflow before calculating a wheel with actual exhaust airflow or purge.');
       return payload;
     }
     positive(config.value);
@@ -226,7 +226,7 @@
     if (!(mass > 0)) {loadSummary.textContent = 'Add airflow for loads';setStatus('Optional. Enter airflow to calculate heating and cooling loads.');return;}
     const segments = result.segments || [];
     const total = segments.reduce((sum, segment) => sum + (Number(segment.total_load) || 0), 0);
-    loadSummary.textContent = segments.length ? `${format(Math.abs(total))} ${result.units.load} ${total < 0 ? 'cooling' : 'heating'}` : '';
+    loadSummary.textContent = segments.length ? `${format(Math.abs(total))} ${result.units.load} ${segments.some(segment=>segment.wheel?.purge_fraction>0)?'equipment ':''}${total < 0 ? 'cooling' : 'heating'}` : '';
     const massText = `${format(mass, 3)} ${result.units.system === 'IP' ? 'lb/min' : 'kg/s'} dry air`;
     setStatus(isVolume(config.unit) ? `${massText} · Actual ${config.unit} at ${label}` : massText);
   }

@@ -83,7 +83,7 @@
         return `<div><dt data-property-info="${key}">${label}</dt><dd>${escape(number(value))}<small>${escape(unit)}</small></dd></div>`;
       }).join('')}</dl>`;
     }
-    function stream(state, system, title, note) { return `<header><h3>${escape(title)}</h3><span class="process-stream-badge">Calculated</span></header><p class="process-stream-name">${escape(state?.label || note || '')}</p>${values(state, system)}`; }
+    function stream(state, system, title, note, volume = null) { return `<header><h3>${escape(title)}</h3><span class="process-stream-badge">Calculated</span></header><p class="process-stream-name">${escape(state?.label || note || '')}</p>${volume == null ? '' : `<p class="process-stream-flow"><span>${title === 'Supply Outlet' ? 'Net supply airflow' : 'Total exhaust airflow'}</span><strong>${escape(number(volume))} <small>${system === 'IP' ? 'CFM' : 'm³/s'}</small></strong></p>`}${values(state, system)}`; }
     function figure(kind) {
       const item = equipment[kind] || equipment.custom;
       return `<div class="process-unit-figure"><span class="process-flow-line" aria-hidden="true"></span>${item.image ? `<img src="/assets/processes/${item.image}.webp" alt="${escape(item.title)}" width="180" height="120">` : '<span class="process-unit-custom">Air Process</span>'}<span class="process-flow-line" aria-hidden="true"></span></div><p class="process-unit-caption">${escape(item.note)}</p>`;
@@ -170,19 +170,22 @@
       const known = snapshot.states[0];
       html(inletValues, custom || mixing ? '' : `${!showInputs ? `<p class="process-stream-name">${escape(entering?.label || '')}<span class="process-stream-badge">From Previous Step</span></p>` : ''}${values(entering, system, showInputs ? [known.firstProperty, known.property] : [])}`);
       outlet.hidden = custom;
-      html(outlet, stream(leaving, system, mixing ? 'Mixed Air' : wheel ? 'Supply Outlet' : 'Leaving Air'));
+      const wheelResult = wheel ? result?.segments?.[currentStep]?.wheel : null;
+      html(outlet, stream(leaving, system, mixing ? 'Mixed Air' : wheel ? 'Supply Outlet' : 'Leaving Air', null, wheelResult?.supply_outlet_volume_flow));
       exhaust.hidden = !wheel;
       wheelInlet.hidden = !wheel;
       if ((wheel ? currentStep : null) !== exhaustStep) {
         window.PsychroProcessControls?.mountWheelExhaust?.(wheel ? wheelInlet : null, currentStep);
         exhaustStep = wheel ? currentStep : null;
       }
-      html(exhaust, wheel ? stream(result?.segments?.[currentStep]?.wheel?.exhaust_outlet, system, 'Exhaust Outlet') : '');
+      html(exhaust, wheel ? stream(wheelResult?.exhaust_outlet, system, 'Exhaust Outlet', null, wheelResult?.exhaust_outlet_volume_flow) : '');
+      const purgeOutput=editor?.querySelector(`[data-purge-result="${currentStep}"]`);
+      if(purgeOutput)html(purgeOutput,wheelResult?.purge_fraction>0?`${fresh?'Purge to exhaust':'Previous purge'}: <strong>${escape(number(wheelResult.purge_volume_flow))} ${system==='IP'?'CFM':'m³/s'}</strong> (${escape(number(wheelResult.purge_fraction*100))}%)`:'');
       fallback.hidden = Boolean(steps.length) || custom;
       html(fallbackFigure, figure(kind));
       if (editor && steps.length) arrangeEquipment(editor, kind);
       const segment = result?.segments?.[currentStep], ip = system === 'IP';
-      html(totals, segment ? `<span class="process-total-status">${fresh ? 'Calculated' : 'Updating. Previous results shown.'}</span>${[['Total heat', segment.total_load], ['Sensible', segment.sensible_load], ['Latent', segment.latent_load]].filter(([, value]) => value != null).map(([label, value]) => `<span>${label}<strong>${escape(number(value))} <small>${ip ? 'Btu/h' : 'kW'}</small></strong></span>`).join('')}` : '');
+      html(totals, segment ? `<span class="process-total-status">${fresh ? 'Calculated' : 'Updating. Previous results shown.'}</span>${(wheelResult?.purge_fraction>0 ? [['Core recovery', segment.total_load], ['Delivered recovery', wheelResult.delivered_total_load], ['Recovery diverted with purge', wheelResult.purge_total_load]] : [['Total heat', segment.total_load], ['Sensible', segment.sensible_load], ['Latent', segment.latent_load]]).filter(([, value]) => value != null).map(([label, value]) => `<span>${label}<strong>${escape(number(value))} <small>${ip ? 'Btu/h' : 'kW'}</small></strong></span>`).join('')}` : '');
       applyDefault(snapshot, result);
     }
     const schedule = () => { cancelAnimationFrame(frame); frame = requestAnimationFrame(refresh); };

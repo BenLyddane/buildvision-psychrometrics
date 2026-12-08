@@ -221,3 +221,15 @@ test('invalid numeric types and overflowing conversions cannot become physical f
   assert.throws(() => massKgS(Number.MIN_VALUE, 'lb/min'));
   assert.throws(() => convertFlow(Number.MAX_VALUE, 'm³/s', 'CFM'));
 });
+
+test('purge requires upstream supply airflow even when exhaust uses a ratio', async () => {
+  const {prepareFlowRequest,firstWheelIndex}=require('../public/flow-controls.js');
+  for(const purge of [{purge_fraction:.05},{purge_volume_flow:.1}]) {
+    const body={units:'SI',initial:{dry_bulb:35,relative_humidity:40},steps:[{kind:'wheel',exhaust_flow_ratio:1,...purge}]};
+    assert.equal(firstWheelIndex(body.steps,{absoluteOnly:true}),0);
+    let calls=0;const request=async()=>{calls++;};
+    await assert.rejects(prepareFlowRequest({value:'',unit:'CFM',referenceIndex:0},body,'/api/simulate',null,request),/Enter supply airflow/);
+    await assert.rejects(prepareFlowRequest({value:'1000',unit:'CFM',referenceIndex:1},body,'/api/simulate',null,request),/before the wheel/);
+    assert.equal(calls,0);
+  }
+});

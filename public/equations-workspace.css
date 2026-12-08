@@ -140,3 +140,5 @@
   #equations .equation-input-label-row > label { font-size: 13px; }
   #equations .equation-state-input .equation-property-label { min-height: 44px; padding-right: 48px; }
 }
+
+.equation-purge-heading select{max-width:240px;min-height:36px;font:inherit}

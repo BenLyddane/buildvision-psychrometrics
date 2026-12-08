@@ -182,3 +182,8 @@ body.has-editable-workspace:has(.has-process-workbench) { overflow:auto; }
   .chart-workspace.has-process-workbench .workspace-chart-pane .chart-stage { height:58dvh; min-height:340px; }
   .has-process-workbench #chart-view .chart-state-values { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
 }
+
+.process-stream-flow{display:flex;align-items:baseline;justify-content:space-between;gap:12px;border-bottom:1px solid #e2e8f0;padding:8px 0;margin:8px 0 14px;font-size:11px;color:#64748b}
+.process-stream-flow strong{font-family:var(--mono,monospace);color:#4034df;font-size:15px}
+.process-stream-flow small{font-size:10px;font-weight:400}
+.process-purge-result{display:block;font-size:11px;color:#4338ca;margin-top:8px;line-height:1.5}

@@ -110,22 +110,28 @@ class ProcessStep(InputModel):
                                              description="Exhaust inlet dry-air mass flow divided by supply inlet dry-air mass flow. Defaults to 1 when exhaust_volume_flow is omitted.")
     exhaust_volume_flow: float | None = Field(default=None, gt=0,
                                               description="Actual volume flow at the exhaust inlet, in m³/s for SI or CFM for IP. Requires supply dry_air_mass_flow and cannot be combined with exhaust_flow_ratio.")
+    purge_fraction: float | None = Field(default=None, ge=0, lt=1,
+        description="Manual purge allowance as a fraction of gross supply outlet dry-air mass flow. Diverted after recovery; additional purge-sector heat and moisture exchange are neglected.")
+    purge_volume_flow: float | None = Field(default=None, ge=0,
+        description="Manual actual purge volume at the calculated supply outlet, in m³/s for SI or CFM for IP. Cannot be combined with purge_fraction.")
 
     @model_validator(mode="after")
     def required_parameters(self):
         ordinary = {"target_dry_bulb", "relative_humidity", "efficiency", "delta_humidity_ratio"}
-        wheel = {"wheel_type", "exhaust", "sensible_effectiveness", "latent_effectiveness", "exhaust_flow_ratio", "exhaust_volume_flow"}
+        wheel = {"wheel_type", "exhaust", "sensible_effectiveness", "latent_effectiveness", "exhaust_flow_ratio", "exhaust_volume_flow", "purge_fraction", "purge_volume_flow"}
         parameters = {name for name in ordinary | wheel if getattr(self, name) is not None}
         if self.kind == "wheel":
             required = {"wheel_type", "exhaust", "sensible_effectiveness"}
             if not required <= parameters or parameters & ordinary:
-                raise ValueError("wheel requires wheel_type, exhaust, and sensible_effectiveness; optional wheel parameters are latent_effectiveness and either exhaust_flow_ratio or exhaust_volume_flow.")
+                raise ValueError("wheel requires wheel_type, exhaust, and sensible_effectiveness; optional parameters are latent_effectiveness, one exhaust-flow basis, and one purge-flow basis.")
             if self.wheel_type == "enthalpy" and self.latent_effectiveness is None:
                 raise ValueError("An enthalpy wheel requires latent_effectiveness between zero and one.")
             if self.wheel_type == "dry" and self.latent_effectiveness not in (None, 0):
                 raise ValueError("A dry wheel transfers sensible heat only; latent_effectiveness must be zero or omitted.")
             if self.exhaust_flow_ratio is not None and self.exhaust_volume_flow is not None:
                 raise ValueError("Provide exhaust_flow_ratio or exhaust_volume_flow, not both.")
+            if self.purge_fraction is not None and self.purge_volume_flow is not None:
+                raise ValueError("Provide purge_fraction or purge_volume_flow, not both.")
             if self.exhaust_flow_ratio is None and self.exhaust_volume_flow is None:
                 self.exhaust_flow_ratio = 1.0
             return self
@@ -148,6 +154,8 @@ class ProcessRequest(Conditions):
     def wheel_volume_requires_supply_flow(self):
         if self.dry_air_mass_flow is None and any(step.exhaust_volume_flow is not None for step in self.steps):
             raise ValueError("Wheel exhaust_volume_flow requires supply dry_air_mass_flow.")
+        if self.dry_air_mass_flow is None and any((step.purge_fraction or 0) > 0 or (step.purge_volume_flow or 0) > 0 for step in self.steps):
+            raise ValueError("Wheel purge requires supply dry_air_mass_flow.")
         return self
 
 
@@ -536,12 +544,13 @@ def _chart_paths(si_states: list[dict], kinds: list[str] | None = None, *, mixin
     return paths
 
 
-def _result(request: Conditions, si_states: list[dict], pressure: float, *, kind: str = "state_sequence") -> dict:
+def _result(request: Conditions, si_states: list[dict], pressure: float, *, kind: str = "state_sequence", state_mass_flows: list[float | None] | None = None) -> dict:
     is_ip = request.units == "IP"
     mass_flow = request.dry_air_mass_flow
-    mass_si = mass_flow / LB_PER_KG / 60 if mass_flow is not None and is_ip else mass_flow
     segments = []
     for index, (before, after) in enumerate(zip(si_states, si_states[1:])):
+        segment_mass = state_mass_flows[index] if state_mass_flows is not None else mass_flow
+        segment_mass_si = segment_mass / LB_PER_KG / 60 if segment_mass is not None and is_ip else segment_mass
         dh = after["enthalpy"] - before["enthalpy"]
         dw = after["humidity_ratio"] - before["humidity_ratio"]
         # Exact decomposition in the SI enthalpy equation: sensible heat at
@@ -553,12 +562,14 @@ def _result(request: Conditions, si_states: list[dict], pressure: float, *, kind
             "from": index, "to": index + 1,
             "delta_enthalpy": dh * (1000 / BTU_PER_LB_TO_J_PER_KG if is_ip else 1),
             "delta_humidity_ratio": dw,
-            "total_load": dh * mass_si * load_factor if mass_si is not None else None,
-            "sensible_load": sensible * mass_si * load_factor if mass_si is not None else None,
-            "latent_load": (dh - sensible) * mass_si * load_factor if mass_si is not None else None,
-            "condensate_rate": max(0.0, -dw) * mass_si * 3600 * water_factor if mass_si is not None else None,
-            "water_added_rate": max(0.0, dw) * mass_si * 3600 * water_factor if mass_si is not None else None,
+            "total_load": dh * segment_mass_si * load_factor if segment_mass_si is not None else None,
+            "sensible_load": sensible * segment_mass_si * load_factor if segment_mass_si is not None else None,
+            "latent_load": (dh - sensible) * segment_mass_si * load_factor if segment_mass_si is not None else None,
+            "condensate_rate": max(0.0, -dw) * segment_mass_si * 3600 * water_factor if segment_mass_si is not None else None,
+            "water_added_rate": max(0.0, dw) * segment_mass_si * 3600 * water_factor if segment_mass_si is not None else None,
         }
+        if state_mass_flows is not None:
+            segment["dry_air_mass_flow"] = segment_mass
         segments.append({key: round(value, 9) if isinstance(value, float) else value for key, value in segment.items()})
     return {
         "engine": ENGINE,
@@ -569,6 +580,7 @@ def _result(request: Conditions, si_states: list[dict], pressure: float, *, kind
         "pressure_pa": round(pressure, 6),
         "pressure_basis": "specified" if request.pressure is not None else "standard atmosphere from elevation" if request.elevation is not None else "standard sea-level atmosphere",
         "dry_air_mass_flow": mass_flow,
+        **({"state_dry_air_mass_flows": state_mass_flows} if state_mass_flows is not None else {}),
         "states": [_display_state(state, request.units) for state in si_states],
         "segments": segments,
         "chart_points_si": [{key: state[key] for key in ("label", "dry_bulb", "humidity_ratio", "enthalpy")} for state in si_states],
@@ -592,7 +604,7 @@ def calculate_process(request: CalculationRequest | dict) -> dict:
     return _result(request, [_state_si(state, request.units, pressure) for state in request.states], pressure)
 
 
-def _wheel_outlets(previous: dict, step: ProcessStep, request: ProcessRequest, pressure: float, label: str) -> tuple[dict, dict]:
+def _wheel_outlets(previous: dict, step: ProcessStep, request: ProcessRequest, pressure: float, label: str, mass: float | None) -> tuple[dict, dict]:
     """Effectiveness model on inlet heat-capacity and dry-air mass bases.
 
     The exhaust state follows conserved enthalpy and vapor, including the
@@ -600,7 +612,6 @@ def _wheel_outlets(previous: dict, step: ProcessStep, request: ProcessRequest, p
     """
     exhaust = _state_si(step.exhaust, request.units, pressure)
     is_ip = request.units == "IP"
-    mass = request.dry_air_mass_flow
     mass_si = mass / (LB_PER_KG * 60) if mass is not None and is_ip else mass
     ratio = step.exhaust_flow_ratio
     if step.exhaust_volume_flow is not None:
@@ -636,20 +647,69 @@ def _wheel_outlets(previous: dict, step: ProcessStep, request: ProcessRequest, p
         exhaust_outlet = _from_tw(exhaust_temperature, exhaust_humidity, pressure, "Wheel exhaust leaving")
     except ValueError as error:
         raise ValueError(f"Wheel exhaust outlet: {error} This dry-air wheel model excludes condensation and frost; reduce effectiveness or change the inlet conditions.") from error
+    exhaust_core_outlet = exhaust_outlet
+    purge_fraction = step.purge_fraction or 0.0
+    purge_mass_si = 0.0
+    if purge_fraction > 0 or (step.purge_volume_flow or 0) > 0:
+        if mass_si is None or mass_si <= 0:
+            raise ValueError("Wheel purge requires a positive supply dry_air_mass_flow in kg/s.")
+        if step.purge_volume_flow is not None:
+            purge_volume_si = step.purge_volume_flow / CFM_PER_M3_S if is_ip else step.purge_volume_flow
+            purge_mass_si = purge_volume_si / supply_outlet["specific_volume"]
+            purge_fraction = purge_mass_si / mass_si
+        else:
+            purge_mass_si = purge_fraction * mass_si
+        if not math.isfinite(purge_mass_si) or not 0 <= purge_mass_si < mass_si or not 0 <= purge_fraction < 1:
+            raise ValueError("Purge airflow must be less than gross supply outlet airflow and leave a positive delivered supply flow.")
+    delivered_mass_si = mass_si - purge_mass_si if mass_si is not None else None
+    exhaust_mass_si = mass_si * ratio if mass_si is not None else None
+    exhaust_outlet_mass_si = exhaust_mass_si + purge_mass_si if exhaust_mass_si is not None else None
+    if exhaust_outlet_mass_si is not None and exhaust_outlet_mass_si > 1_000_000:
+        raise ValueError("Wheel exhaust outlet dry-air mass flow including purge must not exceed 1,000,000 kg/s (132,277,357.31 lb/min).")
+    if purge_mass_si > 0:
+        # Manual allowance: divert recovered supply, then mix adiabatically.
+        # Additional exchange through the physical purge sector is not predicted.
+        mixed_h = (exhaust_mass_si * exhaust_core_outlet["enthalpy"] + purge_mass_si * supply_outlet["enthalpy"]) / exhaust_outlet_mass_si
+        mixed_w = (exhaust_mass_si * exhaust_core_outlet["humidity_ratio"] + purge_mass_si * supply_outlet["humidity_ratio"]) / exhaust_outlet_mass_si
+        mixed_t = (mixed_h - 2501 * mixed_w) / (1.006 + 1.86 * mixed_w)
+        try:
+            exhaust_outlet = _from_tw(mixed_t, mixed_w, pressure, "Wheel exhaust leaving")
+        except ValueError as error:
+            raise ValueError(f"Wheel exhaust outlet after purge: {error} The purge allowance model excludes condensation and frost.") from error
     load_factor = 3412.14163312794 if is_ip else 1.0
     water_factor = LB_PER_KG if is_ip else 1.0
+    mass_factor = LB_PER_KG * 60 if is_ip else 1.0
+    volume_factor = CFM_PER_M3_S if is_ip else 1.0
     sensible = cp_supply * (supply_outlet["dry_bulb"] - previous["dry_bulb"])
     load = delta_enthalpy * mass_si * load_factor if mass_si is not None else None
     moisture = delta_humidity * mass_si * 3600 * water_factor if mass_si is not None else None
+    delivered_mass = delivered_mass_si * mass_factor if purge_mass_si > 0 else mass
+    exhaust_mass = mass * ratio if mass is not None else None
+    final_exhaust_mass = exhaust_outlet_mass_si * mass_factor if purge_mass_si > 0 else exhaust_mass
+    enthalpy_residual = delta_enthalpy + ratio * (exhaust_outlet["enthalpy"] - exhaust["enthalpy"])
+    humidity_residual = delta_humidity + ratio * (exhaust_outlet["humidity_ratio"] - exhaust["humidity_ratio"])
+    if purge_mass_si > 0:
+        enthalpy_residual = ((1 - purge_fraction) * supply_outlet["enthalpy"] + (ratio + purge_fraction) * exhaust_outlet["enthalpy"]
+                             - previous["enthalpy"] - ratio * exhaust["enthalpy"])
+        humidity_residual = ((1 - purge_fraction) * supply_outlet["humidity_ratio"] + (ratio + purge_fraction) * exhaust_outlet["humidity_ratio"]
+                             - previous["humidity_ratio"] - ratio * exhaust["humidity_ratio"])
     return supply_outlet, {
         "wheel_type": step.wheel_type,
         "exhaust_inlet": _display_state(exhaust, request.units),
         "exhaust_outlet": _display_state(exhaust_outlet, request.units),
+        "exhaust_core_outlet": _display_state(exhaust_core_outlet, request.units),
         "exhaust_flow_ratio": ratio,
         "sensible_effectiveness": sensible_effectiveness,
         "latent_effectiveness": latent_effectiveness,
         "supply_dry_air_mass_flow": mass,
-        "exhaust_dry_air_mass_flow": mass * ratio if mass is not None else None,
+        "exhaust_dry_air_mass_flow": exhaust_mass,
+        "supply_outlet_dry_air_mass_flow": delivered_mass,
+        "exhaust_outlet_dry_air_mass_flow": final_exhaust_mass,
+        "supply_outlet_volume_flow": delivered_mass_si * supply_outlet["specific_volume"] * volume_factor if delivered_mass_si is not None else None,
+        "exhaust_outlet_volume_flow": exhaust_outlet_mass_si * exhaust_outlet["specific_volume"] * volume_factor if exhaust_outlet_mass_si is not None else None,
+        "purge_fraction": purge_fraction,
+        "purge_volume_flow": step.purge_volume_flow if step.purge_volume_flow is not None else purge_mass_si * supply_outlet["specific_volume"] * volume_factor,
+        "purge_dry_air_mass_flow": purge_mass_si * mass_factor,
         "delta_enthalpy": delta_enthalpy * (1000 / BTU_PER_LB_TO_J_PER_KG if is_ip else 1),
         "delta_humidity_ratio": delta_humidity,
         "total_load": load,
@@ -658,9 +718,15 @@ def _wheel_outlets(previous: dict, step: ProcessStep, request: ProcessRequest, p
         "moisture_transfer_rate": moisture,
         "exhaust_total_load": -load if load is not None else None,
         "exhaust_moisture_transfer_rate": -moisture if moisture is not None else None,
-        "enthalpy_balance_residual": (delta_enthalpy + ratio * (exhaust_outlet["enthalpy"] - exhaust["enthalpy"])) * (1000 / BTU_PER_LB_TO_J_PER_KG if is_ip else 1),
-        "humidity_ratio_balance_residual": delta_humidity + ratio * (exhaust_outlet["humidity_ratio"] - exhaust["humidity_ratio"]),
-        "basis": "Sensible effectiveness uses the smaller inlet heat-capacity rate; latent effectiveness uses the smaller dry-air mass flow. Exhaust enthalpy and moisture follow conservation.",
+        "delivered_total_load": load * (1 - purge_fraction) if load is not None else None,
+        "delivered_sensible_load": sensible * delivered_mass_si * load_factor if delivered_mass_si is not None else None,
+        "delivered_latent_load": (delta_enthalpy - sensible) * delivered_mass_si * load_factor if delivered_mass_si is not None else None,
+        "delivered_moisture_transfer_rate": moisture * (1 - purge_fraction) if moisture is not None else None,
+        "purge_total_load": load * purge_fraction if load is not None else None,
+        "enthalpy_balance_residual": enthalpy_residual * (1000 / BTU_PER_LB_TO_J_PER_KG if is_ip else 1),
+        "humidity_ratio_balance_residual": humidity_residual,
+        "basis": "Sensible effectiveness uses the smaller inlet heat-capacity rate; latent effectiveness uses the smaller dry-air mass flow. Gross core transfers precede any purge diversion; delivered transfers exclude the diverted air. Exhaust enthalpy and moisture follow the full four-station balance.",
+        "purge_basis": "Manual purge allowance: recovered supply air is diverted into exhaust and mixed adiabatically. Additional purge-sector exchange is neglected and effectiveness is held fixed. Purge volume is actual flow at the supply outlet; purge fraction is relative to gross supply outlet dry-air mass flow. EATR, seal leakage, purge-angle performance and pressure effects are not predicted.",
     }
 
 
@@ -668,13 +734,15 @@ def simulate_process(request: ProcessRequest | dict) -> dict:
     request = ProcessRequest.model_validate(request)
     pressure = resolve_pressure(request)
     states = [_state_si(request.initial, request.units, pressure)]
+    state_mass_flows = [request.dry_air_mass_flow]
     wheels = {}
     for index, step in enumerate(request.steps):
         previous = states[-1]
         label = step.label or {"sensible": "Sensible treatment", "cooling_coil": "Coil leaving", "evaporative": "Evaporative cooling", "humidification": "Isothermal humidification", "wheel": "Wheel supply leaving"}[step.kind]
         if step.kind == "wheel":
-            outlet, wheels[index] = _wheel_outlets(previous, step, request, pressure, label)
+            outlet, wheels[index] = _wheel_outlets(previous, step, request, pressure, label, state_mass_flows[-1])
             states.append(outlet)
+            state_mass_flows.append(wheels[index]["supply_outlet_dry_air_mass_flow"])
             continue
         elif step.kind == "sensible":
             t = temperature_to_si(step.target_dry_bulb, request.units)
@@ -704,7 +772,8 @@ def simulate_process(request: ProcessRequest | dict) -> dict:
             t = previous["dry_bulb"]
             w = previous["humidity_ratio"] + step.delta_humidity_ratio
         states.append(_from_tw(t, w, pressure, label))
-    result = _result(request, states, pressure, kind="simulated_process")
+        state_mass_flows.append(state_mass_flows[-1])
+    result = _result(request, states, pressure, kind="simulated_process", state_mass_flows=state_mass_flows)
     for index, wheel in wheels.items():
         segment = result["segments"][index]
         segment["wheel"] = wheel
@@ -721,7 +790,9 @@ def simulate_process(request: ProcessRequest | dict) -> dict:
         result["assumptions"].extend([
             "Wheel sensible effectiveness uses the minimum inlet moist-air heat-capacity rate. Latent effectiveness uses the minimum dry-air mass flow. Exhaust/supply flow ratio is based on dry-air mass, not volume.",
             "Dry wheels transfer sensible heat only. Enthalpy wheels transfer sensible heat and water vapor; moisture removed from supply enters exhaust and is not condensate.",
-            "Wheel exhaust outlet conserves total moist-air enthalpy and water vapor. Both outlet states must be unsaturated or saturated; condensation, frost, leakage, carryover, pressure loss, motor heat and speed-control performance are not modeled.",
+            "Wheel gross core transfers precede any purge diversion. Delivered recovery excludes energy and vapor carried away by purge; downstream steps use the remaining supply dry-air mass flow.",
+            "Manual purge allowance diverts calculated supply outlet air into the exhaust outlet with adiabatic mixing, holding effectiveness fixed and neglecting additional purge-sector heat and moisture exchange. Actual purge volume is referenced to the calculated supply outlet; a purge fraction uses gross supply outlet dry-air mass. No manufacturer-specific purge performance is inferred.",
+            "Wheel four-station balances conserve total moist-air enthalpy and water vapor. Both core and mixed outlet states must be unsaturated or saturated; condensation, frost, seal leakage, carryover/EATR, purge-angle performance, pressure loss, motor heat and speed-control performance are not modeled.",
         ])
     return result
 

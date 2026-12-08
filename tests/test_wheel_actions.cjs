@@ -99,6 +99,27 @@ test('appended wheel retains the original independent initial pair and prior whe
   }
 });
 
+test('a new chain after purge uses remaining mass while appending preserves original inlet flow', () => {
+  for (const system of ['SI','IP']) {
+    const ctx=context(system),factor=system==='IP'?massFactor:1;
+    ctx.result.kind='simulated_process';
+    ctx.result.states=[state(system,'Inlet'),state(system,'Purged wheel outlet'),state(system,'Heated air')];
+    ctx.result.state_dry_air_mass_flows=[2*factor,1.8*factor,1.8*factor];
+    ctx.result.inputs={initial:{dry_bulb:state(system).dry_bulb,relative_humidity:50},steps:[
+      {kind:'wheel',wheel_type:'enthalpy',purge_fraction:.1},
+      {kind:'sensible',target_dry_bulb:state(system).dry_bulb+5}]};
+    ctx.index=1;
+    const request=buildRequest('enthalpy_wheel',values,ctx);
+    near(request.dry_air_mass_flow,1.8*factor);
+    near(Number(continuationAirflow(ctx).value),1.8*reference.specific_volume*(system==='IP'?2118.880003289315:1000));
+    ctx.index=2;
+    const append=buildRequest('enthalpy_wheel',values,ctx);
+    near(append.dry_air_mass_flow,2*factor);
+    assert.equal(append.steps[0].purge_fraction,.1);
+    assert.equal(continuationAirflow(ctx),undefined);
+  }
+});
+
 test('wheel creation enforces the process limit while allowing a new chain from an earlier state', () => {
   const ctx = context('SI');
   ctx.result.kind = 'simulated_process';

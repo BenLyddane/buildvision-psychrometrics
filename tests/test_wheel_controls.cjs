@@ -206,3 +206,28 @@ test('pressure, supply and exhaust air edits retain actual exhaust volume in reb
     assert.deepEqual(payload.steps[0].exhaust, {label: 'Exhaust entering', dry_bulb: 28, relative_humidity: 40});
   }
 });
+
+test('purge accepts exactly one nonnegative basis and preserves legacy zero defaults', () => {
+  const step = defaultStep('wheel', 35, 'SI');
+  assert.ok(!Object.hasOwn(validateWheelStep(step), 'purge_fraction'));
+  assert.equal(validateWheelStep({...step,purge_fraction:.05}).purge_fraction,.05);
+  assert.equal(validateWheelStep({...step,purge_volume_flow:0}).purge_volume_flow,0);
+  assert.throws(()=>validateWheelStep({...step,purge_fraction:0,purge_volume_flow:0}),/not both/);
+  for(const key of ['purge_fraction','purge_volume_flow']) {
+    for(const bad of ['',NaN,Infinity,-.01])assert.throws(()=>validateWheelStep({...step,[key]:bad}));
+  }
+  assert.throws(()=>validateWheelStep({...step,purge_fraction:1}),/less than/);
+});
+
+test('actual purge converts across system changes without changing physical flow', () => {
+  const original=recipe({...defaultStep('wheel',35,'SI'),purge_volume_flow:.1});
+  const converted=units.convertRecipe(original,'SI','IP');
+  near(converted.steps[0].purge_volume_flow,211.8880003289315);
+  near(buildPayload(snapshot,converted).steps[0].purge_volume_flow,.1);
+  for(const displayUnit of ['m³/s','L/s','CFM']) {
+    const value=units.convert(.1,'purge_volume_flow','m³/s',displayUnit);
+    near(units.convert(value,'purge_volume_flow',displayUnit,'m³/s'),.1);
+  }
+  assert.deepEqual(units.bounds('purge_fraction','%'),{unit:'%',min:0,max:100,exclusiveMax:true});
+  assert.equal(units.bounds('purge_volume_flow','CFM').exclusiveMin,undefined);
+});

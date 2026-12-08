@@ -11,7 +11,7 @@ import textwrap
 from copy import deepcopy
 from xml.sax.saxutils import escape
 
-from .engine import BTU_PER_LB_TO_J_PER_KG, LB_PER_KG, unit_labels
+from .engine import BTU_PER_LB_TO_J_PER_KG, CFM_PER_M3_S, LB_PER_KG, unit_labels
 
 WIDTH = 1120
 INDIGO = "#3F31DE"
@@ -19,6 +19,7 @@ TEAL = "#0E7490"
 INK = "#1E1A4D"
 MUTED = "#64748B"
 BORDER = "#E2E8F0"
+PURGE = "#B45309"
 
 
 def _clean(value):
@@ -66,8 +67,11 @@ def _humidity(units):
     return (7000, "grains/lb") if units["system"] == "IP" else (1000, "g/kg")
 
 
-def _stream(identifier, label, role, state, mass):
-    return {"id": identifier, "label": label, "role": role, "state": dict(state), "mass_flow": mass}
+def _stream(identifier, label, role, state, mass, volume_flow=None):
+    stream = {"id": identifier, "label": label, "role": role, "state": dict(state), "mass_flow": mass}
+    if volume_flow is not None:
+        stream["volume_flow"] = volume_flow
+    return stream
 
 
 def _stream_card(stream, x, y, units, color=INDIGO):
@@ -76,15 +80,19 @@ def _stream_card(stream, x, y, units, color=INDIGO):
     mass = stream["mass_flow"]
     label = stream["label"]
     mass_text = "Airflow not supplied" if mass is None else f'{_num(mass)} {units["mass_flow"]}'
+    volume = stream.get("volume_flow")
+    height = 154 if volume is not None else 142
+    flow_text = (_text(x + 18, y + 126, f'{_num(volume)} {"CFM" if units["system"] == "IP" else "m³/s"} actual', 12, color)
+                 + _text(x + 18, y + 146, mass_text, 11, MUTED)) if volume is not None else _text(x + 18, y + 128, mass_text, 12, MUTED)
     return (f'<g class="process-stream" data-stream="{escape(stream["id"])}"><title>{escape(_clean(state.get("label", label)))}</title>'
-            + _rect(x, y, 248, 142)
-            + _rect(x, y, 4, 142, color, color, 2)
+            + _rect(x, y, 248, height)
+            + _rect(x, y, 4, height, color, color, 2)
             + _text(x + 18, y + 25, label.upper(), 12, color, 600, letter_spacing=".7")
             + _text(x + 18, y + 60, f'{_num(state["dry_bulb"])} {units["temperature"]}', 27, INK, 600)
             + _text(x + 230, y + 60, f'{_num(state["relative_humidity"])}% RH', 14, MUTED, text_anchor="end")
             + _text(x + 18, y + 83, f'W  {_num(state["humidity_ratio"] * scale)} {moisture_unit}', 14)
             + _text(x + 18, y + 105, f'h   {_num(state["enthalpy"])} {units["enthalpy"]}', 14)
-            + _text(x + 18, y + 128, mass_text, 12, MUTED) + '</g>')
+            + flow_text + '</g>')
 
 
 def _metric(key, label, value, unit):
@@ -96,7 +104,7 @@ def _equation(label, formula, substitution):
 
 
 def _heat_equation(result, a, b, segment, label="Air-side heat transfer"):
-    mass = result.get("dry_air_mass_flow")
+    mass = segment.get("dry_air_mass_flow", result.get("dry_air_mass_flow"))
     factor = 60 if result["units"]["system"] == "IP" else 1
     suffix = " × 60" if factor == 60 else ""
     formula = f'Q = m × (h₂ − h₁){suffix}'
@@ -110,7 +118,7 @@ def _heat_equation(result, a, b, segment, label="Air-side heat transfer"):
 def _moisture_equation(result, a, b, segment, kind):
     units = result["units"]
     scale, moisture_unit = _humidity(units)
-    mass = result.get("dry_air_mass_flow")
+    mass = segment.get("dry_air_mass_flow", result.get("dry_air_mass_flow"))
     seconds = 60 if units["system"] == "IP" else 3600
     sign = -1 if kind == "cooling_coil" else 1
     label = "Condensate removed" if sign == -1 else "Moisture added"
@@ -129,6 +137,9 @@ def _wheel_data(result, segment, index):
     wheel = segment["wheel"]
     a, b = (result["states"][segment[key]] for key in ("from", "to"))
     e, f = wheel["exhaust_inlet"], wheel["exhaust_outlet"]
+    core = wheel.get("exhaust_core_outlet", f)
+    purge_fraction = wheel.get("purge_fraction", 0)
+    has_purge = purge_fraction > 0
     units = result["units"]
     scale, moisture_unit = _humidity(units)
     ratio = wheel["exhaust_flow_ratio"]
@@ -141,24 +152,51 @@ def _wheel_data(result, segment, index):
                   f'{_num(a["dry_bulb"])} + {_num(sensible)} × {_num(capacity_ratio, 4)} × ({_num(e["dry_bulb"])} − {_num(a["dry_bulb"])}) = {_num(b["dry_bulb"])} {units["temperature"]}'),
         _equation("Supply leaving moisture", "Wₛ,out = Wₛ,in + εₗ × min(1, r) × (Wₑ,in − Wₛ,in)",
                   f'{_num(a["humidity_ratio"] * scale)} + {_num(latent)} × {_num(min(1, ratio))} × ({_num(e["humidity_ratio"] * scale)} − {_num(a["humidity_ratio"] * scale)}) = {_num(b["humidity_ratio"] * scale)} {moisture_unit}'),
-        _equation("Exhaust enthalpy balance", "hₑ,out = hₑ,in − (hₛ,out − hₛ,in) / r",
-                  f'{_num(e["enthalpy"])} − ({_num(b["enthalpy"])} − {_num(a["enthalpy"])}) / {_num(ratio, 4)} = {_num(f["enthalpy"])} {units["enthalpy"]}'),
-        _equation("Exhaust moisture balance", "Wₑ,out = Wₑ,in − (Wₛ,out − Wₛ,in) / r",
-                  f'{_num(e["humidity_ratio"] * scale)} − ({_num(b["humidity_ratio"] * scale)} − {_num(a["humidity_ratio"] * scale)}) / {_num(ratio, 4)} = {_num(f["humidity_ratio"] * scale)} {moisture_unit}'),
+        _equation("Core exhaust enthalpy" if has_purge else "Exhaust enthalpy balance",
+                  f'hₑ,{"core" if has_purge else "out"} = hₑ,in − (hₛ,out − hₛ,in) / r',
+                  f'{_num(e["enthalpy"])} − ({_num(b["enthalpy"])} − {_num(a["enthalpy"])}) / {_num(ratio, 4)} = {_num(core["enthalpy"])} {units["enthalpy"]}'),
+        _equation("Core exhaust moisture" if has_purge else "Exhaust moisture balance",
+                  f'Wₑ,{"core" if has_purge else "out"} = Wₑ,in − (Wₛ,out − Wₛ,in) / r',
+                  f'{_num(e["humidity_ratio"] * scale)} − ({_num(b["humidity_ratio"] * scale)} − {_num(a["humidity_ratio"] * scale)}) / {_num(ratio, 4)} = {_num(core["humidity_ratio"] * scale)} {moisture_unit}'),
     ]
+    supply_mass = wheel["supply_dry_air_mass_flow"]
+    exhaust_mass = wheel["exhaust_dry_air_mass_flow"]
+    supply_outlet_mass = wheel.get("supply_outlet_dry_air_mass_flow", supply_mass)
+    exhaust_outlet_mass = wheel.get("exhaust_outlet_dry_air_mass_flow", exhaust_mass)
+    volume_unit = "CFM" if units["system"] == "IP" else "m³/s"
+    metrics = [_metric("sensible_effectiveness", "Sensible efficiency εₛ", sensible * 100, "%"),
+               _metric("latent_effectiveness", "Latent efficiency εₗ", latent * 100, "%"),
+               _metric("total_load", "Gross core recovery" if has_purge else "Supply heat transfer", wheel["total_load"], units["load"]),
+               _metric("delivered_total_load", "Delivered recovery", wheel["delivered_total_load"], units["load"]) if has_purge else
+               _metric("moisture_transfer_rate", "Supply vapor transfer", wheel["moisture_transfer_rate"], units["water_rate"])]
+    if has_purge:
+        equations.extend([
+            _equation("Exhaust enthalpy after purge mixing", "hₑ,out = (r × hₑ,core + p × hₛ,out) / (r + p)",
+                      f'({_num(ratio, 4)} × {_num(core["enthalpy"])} + {_num(purge_fraction, 4)} × {_num(b["enthalpy"])}) / {_num(ratio + purge_fraction, 4)} = {_num(f["enthalpy"])} {units["enthalpy"]}'),
+            _equation("Exhaust moisture after purge mixing", "Wₑ,out = (r × Wₑ,core + p × Wₛ,out) / (r + p)",
+                      f'({_num(ratio, 4)} × {_num(core["humidity_ratio"] * scale)} + {_num(purge_fraction, 4)} × {_num(b["humidity_ratio"] * scale)}) / {_num(ratio + purge_fraction, 4)} = {_num(f["humidity_ratio"] * scale)} {moisture_unit}'),
+            _equation("Purge diverted at the supply outlet", "mₚ = p × mₛ; Vₚ = mₚ × vₛ,out",
+                      f'{_num(purge_fraction, 4)} × {_num(supply_mass)} = {_num(wheel["purge_dry_air_mass_flow"])} {units["mass_flow"]}; Vₚ = {_num(wheel["purge_volume_flow"])} {volume_unit}'),
+            _equation("Recovery delivered with the remaining supply", "Qdelivered = (1 − p) × Qcore",
+                      f'(1 − {_num(purge_fraction, 4)}) × {_num(wheel["total_load"])} = {_num(wheel["delivered_total_load"])} {units["load"]}'),
+        ])
+
+    def stream(identifier, label, role, state, mass):
+        return _stream(identifier, label, role, state, mass, mass * state["specific_volume"] if mass is not None else None)
+
     return {"id": f"process-{index + 1}", "kind": "wheel", "title": "Enthalpy recovery wheel" if wheel["wheel_type"] == "enthalpy" else "Dry sensible wheel",
             "subtitle": f'Two airstreams · r = exhaust / supply dry-air mass = {_num(ratio, 4)}',
-            "wheel_type": wheel["wheel_type"], "width": WIDTH, "height": 774,
-            "streams": [_stream("supply_inlet", "Supply inlet", "inlet", a, wheel["supply_dry_air_mass_flow"]),
-                        _stream("supply_outlet", "Supply outlet", "outlet", b, wheel["supply_dry_air_mass_flow"]),
-                        _stream("exhaust_inlet", "Exhaust inlet", "inlet", e, wheel["exhaust_dry_air_mass_flow"]),
-                        _stream("exhaust_outlet", "Exhaust outlet", "outlet", f, wheel["exhaust_dry_air_mass_flow"])],
-            "metrics": [_metric("sensible_effectiveness", "Sensible efficiency εₛ", sensible * 100, "%"),
-                        _metric("latent_effectiveness", "Latent efficiency εₗ", latent * 100, "%"),
-                        _metric("total_load", "Supply heat transfer", wheel["total_load"], units["load"]),
-                        _metric("moisture_transfer_rate", "Supply vapor transfer", wheel["moisture_transfer_rate"], units["water_rate"])],
+            "wheel_type": wheel["wheel_type"], "width": WIDTH, "height": 1068 if has_purge else 774,
+            "streams": [stream("supply_inlet", "Supply inlet", "inlet", a, supply_mass),
+                        stream("supply_outlet", "Supply outlet", "outlet", b, supply_outlet_mass),
+                        stream("exhaust_inlet", "Exhaust inlet", "inlet", e, exhaust_mass),
+                        stream("exhaust_outlet", "Exhaust outlet", "outlet", f, exhaust_outlet_mass)],
+            "purge": {"fraction": purge_fraction, "mass_flow": wheel.get("purge_dry_air_mass_flow", 0),
+                      "volume_flow": wheel.get("purge_volume_flow", 0), "volume_unit": volume_unit},
+            "metrics": metrics,
             "equations": equations,
-            "note": "C = dry-air mass flow × moist-air heat capacity. Positive transfer adds to supply; exhaust transfer is equal and opposite. Vapor transfer is not condensate.",
+            "note": ("Manual purge diverts recovered supply air into core exhaust after exchange. Delivered recovery excludes purge. Additional purge-sector exchange and leakage are not modeled. C = dry-air mass flow × moist-air heat capacity; positive recovery adds energy to supply."
+                     if has_purge else "C = dry-air mass flow × moist-air heat capacity. Positive transfer adds to supply; exhaust transfer is equal and opposite. Vapor transfer is not condensate."),
             "units": units}
 
 
@@ -188,7 +226,7 @@ def _ordinary_data(result, segment, index, step):
     kind = step.get("kind", "connection")
     units = result["units"]
     scale, moisture_unit = _humidity(units)
-    mass = result.get("dry_air_mass_flow")
+    mass = segment.get("dry_air_mass_flow", result.get("dry_air_mass_flow"))
     heating = b["dry_bulb"] >= a["dry_bulb"]
     titles = {"sensible": "Sensible heating" if heating else "Sensible cooling", "cooling_coil": "Cooling and dehumidification", "evaporative": "Direct evaporative cooling", "humidification": "Isothermal humidification", "connection": "Air-state process balance"}
     subtitles = {"sensible": "Temperature changes at constant humidity ratio", "cooling_coil": "Air cools across a coil; removed moisture drains as condensate", "evaporative": "Water evaporates into air at constant moist-air enthalpy", "humidification": "Moisture is added; external heat holds dry-bulb temperature", "connection": "Energy and moisture difference between the specified air states"}
@@ -246,6 +284,20 @@ def _wheel_equipment(identifier):
                   '<path d="M575 246 L576 256 L566 255" fill="none" stroke="#3F31DE" stroke-width="2"/>',
                   '</g>'])
     return ''.join(parts)
+
+
+def _purge_branch(diagram):
+    purge = diagram["purge"]
+    path = "M776 184 V348 C792 348 792 372 776 372 V450 H322 V370"
+    label = f'Purge to exhaust: {_num(purge["volume_flow"])} {purge["volume_unit"]} ({_num(purge["fraction"] * 100)}%)'
+    return (f'<g class="process-purge"><title>{escape(label)} at the supply outlet</title>'
+            + f'<path d="{path}" fill="none" stroke="white" stroke-width="9"/>'
+            + f'<path d="{path}" fill="none" stroke="{PURGE}" stroke-width="3" stroke-linejoin="round"/>'
+            + f'<circle cx="776" cy="184" r="5" fill="{PURGE}"/>'
+            + f'<path d="M322 360 l-6 12 h12 z" fill="{PURGE}"/>'
+            + _text(560, 476, label, 14, PURGE, 600, text_anchor="middle")
+            + _text(560, 496, f'{_num(purge["mass_flow"])} {diagram["units"]["mass_flow"]} diverted from supply', 12, MUTED, text_anchor="middle")
+            + '</g>')
 
 
 def _ordinary_equipment(diagram):
@@ -342,6 +394,9 @@ def _svg(diagram):
                       _text(560, 126, "SUPPLY →", 11, INDIGO, 600, text_anchor="middle", letter_spacing="1"),
                       _text(560, 420, "← EXHAUST", 11, TEAL, 600, text_anchor="middle", letter_spacing="1")])
         metric_y, equation_y = 450, 542
+        if diagram.get("purge", {}).get("fraction", 0) > 0:
+            parts.append(_purge_branch(diagram))
+            metric_y, equation_y = 512, 604
     elif kind == "mixing":
         parts.extend([_mixing_equipment(), _stream_card(streams[0], 28, 110, units),
                       _stream_card(streams[1], 28, 286, units, TEAL), _stream_card(streams[2], 844, 201, units)])
@@ -367,12 +422,20 @@ def _in_units(result, unit_system):
     to_ip = unit_system == "IP"
     enthalpy_factor = 1000 / BTU_PER_LB_TO_J_PER_KG
     factors = {"dry_air_mass_flow": LB_PER_KG * 60, "supply_dry_air_mass_flow": LB_PER_KG * 60,
-               "exhaust_dry_air_mass_flow": LB_PER_KG * 60, "enthalpy": enthalpy_factor,
+               "exhaust_dry_air_mass_flow": LB_PER_KG * 60,
+               "supply_outlet_dry_air_mass_flow": LB_PER_KG * 60,
+               "exhaust_outlet_dry_air_mass_flow": LB_PER_KG * 60,
+               "purge_dry_air_mass_flow": LB_PER_KG * 60,
+               "supply_outlet_volume_flow": CFM_PER_M3_S, "exhaust_outlet_volume_flow": CFM_PER_M3_S,
+               "purge_volume_flow": CFM_PER_M3_S, "enthalpy": enthalpy_factor,
                "delta_enthalpy": enthalpy_factor, "enthalpy_balance_residual": enthalpy_factor,
                "total_load": 3412.14163312794, "sensible_load": 3412.14163312794,
                "latent_load": 3412.14163312794, "exhaust_total_load": 3412.14163312794,
+               "delivered_total_load": 3412.14163312794, "delivered_sensible_load": 3412.14163312794,
+               "delivered_latent_load": 3412.14163312794, "purge_total_load": 3412.14163312794,
                "water_added_rate": LB_PER_KG, "condensate_rate": LB_PER_KG,
                "moisture_transfer_rate": LB_PER_KG, "exhaust_moisture_transfer_rate": LB_PER_KG,
+               "delivered_moisture_transfer_rate": LB_PER_KG,
                "moisture_removed_rate": LB_PER_KG, "specific_volume": 16.01846337396014,
                "density": 1 / 16.01846337396014, "pressure": 1000 / 6894.757293168}
 
@@ -397,6 +460,10 @@ def _in_units(result, unit_system):
     for key in ("dry_air_mass_flow", "pressure"):
         if converted.get(key) is not None:
             converted[key] = converted[key] * factors[key] if to_ip else converted[key] / factors[key]
+    if "state_dry_air_mass_flows" in converted:
+        factor = factors["dry_air_mass_flow"] if to_ip else 1 / factors["dry_air_mass_flow"]
+        converted["state_dry_air_mass_flows"] = [mass * factor if mass is not None else None
+                                                 for mass in converted["state_dry_air_mass_flows"]]
     converted["units"] = unit_labels(unit_system)
     converted.pop("process_diagrams", None)
     return converted

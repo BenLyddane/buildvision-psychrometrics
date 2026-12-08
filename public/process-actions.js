@@ -35,8 +35,9 @@
   }
 
   function sourceMassFlow(result, index) {
-    if (result.dry_air_mass_flow == null) return undefined;
-    let mass = numeric(result.dry_air_mass_flow, 'dry-air mass flow');
+    const stateMass = result.state_dry_air_mass_flows?.[index] ?? result.dry_air_mass_flow;
+    if (stateMass == null) return undefined;
+    let mass = numeric(stateMass, 'dry-air mass flow');
     if (mass < 0) throw new Error('Dry-air mass flow cannot be negative.');
     if (result.kind === 'mixing' && index < 2) {
       const fractionA = result.mixing?.fraction_a ?? result.inputs?.fraction_a;

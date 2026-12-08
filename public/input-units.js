@@ -23,7 +23,7 @@
     dry_bulb: 'temperature', wet_bulb: 'temperature', dew_point: 'temperature',
     target_dry_bulb: 'temperature', dry_air_mass_flow: 'mass_flow', delta_humidity_ratio: 'humidity_ratio',
     sensible_effectiveness: 'effectiveness', latent_effectiveness: 'effectiveness', exhaust_flow_ratio: 'ratio',
-    exhaust_volume_flow: 'volume_flow',
+    exhaust_volume_flow: 'volume_flow', purge_volume_flow: 'volume_flow', purge_fraction: 'effectiveness',
   };
   const native = {
     temperature: ['°C', '°F'], relative_humidity: ['%', '%'], humidity_ratio: ['kg/kg', 'lb/lb'],
@@ -88,11 +88,14 @@
     // Validate units even for properties without upper or lower limits.
     convert(0, property, sourceUnit, unit);
     const source = property === 'delta_humidity_ratio' ? {min: 0, exclusiveMin: true}
+      : property === 'purge_fraction' ? {min: 0, max: 1, exclusiveMax: true}
+      : property === 'purge_volume_flow' ? {min: 0}
       : ['wet_bulb', 'dew_point'].includes(property) ? {min: -100, max: 80} : limits[name] || {};
     const result = {unit};
     // Remove representation noise from HTML constraints, never from input values.
     for (const key of ['min', 'max']) if (source[key] != null) result[key] = Number(convert(source[key], property, sourceUnit, unit).toPrecision(15));
     if (source.exclusiveMin) result.exclusiveMin = true;
+    if (source.exclusiveMax) result.exclusiveMax = true;
     return result;
   }
   function copy(value) {
@@ -115,7 +118,7 @@
     for (const key of ['initial', 'stream_a', 'stream_b']) convertKeys(result[key], stateKeys);
     if (Array.isArray(result.states)) result.states.forEach(state => convertKeys(state, stateKeys));
     if (Array.isArray(result.steps)) result.steps.forEach(step => {
-      convertKeys(step, ['target_dry_bulb', 'relative_humidity', 'delta_humidity_ratio', 'exhaust_volume_flow']);
+      convertKeys(step, ['target_dry_bulb', 'relative_humidity', 'delta_humidity_ratio', 'exhaust_volume_flow', 'purge_volume_flow', 'purge_fraction']);
       convertKeys(step.exhaust, stateKeys);
     });
     result.units = toSystem;

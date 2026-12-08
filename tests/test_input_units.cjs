@@ -44,6 +44,26 @@ test('actual exhaust airflow has independent volume units and positive bounds', 
   }
 });
 
+test('manual purge permits zero, limits percentage, and converts actual volume across recipes', () => {
+  assert.equal(nativeUnit('purge_fraction', 'SI'), 'fraction');
+  assert.equal(nativeUnit('purge_fraction', 'IP'), 'fraction');
+  near(convert(5, 'purge_fraction', '%', 'fraction'), .05);
+  assert.deepEqual(bounds('purge_fraction', '%'), {unit: '%', min: 0, max: 100, exclusiveMax: true});
+  assert.deepEqual(bounds('purge_volume_flow', 'CFM'), {unit: 'CFM', min: 0});
+  const recipe = {units: 'SI', steps: [
+    {kind: 'wheel', purge_volume_flow: .05, field_units: {purge_volume_flow: 'CFM'}},
+    {kind: 'wheel', purge_fraction: .04, field_units: {purge_fraction: '%'}},
+    {kind: 'wheel', purge_volume_flow: 0},
+  ]};
+  const converted = convertRecipe(recipe, 'SI', 'IP');
+  near(converted.steps[0].purge_volume_flow, .05 * 2118.880003289315);
+  assert.equal(converted.steps[0].field_units.purge_volume_flow, 'CFM');
+  assert.equal(converted.steps[1].purge_fraction, .04);
+  assert.equal(converted.steps[2].purge_volume_flow, 0);
+  near(convertRecipe(converted, 'IP', 'SI').steps[0].purge_volume_flow, .05);
+  assert.equal(recipe.steps[0].purge_volume_flow, .05);
+});
+
 test('conversion round trips avoid display-rounding drift', () => {
   const samples = {dry_bulb: 24.123456789123, wet_bulb: -12.23456789123, dew_point: 13.12345678912,
     relative_humidity: 12.3456789123, humidity_ratio: .000123456789123, enthalpy: 52.123456789,

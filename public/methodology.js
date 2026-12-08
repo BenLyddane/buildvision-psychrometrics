@@ -12,7 +12,9 @@
     const solveOption=selectedSolveOption(calculator,saved);
     if(solveOption)return solveOption.inputs;
     const groups=calculator.state_groups||[],emitted=new Set();
-    return calculator.inputs.flatMap(field=>{
+    const basis=calculator.input_basis,selectedBasis=basis?.options.find(option=>option.key===(saved.input_basis?.[basis.id]||basis.default));
+    return calculator.inputs.flatMap(original=>{
+      const field=basis?.options.some(option=>option.field===original.key)?availableFields(calculator).find(item=>item.key===selectedBasis?.field)||original:original;
       const group=groups.find(item=>item.properties.some(property=>property.key===field.key));
       if(!group)return[field];
       if(emitted.has(group.id))return[];
@@ -23,7 +25,7 @@
     });
   }
   function availableFields(calculator) {
-    return[...new Map([...calculator.inputs,...(calculator.state_groups||[]).flatMap(group=>group.properties),
+    return[...new Map([...calculator.inputs,...(calculator.optional_inputs||[]),...(calculator.state_groups||[]).flatMap(group=>group.properties),
       ...(calculator.solve_for_options||[]).flatMap(option=>option.inputs)].map(field=>[field.key,field])).values()];
   }
   function selectedFormula(calculator,saved) {return selectedSolveOption(calculator,saved)?.formula||calculator.formula;}
@@ -122,7 +124,7 @@
     function initialValues(calculator,retainedUnits={},retainedOutputUnits={},outputSystem=null,configuration={}) {
       const saved={inputs:{},input_units:{},native_values:{},output_units:{...retainedOutputUnits},output_system:outputSystem||state.preferredSystem,
         state_properties:Object.fromEntries((calculator.state_groups||[]).map(group=>[group.id,[...(configuration.state_properties?.[group.id]||group.default_properties)]])),
-        solve_for:configuration.solve_for||calculator.default_solve_for,diagram_units:outputSystem||state.preferredSystem,result:null,signature:null};
+        input_basis:{...configuration.input_basis},solve_for:configuration.solve_for||calculator.default_solve_for,diagram_units:outputSystem||state.preferredSystem,result:null,signature:null};
       activeFields(calculator,saved).forEach(field=>{
         const unit=choices(field).includes(retainedUnits[field.key])?retainedUnits[field.key]:preferredUnit(field,state.preferredSystem);
         saved.input_units[field.key]=unit;saved.native_values[field.key]=field.default;saved.inputs[field.key]=fromNative(field,field.default,unit);
@@ -144,6 +146,29 @@
       setKnownValue(saved,field,resolved?.[property]);
       invalidate(entry);renderCalculator(entry);
       detail.querySelector(`[data-state-group="${CSS.escape(group.id)}"][data-property-index="${index}"]`)?.focus();
+    }
+    async function changeInputBasis(entry,key) {
+      const saved=calculatorValues.get(entry.calculator.id),basis=entry.calculator.input_basis;
+      const selected=basis?.options.find(option=>option.key===key);
+      if(!selected)return;
+      const previous=basis.options.find(option=>option.key===(saved.input_basis?.[basis.id]||basis.default));
+      const field=availableFields(entry.calculator).find(item=>item.key===selected.field);
+      let nativeValue=0;
+      if(saved.native_values[previous.field]!==0){
+        const signature=requestSignature(entry.calculator,saved),revision=++solveRevision;
+        clearTimeout(debounce);await calculate(entry);
+        if(revision!==solveRevision||state.selected!==entry.calculator.id||calculatorValues.get(entry.calculator.id)!==saved)return;
+        if(requestSignature(entry.calculator,saved)!==signature){
+          const select=detail.querySelector('[data-input-basis]');
+          if(select)select.value=saved.input_basis?.[basis.id]||basis.default;
+          return;
+        }
+        const row=saved.result?.results.find(item=>item.key===field.key);
+        if(!row){detail.querySelector('[data-input-basis]').value=previous.key;return;}
+        nativeValue=Number.isFinite(row.native_value)?toNative(field,row.native_value,row.native_unit||field.unit):toNative(field,row.value,row.unit);
+      }
+      saved.input_basis={...saved.input_basis,[basis.id]:key};setKnownValue(saved,field,nativeValue);
+      invalidate(entry);renderCalculator(entry);detail.querySelector('[data-input-basis]')?.focus();
     }
     async function changeSolveFor(entry,key) {
       const saved=calculatorValues.get(entry.calculator.id),option=entry.calculator.solve_for_options.find(item=>item.key===key);
@@ -223,7 +248,8 @@
         const selected=saved.input_units[field.key],bounds=constraints(field,selected),group=field.state_group,label=efficiencyLabel(field);
         const groupTitle=group&&field.property_index===0?`<div class="equation-state-heading"><strong>${escape(group.label)}</strong><span>Choose two independent properties.</span></div>`:'';
         const propertySelect=group?`<label for="eq-property-${index}" class="equation-property-label">Known property ${field.property_index+1}</label><select id="eq-property-${index}" class="equation-property-select" data-state-group="${escape(group.id)}" data-property-index="${field.property_index}" aria-label="${escape(group.label)} known property ${field.property_index+1}">${group.properties.map(option=>`<option value="${escape(option.property)}" ${option.property===field.property?'selected':''} ${independentPair(option.property,saved.state_properties[group.id][1-field.property_index])?'':'disabled'}>${escape(option.label)}</option>`).join('')}</select>`:'';
-        return`${groupTitle}<div class="equation-input${group?' equation-state-input':''}${isEfficiency(field)?' equation-efficiency':''}">${propertySelect}<div class="equation-input-label-row"><label for="eq-value-${index}"><span>${escape(label)}</span><code>${escape(field.symbol)}</code></label><button type="button" class="equation-input-help" data-help-title="${escape(label)}" data-help-explanation="${escape(field.explanation||field.description)}" aria-label="What is ${escape(label.toLowerCase())}?" aria-expanded="false" aria-controls="equation-definition-popover"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3M12 17h.01"/></svg></button></div><div class="equation-input-value"><input id="eq-value-${index}" type="number" step="any" inputmode="decimal" data-input-key="${escape(field.key)}" aria-label="${escape(label)}" value="${escape(inputText(saved.inputs[field.key]))}" ${bounds.min!=null?`min="${bounds.min}"`:''} ${bounds.max!=null?`max="${bounds.max}"`:''} aria-describedby="eq-description-${index} eq-error-${index}"><select data-input-unit="${escape(field.key)}" aria-label="${escape(label)} unit" title="${escape(selected)}">${choices(field).map(unit=>`<option value="${escape(unit)}" ${unit===selected?'selected':''}>${escape(unit)}</option>`).join('')}</select></div>${isEfficiency(field)?efficiencySlider(field,saved):''}${field.role&&normalize(field.role)!==normalize(field.label)?`<p class="equation-input-role">${escape(field.role)}</p>`:''}<p id="eq-description-${index}" class="sr-only">${escape(field.description)}</p><p id="eq-error-${index}" class="equation-input-error" hidden></p></div>`;
+        const basis=calculator.input_basis,basisControl=basis?.options.some(option=>option.field===field.key)?`<div class="equation-state-heading equation-purge-heading"><label for="equation-input-basis">${escape(basis.label)}</label><select id="equation-input-basis" data-input-basis aria-label="${escape(basis.label)}">${basis.options.map(option=>`<option value="${escape(option.key)}"${option.key===(saved.input_basis?.[basis.id]||basis.default)?' selected':''}>${escape(option.label)}</option>`).join('')}</select><span>Allowance at the supply outlet. Use 0 for no purge.</span></div>`:'';
+        return`${groupTitle}${basisControl}<div class="equation-input${group?' equation-state-input':''}${isEfficiency(field)?' equation-efficiency':''}">${propertySelect}<div class="equation-input-label-row"><label for="eq-value-${index}"><span>${escape(label)}</span><code>${escape(field.symbol)}</code></label><button type="button" class="equation-input-help" data-help-title="${escape(label)}" data-help-explanation="${escape(field.explanation||field.description)}" aria-label="What is ${escape(label.toLowerCase())}?" aria-expanded="false" aria-controls="equation-definition-popover"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3M12 17h.01"/></svg></button></div><div class="equation-input-value"><input id="eq-value-${index}" type="number" step="any" inputmode="decimal" data-input-key="${escape(field.key)}" aria-label="${escape(label)}" value="${escape(inputText(saved.inputs[field.key]))}" ${bounds.min!=null?`min="${bounds.min}"`:''} ${bounds.max!=null?`max="${bounds.max}"`:''} aria-describedby="eq-description-${index} eq-error-${index}"><select data-input-unit="${escape(field.key)}" aria-label="${escape(label)} unit" title="${escape(selected)}">${choices(field).map(unit=>`<option value="${escape(unit)}" ${unit===selected?'selected':''}>${escape(unit)}</option>`).join('')}</select></div>${isEfficiency(field)?efficiencySlider(field,saved):''}${field.role&&normalize(field.role)!==normalize(field.label)?`<p class="equation-input-role">${escape(field.role)}</p>`:''}<p id="eq-description-${index}" class="sr-only">${escape(field.description)}</p><p id="eq-error-${index}" class="equation-input-error" hidden></p></div>`;
       }).join('')}</div><div class="equation-calculate-actions"><button type="button" class="equation-reset-inputs">Reset Inputs</button><span class="equation-calculation-state" role="status"></span></div><div class="equation-calculation-error" role="alert" hidden></div></form><div class="equation-calculation-result" hidden></div>`;
       const form=target.querySelector('form');
       form.addEventListener('submit',event=>{event.preventDefault();schedule(entry,0);});
@@ -243,6 +269,7 @@
         event.target.value=inputText(saved.inputs[key]);
       });
       form.addEventListener('change',event=>{
+        if(event.target.matches('[data-input-basis]')){changeInputBasis(entry,event.target.value);return;}
         if(event.target.matches('[data-solve-for]')){changeSolveFor(entry,event.target.value);return;}
         if(event.target.dataset.stateGroup){
           const group=calculator.state_groups.find(item=>item.id===event.target.dataset.stateGroup);
@@ -308,7 +335,8 @@
         if(raw==null||String(raw).trim()===''||!Number.isFinite(Number(raw))||input.validity.badInput)message='Enter a value.';
         else {
           const value=Number(raw),tolerance=1e-10*Math.max(1,Math.abs(value));
-          if(bounds.min!=null&&value<bounds.min-tolerance||bounds.max!=null&&value>bounds.max+tolerance){
+          if(field.exclusiveMax&&bounds.max!=null&&value>=bounds.max){message=`Use less than ${number(bounds.max)} ${unit}.`;}
+          else if(bounds.min!=null&&value<bounds.min-tolerance||bounds.max!=null&&value>bounds.max+tolerance){
             message=bounds.min!=null&&bounds.max!=null?`Use ${number(bounds.min)} to ${number(bounds.max)} ${unit}.`:bounds.min!=null?`Minimum: ${number(bounds.min)} ${unit}.`:`Maximum: ${number(bounds.max)} ${unit}.`;
           }
         }
@@ -432,6 +460,12 @@
             }
           }
         }
+        const basis=calculator.input_basis;
+        if(basis&&inputs){
+          const selected=basis.options.filter(option=>Object.hasOwn(inputs,option.field));
+          if(selected.length>1)throw new Error('Choose one purge input basis.');
+          if(selected.length)configuration.input_basis={[basis.id]:selected[0].key};
+        }
         const fields=activeFields(calculator,configuration);
         if(inputs && Object.keys(inputs).some(key=>!fields.some(field=>field.key===key)))throw new Error('The calculator received an unknown input.');
         if(Object.keys(input_units).some(key=>!fields.some(field=>field.key===key)))throw new Error('The calculator received an unknown input unit.');
@@ -441,7 +475,7 @@
           const previous=calculatorValues.get(id);
           const saved=initialValues(calculator,input_units,previous?.output_units,previous?.output_system,configuration);
           fields.forEach(field=>{
-            const raw=Object.prototype.hasOwnProperty.call(inputs,field.key)?inputs[field.key]:'';
+            const raw=Object.prototype.hasOwnProperty.call(inputs,field.key)?inputs[field.key]:basis?.options.some(option=>option.field===field.key)?field.default:'';
             if(raw!=='' && raw!=null && !Number.isFinite(Number(raw)))throw new Error(`Invalid value for ${field.label}.`);
             saved.inputs[field.key]=raw??'';
             saved.native_values[field.key]=raw===''||raw==null?null:toNative(field,raw,saved.input_units[field.key]);
