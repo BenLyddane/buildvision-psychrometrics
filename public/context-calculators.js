@@ -12,13 +12,13 @@
     const explorerPanel=document.querySelector('.equations-panel');
     let fromIndex=0,toIndex=1,lastFocus=null,opening=false,contextSignature=null,contextOptions=null,openRequest=0;
     const header=document.createElement('header');header.className='context-drawer-header';
-    header.innerHTML='<div><h3 id="context-drawer-title">Calculators</h3><p id="context-drawer-note" role="status"></p></div><div class="context-drawer-tools"><button type="button" data-context-library>Browse</button><button type="button" data-context-reference aria-pressed="false">Reference</button><button type="button" data-context-close aria-label="Close calculators">Close</button></div>';
+    header.innerHTML='<div><h3 id="context-drawer-title">Calculators</h3><p id="context-drawer-note" role="status"></p></div><div class="context-drawer-tools"><button type="button" data-context-library>All Equations</button><button type="button" data-context-reference aria-pressed="false">Reference</button><button type="button" data-context-close aria-label="Close calculators">Close</button></div>';
     const content=document.createElement('div');content.className='context-drawer-content';
     const comparison=document.createElement('section');comparison.className='context-comparison';comparison.hidden=true;
     drawer.append(header,content);if(explorerPanel)content.append(explorerPanel);content.append(comparison);
     drawer.setAttribute('role','region');drawer.setAttribute('aria-labelledby','context-drawer-title');
     const bar=document.createElement('div');bar.className='context-action-bar';
-    bar.innerHTML='<div class="context-state-pair"><label>From<select id="context-state-from" aria-label="Calculator entering air state"></select></label><label>To<select id="context-state-to" aria-label="Calculator leaving air state"></select></label></div><div class="context-action-buttons"><button type="button" data-context-action="load">Heat Load</button><button type="button" data-context-action="mix">Mix Air</button><button type="button" data-context-action="compare">Compare</button><button type="button" data-context-action="library">Calculators</button></div><span class="context-action-note" role="status"></span>';
+    bar.innerHTML='<div class="context-state-pair"><label>From<select id="context-state-from" aria-label="Calculator entering air state"></select></label><label>To<select id="context-state-to" aria-label="Calculator leaving air state"></select></label></div><div class="context-action-buttons"><button type="button" data-context-action="load">Heat Load</button><button type="button" data-context-action="mix">Mix Air</button><button type="button" data-context-action="compare">Compare</button></div><span class="context-action-note" role="status"></span>';
     const toolsMenu=document.createElement('details');toolsMenu.className='context-tools-menu';
     const toolsSummary=document.createElement('summary');toolsSummary.textContent='State Tools';
     toolsMenu.append(toolsSummary,bar);mount?.append(toolsMenu);
@@ -41,8 +41,10 @@
     }
     function updateAvailability(){
       const ready=pairIsReady(),fresh=api.isFresh(),hasStates=(api.getResult()?.states?.length||0)>1;
+      toolsMenu.hidden=api.getActiveTab()!=='process';
+      if(toolsMenu.hidden)toolsMenu.open=false;
       bar.classList.toggle('context-single-state',!hasStates);
-      bar.querySelectorAll('[data-context-action]').forEach(button=>{button.disabled=button.dataset.contextAction==='library'?!explorer():!ready;});
+      bar.querySelectorAll('[data-context-action]').forEach(button=>{button.disabled=!ready;});
       fromSelect.disabled=toSelect.disabled=!fresh||!hasStates;
       bar.querySelector('.context-action-note').textContent=!fresh?'Update valid inputs to use these states.':!hasStates?'Add a second state to compare, mix, or calculate loads.':'';
       if(!drawer.hidden && contextSignature && (!fresh || contextSignature!==resultSignature())){
@@ -156,8 +158,7 @@
       const action=event.target.closest('[data-context-action]')?.dataset.contextAction;if(!action)return;
       toolsMenu.open=false;
       try{
-        if(action==='library')await open();
-        else if(action==='load')await open('actual-cfm-heat-loads');
+        if(action==='load')await open('actual-cfm-heat-loads');
         else if(action==='compare')compare();
         else if(action==='mix'){
           if(window.PsychroMixing?.open)await window.PsychroMixing.open({fromIndex,toIndex});
@@ -167,7 +168,10 @@
     });
     refresh.addEventListener('click',()=>{if(contextOptions?.compare)compare();else if(contextOptions?.id)open(contextOptions.id).catch(error=>api.notify(error.message));});
     header.querySelector('[data-context-close]').addEventListener('click',()=>close());
-    header.querySelector('[data-context-library]').addEventListener('click',()=>showLibrary());
+    header.querySelector('[data-context-library]').addEventListener('click',()=>{
+      document.dispatchEvent(new CustomEvent('psychro-open-equations'));
+      document.getElementById('equations-tab')?.focus({preventScroll:true});
+    });
     header.querySelector('[data-context-reference]').addEventListener('click',event=>{const active=drawer.classList.toggle('show-calculator-reference');event.currentTarget.setAttribute('aria-pressed',String(active));if(active)content.querySelector('.equation-reference-detail')?.scrollIntoView({block:'nearest'});});
     // Let Escape close the local tool first, before the outer fullscreen handler.
     window.addEventListener('keydown',event=>{if(event.key==='Escape'&&api.getActiveTab()!=='equations'&&!drawer.hidden&&drawer.contains(event.target)){event.preventDefault();event.stopImmediatePropagation();close();}},true);
@@ -194,7 +198,7 @@
     document.addEventListener('psychro:selection',event=>{if(Number.isInteger(event.detail?.index)){const index=event.detail.index;fromIndex=index>0?index-1:0;toIndex=index>0?index:1;rebuildStates();}});
     document.addEventListener('psychro:calculator-explorer-ready',()=>{updateAvailability();document.dispatchEvent(new CustomEvent('psychro:calculators-ready'));});
     document.addEventListener('psychro:open-calculator',event=>open(event.detail?.id,event.detail?.options||{}).catch(error=>api.notify(error.message)));
-    document.addEventListener('psychro:tab-change',()=>{toolsMenu.open=false;});
+    document.addEventListener('psychro:tab-change',()=>{toolsMenu.open=false;updateAvailability();});
     document.addEventListener('pointerdown',event=>{if(!toolsMenu.contains(event.target))toolsMenu.open=false;});
     toolsMenu.addEventListener('keydown',event=>{if(event.key==='Escape'){toolsMenu.open=false;toolsSummary.focus();}});
     window.PsychroCalculators={open,openLibrary:options=>open(null,options),close,getEntries:entries,getSelectedId:()=>explorer()?.getSelectedId()||null,compare};

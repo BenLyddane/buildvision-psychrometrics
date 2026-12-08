@@ -7,11 +7,19 @@ const vm = require('node:vm');
 // The calculator module is browser-only. These minimal elements let its actual
 // asynchronous open/close handlers run without a browser or a new dependency.
 function calculatorWorkspace({activeTab = 'process', fresh = true} = {}) {
-  const elements = new Map(), events = [], listeners = new Map(), calculatorCalls = [];
+  const elements = new Map(), events = [], listeners = new Map(), calculatorCalls = [], created = [];
   function element() {
-    const classes = new Set(), attributes = new Map();
-    return {
+    const classes = new Set(), attributes = new Map(), handlers = new Map();
+    let markup = '', actionButtons = [];
+    const node = {
       hidden: false, dataset: {}, children: [], isConnected: true,
+      get innerHTML() { return markup; },
+      set innerHTML(value) {
+        markup = value;
+        actionButtons = [...value.matchAll(/<button\b[^>]*data-context-action="([^"]+)"[^>]*>([^<]+)<\/button>/g)].map(([, action, label]) => {
+          const button = element();button.dataset.contextAction = action;button.textContent = label;return button;
+        });
+      },
       classList: {
         add(...names) { names.forEach(name => classes.add(name)); },
         remove(...names) { names.forEach(name => classes.delete(name)); },
@@ -23,12 +31,14 @@ function calculatorWorkspace({activeTab = 'process', fresh = true} = {}) {
       removeAttribute(name) { attributes.delete(name); },
       append(...nodes) { this.children.push(...nodes); },
       prepend(...nodes) { this.children.unshift(...nodes); },
-      addEventListener() {},
+      addEventListener(name, listener) { const callbacks = handlers.get(name) || []; callbacks.push(listener); handlers.set(name, callbacks); },
+      dispatchEvent(event) { return Promise.all((handlers.get(event.type) || []).map(listener => listener(event))); },
       querySelector: lookup,
-      querySelectorAll() { return []; },
+      querySelectorAll(selector) { return selector === '[data-context-action]' ? actionButtons : []; },
       contains() { return false; },
-      focus() {}, scrollIntoView() {},
+      focus() { document.activeElement = this; }, scrollIntoView() {},
     };
+    created.push(node);return node;
   }
   function lookup(selector) {
     if (!elements.has(selector)) elements.set(selector, element());
@@ -61,7 +71,11 @@ function calculatorWorkspace({activeTab = 'process', fresh = true} = {}) {
     CustomEvent: class { constructor(type, options) { this.type = type; this.detail = options?.detail; } },
   });
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../public/context-calculators.js'), 'utf8'), context);
-  return {api: window.PsychroCalculators, drawer, panel, events, calculatorCalls, resolveReady, searchFocuses: () => searchFocuses};
+  return {api: window.PsychroCalculators, drawer, panel, events, calculatorCalls, resolveReady, searchFocuses: () => searchFocuses,
+    byClass: name => created.find(node => node.className === name), lookup,
+    setTab(tab) { activeTab = tab;document.dispatchEvent({type: 'psychro:tab-change', detail: {tab}}); },
+    activeElement: () => document.activeElement,
+  };
 }
 
 test('leaving a tab while calculators load prevents a late drawer from reopening', async () => {
@@ -119,4 +133,42 @@ test('a contextual calculator copies fresh process values with their display uni
     context: 'Using Outdoor air. Values copied from the current calculation.',
   }}]);
   assert.equal(workspace.drawer.classList.contains('context-calculator-focused'), true);
+});
+
+test('State Tools belongs only to Process, even while results from another tab remain', () => {
+  const workspace = calculatorWorkspace({activeTab: 'point'});
+  const menu = workspace.byClass('context-tools-menu');
+  assert.equal(menu.hidden, true);
+  workspace.setTab('process');
+  assert.equal(menu.hidden, false);
+  menu.open = true;
+  workspace.setTab('point');
+  assert.equal(menu.hidden, true);
+  assert.equal(menu.open, false);
+  workspace.setTab('equations');
+  assert.equal(menu.hidden, true);
+  workspace.setTab('process');
+  assert.equal(menu.hidden, false);
+  assert.equal(menu.open, false);
+});
+
+test('Process State Tools offers only chart-connected actions with freshness gating', () => {
+  for (const fresh of [true, false]) {
+    const workspace = calculatorWorkspace({fresh});
+    const actions = workspace.byClass('context-action-bar').querySelectorAll('[data-context-action]');
+    assert.deepEqual(actions.map(button => button.dataset.contextAction), ['load', 'mix', 'compare']);
+    assert.deepEqual(actions.map(button => button.textContent), ['Heat Load', 'Mix Air', 'Compare']);
+    assert.ok(actions.every(button => button.disabled === !fresh));
+  }
+});
+
+test('All Equations navigates through the main tab event and places focus on its tab', async () => {
+  const workspace = calculatorWorkspace();
+  workspace.resolveReady();
+  await workspace.api.open('temperature-check');
+  const previousFocuses = workspace.searchFocuses();
+  await workspace.lookup('[data-context-library]').dispatchEvent({type: 'click'});
+  assert.ok(workspace.events.some(event => event.type === 'psychro-open-equations'));
+  assert.equal(workspace.activeElement(), workspace.lookup('#equations-tab'));
+  assert.equal(workspace.searchFocuses(), previousFocuses, 'navigation must not open a second contextual library');
 });

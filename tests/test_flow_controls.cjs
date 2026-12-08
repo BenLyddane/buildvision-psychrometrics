@@ -1,7 +1,56 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const {massKgS, flowFromMass, convertFlow, prepareFlowRequest, KG_S_TO_LB_MIN, M3_S_TO_CFM, M3_KG_TO_FT3_LB} = require('../public/flow-controls.js');
+const {defaultConfig, configFor, massKgS, flowFromMass, convertFlow, prepareFlowRequest, KG_S_TO_LB_MIN, M3_S_TO_CFM, M3_KG_TO_FT3_LB} = require('../public/flow-controls.js');
 const close = (actual, expected, tolerance = 1e-9) => assert.ok(Math.abs(actual - expected) <= tolerance, `${actual} != ${expected}`);
+
+test('new process defaults use round volume flow and solve the mass used for loads', async () => {
+  for (const [units, value, unit] of [['IP', '2000', 'CFM'], ['SI', '1000', 'L/s']]) {
+    const snapshot = {units, massFlow: units === 'IP' ? String(KG_S_TO_LB_MIN) : '1', extras: {airflow: defaultConfig(units)}};
+    const config = configFor(snapshot);
+    assert.deepEqual(config, {value, unit, referenceIndex: 0});
+    const state = {specific_volume: units === 'IP' ? 14.381283343 : .897775924};
+    const initial = {dry_bulb: units === 'IP' ? 95 : 35, relative_humidity: 50};
+    const body = {units, initial, steps: [{kind: 'sensible', target_dry_bulb: units === 'IP' ? 100 : 40}], dry_air_mass_flow: Number(snapshot.massFlow)};
+    const request = async (endpoint, payload) => {
+      assert.equal(endpoint, '/api/calculate');
+      assert.deepEqual(payload, {units, states: [initial]});
+      return {units: {system: units}, states: [state]};
+    };
+    const prepared = await prepareFlowRequest(config, body, '/api/simulate', undefined, request);
+    const expectedMass = units === 'IP' ? 2000 / state.specific_volume : 1 / state.specific_volume;
+    close(prepared.dry_air_mass_flow, expectedMass);
+    assert.notEqual(prepared.dry_air_mass_flow, body.dry_air_mass_flow);
+    // The visible default is the physical flow supplied to the solver, not a rounded mass-flow conversion.
+    close(flowFromMass(prepared.dry_air_mass_flow / (units === 'IP' ? KG_S_TO_LB_MIN : 1), unit, state, units), Number(value));
+  }
+});
+
+test('saved and imported flow values override defaults without rounding or mutation', async () => {
+  for (const units of ['IP', 'SI']) {
+    const snapshot = {units, massFlow: '2.345678912345', extras: {airflow: {value: '1234.5678912345', unit: 'CFM', referenceIndex: 1}}};
+    const original = JSON.stringify(snapshot);
+    for (const preset of ['cooling', 'heating', 'custom']) assert.deepEqual(configFor({...snapshot, preset}), snapshot.extras.airflow);
+    assert.equal(JSON.stringify(snapshot), original);
+    for (const massFlow of ['2.345678912345', '']) {
+      const imported = {units, massFlow, extras: {}};
+      const config = configFor(imported);
+      assert.deepEqual(config, {value: massFlow, unit: units === 'IP' ? 'lb/min' : 'kg/s', referenceIndex: 0});
+      const prepared = await prepareFlowRequest(config, {units, states: []}, '/api/calculate', undefined, () => {throw new Error('Mass-flow imports need no preflight');});
+      if (massFlow === '') assert.equal(prepared.dry_air_mass_flow, undefined);
+      else close(prepared.dry_air_mass_flow, Number(massFlow));
+    }
+    assert.deepEqual(configFor({...snapshot, extras: {airflow: {value: '', unit: 'CFM', referenceIndex: 0}}}), {value: '', unit: 'CFM', referenceIndex: 0});
+  }
+});
+
+test('reset defaults are fresh configurations and unit conversion retains exact physical flow', () => {
+  const edited = defaultConfig('IP');edited.value = '2500';edited.referenceIndex = 2;
+  assert.deepEqual(defaultConfig('IP'), {value: '2000', unit: 'CFM', referenceIndex: 0});
+  const converted = convertFlow(defaultConfig('IP').value, 'CFM', 'L/s');
+  assert.notEqual(converted, 1000);
+  close(convertFlow(converted, 'L/s', 'CFM'), 2000);
+  assert.throws(() => defaultConfig('unknown'), /SI or IP/);
+});
 
 test('CFM, L/s and mass units describe the same physical flow in SI and IP', () => {
   const si = {specific_volume: .85}, ip = {specific_volume: .85 * M3_KG_TO_FT3_LB};

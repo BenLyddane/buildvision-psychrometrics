@@ -256,6 +256,7 @@
       const next = clone(snapshot);
       if (['IP','SI'].includes(preferences.units) && preferences.units !== snapshot.units) {
         next.units = preferences.units;
+        next.extras.airflow = window.PsychroFlow.defaultConfig(next.units);
         next.states = snapshot.states.map(state => ({...state,
           firstValue:api.convertProperty(state.firstValue, state.firstProperty, snapshot.units, next.units),
           value:api.convertProperty(state.value, state.property, snapshot.units, next.units)}));

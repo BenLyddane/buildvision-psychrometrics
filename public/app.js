@@ -18,7 +18,7 @@
   }
   const independentPair = (a,b) => a!==b && !([a,b].includes('dew_point') && [a,b].includes('humidity_ratio'));
   let unit = 'IP';
-  let selectedIndex = 0, extras = {}, activeRecipe = null, suppressHistory = false;
+  let selectedIndex = 0, extras = {airflow: window.PsychroFlow.defaultConfig(unit)}, activeRecipe = null, suppressHistory = false;
   const clone = value => JSON.parse(JSON.stringify(value));
   function emit(name, detail = {}) { document.dispatchEvent(new CustomEvent(`psychro:${name}`, {detail})); }
   function checkpoint(label) { if (!suppressHistory) emit('beforechange',{label,snapshot:getSnapshot()}); }
@@ -439,7 +439,7 @@
   $('#state-inputs').addEventListener('click',event=>{const remove=event.target.closest('[data-remove]');if(remove){removeState(Number(remove.dataset.remove));return;}const card=event.target.closest('[data-card-index]');if(card)selectState(Number(card.dataset.cardIndex));});
   $('#add-state').addEventListener('click',()=>{if(appMode!=='process'||states.length>=12)return;checkpoint('Add air state');activeRecipe=null;const previous=lastResult?.states[states.length-1];states.push({label:`Air state ${states.length+1}`,firstProperty:'dry_bulb',firstValue:temp(24),property:'humidity_ratio',value:previous?.humidity_ratio || 0.008});renderInputs();markStale();});
   $('#preset').addEventListener('change',event=>choosePreset(event.target.value));
-  $('#reset-button').addEventListener('click',()=>{checkpoint('Reset calculation');activeRecipe=null;conditionUnits={};resultUnits={};delete extras.airflow;delete extras.mixingFlow;locationRequestId++;$('#pressure-mode').value='elevation';setInput('#atmosphere-value',0);setInput('#mass-flow',inputUnits.convert(1,'mass_flow','kg/s',inputUnits.nativeUnit('mass_flow',unit)));atmosphereUnits();if(appMode==='point'){states=[{label:'Air state',firstProperty:'dry_bulb',firstValue:unit==='IP'?75:(75-32)*5/9,property:'relative_humidity',value:50}];renderInputs();calculate();}else{choosePreset('cooling');}});
+  $('#reset-button').addEventListener('click',()=>{checkpoint('Reset calculation');activeRecipe=null;conditionUnits={};resultUnits={};extras.airflow=window.PsychroFlow.defaultConfig(unit);delete extras.mixingFlow;locationRequestId++;$('#pressure-mode').value='elevation';setInput('#atmosphere-value',0);setInput('#mass-flow',inputUnits.convert(1,'mass_flow','kg/s',inputUnits.nativeUnit('mass_flow',unit)));atmosphereUnits();if(appMode==='point'){states=[{label:'Air state',firstProperty:'dry_bulb',firstValue:unit==='IP'?75:(75-32)*5/9,property:'relative_humidity',value:50}];renderInputs();calculate();}else{choosePreset('cooling');}});
   $$('[data-unit]').forEach(button=>button.addEventListener('click',()=>switchUnits(button.dataset.unit)));
   $('#pressure-mode').addEventListener('change',()=>{
     const mode=$('#pressure-mode').value,previous=mode==='pressure'?'elevation':'pressure';
@@ -608,7 +608,7 @@
     setMassFlow(value){if(String(conditionValue('mass_flow','#mass-flow'))===String(value))return;setInput('#mass-flow',displayValue(value,'mass_flow',conditionUnits.mass_flow));markStale(true);},
     selectLocation:chooseLocation,getExtras:()=>clone(extras),setExtra(key,value){if(value===undefined)delete extras[key];else extras[key]=clone(value);emit('change',{snapshot:getSnapshot()});},
     on(name,callback){const handler=event=>callback(event.detail);document.addEventListener(`psychro:${name}`,handler);return()=>document.removeEventListener(`psychro:${name}`,handler);},
-    startNew(){const snapshot=getSnapshot();applySnapshot({...snapshot,mode:'point',preset:'custom',states:[{label:'Air state',firstProperty:'dry_bulb',firstValue:unit==='IP'?75:(75-32)*5/9,property:'relative_humidity',value:50}],selectedIndex:0,massFlow:String(inputUnits.convert(1,'mass_flow','kg/s',inputUnits.nativeUnit('mass_flow',unit))),activeRecipe:null,extras:{}},{label:'New calculation'});}
+    startNew(){const snapshot=getSnapshot();applySnapshot({...snapshot,mode:'point',preset:'custom',states:[{label:'Air state',firstProperty:'dry_bulb',firstValue:unit==='IP'?75:(75-32)*5/9,property:'relative_humidity',value:50}],selectedIndex:0,massFlow:String(inputUnits.convert(1,'mass_flow','kg/s',inputUnits.nativeUnit('mass_flow',unit))),activeRecipe:null,extras:{airflow:window.PsychroFlow.defaultConfig(unit)}},{label:'New calculation'});}
   };
   document.addEventListener('psychro:layout',()=>{
     const host=$('.chart-workspace').closest('[data-workspace-panel]');if(host){host.hidden=false;host.removeAttribute('role');host.removeAttribute('aria-labelledby');}

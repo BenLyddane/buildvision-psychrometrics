@@ -7,6 +7,16 @@
   const FLOW_UNITS = ['CFM', 'L/s', 'm³/s', 'kg/s', 'lb/min'];
   const volumeFactors = {'CFM': 1 / M3_S_TO_CFM, 'L/s': .001, 'm³/s': 1};
   const isVolume = unit => Object.hasOwn(volumeFactors, unit);
+  function defaultConfig(system) {
+    if (!['SI', 'IP'].includes(system)) throw new Error('Choose SI or IP units.');
+    return {value: system === 'IP' ? '2000' : '1000', unit: system === 'IP' ? 'CFM' : 'L/s', referenceIndex: 0};
+  }
+  function configFor(snapshot) {
+    const saved = snapshot.extras?.airflow;
+    if (saved && typeof saved === 'object') return {value: saved.value ?? '', unit: saved.unit, referenceIndex: saved.referenceIndex ?? 0};
+    // Older saved setups and imported calculations retain their exact mass flow.
+    return {value: snapshot.massFlow ?? '', unit: snapshot.units === 'IP' ? 'lb/min' : 'kg/s', referenceIndex: 0};
+  }
   function positive(value, label = 'Airflow') {
     const number = !['number', 'string'].includes(typeof value) || (typeof value === 'string' && !value.trim()) ? NaN : Number(value);
     if (!Number.isFinite(number) || number <= 0) throw new Error(`${label} must be greater than zero.`);
@@ -90,18 +100,13 @@
     return payload;
   }
   if (typeof document === 'undefined') {
-    if (typeof module !== 'undefined') module.exports = {massKgS, flowFromMass, convertFlow, prepareFlowRequest, KG_S_TO_LB_MIN, M3_S_TO_CFM, M3_KG_TO_FT3_LB};
+    if (typeof module !== 'undefined') module.exports = {defaultConfig, configFor, massKgS, flowFromMass, convertFlow, prepareFlowRequest, KG_S_TO_LB_MIN, M3_S_TO_CFM, M3_KG_TO_FT3_LB};
     return;
   }
   const inputNumber = value => String(value);
   const format = (value, digits = 2) => Number(value).toLocaleString('en-US', {maximumFractionDigits: Math.min(digits, 2)});
   let api, host, valueInput, unitInput, referenceInput, status, loadSummary, timer;
   const active = snapshot => snapshot.mode === 'process' && snapshot.preset !== 'mixing';
-  function configFor(snapshot) {
-    const saved = snapshot.extras?.airflow;
-    if (saved && typeof saved === 'object') return {value: saved.value ?? '', unit: saved.unit, referenceIndex: saved.referenceIndex ?? 0};
-    return {value: snapshot.massFlow ?? '', unit: snapshot.units === 'IP' ? 'lb/min' : 'kg/s', referenceIndex: 0};
-  }
   function setStatus(message, error = false) {
     if (!status) return;
     status.textContent = message;status.classList.toggle('is-error', error);
@@ -210,7 +215,7 @@
     try {return await prepareFlowRequest(configFor(api.getSnapshot()), body, endpoint, signal);}
     catch (error) {if (error.name !== 'AbortError') setStatus(error.message, true);throw error;}
   }
-  window.PsychroFlow = {prepareRequest, getSummary};
+  window.PsychroFlow = {defaultConfig, prepareRequest, getSummary};
   document.addEventListener('psychro:ready', setup);
   document.addEventListener('psychro:layout', setup);
   if (window.PsychroApp) setup();
