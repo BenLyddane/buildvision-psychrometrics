@@ -116,6 +116,13 @@ def test_valid_shared_chart_keeps_legal_links_and_noindex():
 
 def test_vercel_static_routes_preserve_security_and_noindex():
     config = json.loads((ROOT / "vercel.json").read_text())
+    # Vercel serves public/ from the CDN, outside the Python function bundle.
+    # Clean legal URLs must resolve to those deployed assets at the edge.
+    rewrites = {rule["source"]: rule["destination"] for rule in config["rewrites"]}
+    client = TestClient(app)
+    for path in ("/privacy", "/terms"):
+        assert rewrites[path] == f"{path}.html"
+        assert client.get(rewrites[path]).content == client.get(path).content
     rules = {rule["source"]: {header["key"]: header["value"] for header in rule["headers"]} for rule in config["headers"]}
     for path in ("/privacy", "/privacy.html", "/terms", "/terms.html"):
         assert rules[path]["Content-Security-Policy"] == CONTENT_SECURITY_POLICY
