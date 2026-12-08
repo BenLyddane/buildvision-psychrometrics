@@ -208,8 +208,7 @@
 .workspace-equations .workspace-body>.workspace-pane{display:none!important}
 .workspace-unified.workspace-equations>.workspace-body{display:flex;flex-direction:column;min-height:0;overflow:hidden}
 .workspace-equations #workspace-drawer:not([hidden]){position:static;inset:auto;flex:1;width:100%;height:100%;max-height:none;min-height:0;border:0;box-shadow:none;overflow:hidden}
-.workspace-equations .context-drawer-header{padding:20px 24px;background:#fff}
-.workspace-equations .context-drawer-header h3{font-size:20px}
+.workspace-equations .context-drawer-header{display:none}
 .workspace-equations .context-drawer-tools{display:none}
 .workspace-equations .context-drawer-content .equations-panel>#equations{padding:20px 24px}
 .workspace-equations .context-drawer-content .equation-explorer-grid{grid-template-columns:260px minmax(0,1fr);gap:24px}
@@ -220,7 +219,6 @@
 .workspace-equations .context-drawer-content .equation-result-values{grid-template-columns:repeat(3,minmax(0,1fr))}
 .workspace-equations #workspace-drawer .equation-reference-detail{display:block}
 @media(max-width:800px){
-  .workspace-equations .context-drawer-header{padding:16px}
   .workspace-equations .context-drawer-content .equations-panel>#equations{padding:16px}
   .workspace-equations .context-drawer-content .equation-explorer-grid{grid-template-columns:minmax(0,1fr);gap:16px}
   .workspace-equations .context-drawer-content .equation-navigation{position:static;max-height:180px}
