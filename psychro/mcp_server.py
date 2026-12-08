@@ -7,7 +7,7 @@ import os
 from typing import Annotated, Any, Literal
 from xml.etree import ElementTree
 
-from mcp.server.fastmcp import Context, FastMCP
+from mcp.server.fastmcp import Context
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import (
     BlobResourceContents,
@@ -33,6 +33,7 @@ from psychro.service import MODELS, Mode, execute, png_geometry, render_png
 from psychro.exports import render_report, render_slides
 from psychro.presets import list_presets as available_presets, get_preset
 from psychro.methodology import DEFINITIONS, EQUATIONS, METHODOLOGY
+from psychro.usage import UsageFastMCP
 
 INSTRUCTIONS = """BuildVision Psychrometrics provides deterministic calculations using PsychroLib 2.5.0.
 State, process and mixing requests default to SI, even though the website starts in Fahrenheit.
@@ -74,14 +75,14 @@ Export links are returned by default; request include_file=true only when the ac
 Chart and export URLs are reproducible, self-contained public links. Inputs are encoded in links; no saved user accounts.
 Never invent calculation results. All tools are public, read-only and need no authentication."""
 
-mcp = FastMCP(
+mcp = UsageFastMCP(
     "BuildVision Psychrometrics",
     instructions=INSTRUCTIONS,
     json_response=True,
     stateless_http=True,
     max_request_body_size=65536,
-    # This service deliberately accepts all public clients/origins. It has no
-    # secrets, mutable tools, private network calls, or session credentials.
+    # Calculation tools accept public clients without session credentials.
+    # Server-side usage credentials are never exposed to tool callers.
     transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False),
 )
 READ_ONLY = ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False)

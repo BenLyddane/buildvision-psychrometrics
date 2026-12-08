@@ -21,6 +21,10 @@ from psychro.presets import list_presets, get_preset
 from psychro.response_security import CalculationConcurrencyMiddleware, SecurityHeadersMiddleware
 from psychro.security import JSONShapeGuard, MCPTransportGuard
 from psychro.methodology import METHODOLOGY
+from psychro.usage import configure_recorder, usage_enabled
+from psychro.usage_store import UpstashUsageRecorder
+from psychro.usage_report import create_usage_report_router
+from psychro.usage_delivery import create_usage_delivery_router
 from psychro.equation_calculators import (
     EquationCalculationRequest, EquationInputConversionRequest,
     calculate_equation, convert_equation_inputs,
@@ -32,8 +36,22 @@ logger = logging.getLogger("buildvision.psychrometrics")
 
 @contextlib.asynccontextmanager
 async def lifespan(app):
-    async with mcp.session_manager.run():
-        yield
+    app.state.usage_store = None
+    if usage_enabled():
+        try:
+            app.state.usage_store = UpstashUsageRecorder.from_env()
+            configure_recorder(app.state.usage_store)
+            if app.state.usage_store is not None:
+                await app.state.usage_store.mark_started()
+        except Exception:
+            logger.warning("Usage storage initialization unavailable; calculations remain available.")
+    try:
+        async with mcp.session_manager.run():
+            yield
+    finally:
+        configure_recorder(None)
+        if app.state.usage_store is not None:
+            await app.state.usage_store.aclose()
 
 
 app = FastAPI(title="BuildVision Psychrometrics", version=VERSION,
@@ -44,6 +62,14 @@ app.add_middleware(MCPTransportGuard)
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
                    allow_headers=["*"], expose_headers=["Mcp-Session-Id", "MCP-Protocol-Version"], allow_credentials=False)
 app.add_middleware(SecurityHeadersMiddleware)
+app.include_router(create_usage_report_router(
+    lambda: getattr(app.state, "usage_store", None),
+    lambda: os.getenv("USAGE_REPORT_SECRET") if usage_enabled() else None,
+))
+app.include_router(create_usage_delivery_router(
+    lambda: getattr(app.state, "usage_store", None),
+    lambda: os.getenv("CRON_SECRET") if usage_enabled() else None,
+))
 
 
 @app.exception_handler(ValueError)

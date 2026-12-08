@@ -13,10 +13,12 @@ dependencies = [
   "python-pptx==1.0.2",
   "Pillow==13.0.0",
   "uvicorn==0.56.0",
+  "python-dotenv==1.2.4",
+  "httpx==0.29.0",
 ]
 
 [project.optional-dependencies]
-dev = ["pytest==9.2.0", "httpx==0.29.0", "pypdf==6.21.4"]
+dev = ["pytest==9.2.0", "pypdf==6.21.4"]
 
 [tool.vercel]
 entrypoint = "app:app"
