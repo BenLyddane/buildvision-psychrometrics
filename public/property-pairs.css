@@ -1,0 +1,12 @@
+.property-pair-shortcuts{display:flex;flex-wrap:wrap;gap:4px;margin:2px 0 8px;min-width:0}
+.property-pair-shortcuts>button{flex:1 1 auto;border:1px solid #e2e8f0;border-radius:6px;background:#fff;color:#64748b;padding:5px 6px;min-height:30px;white-space:nowrap;font:500 10px/1.4 var(--sans,Inter,Arial,sans-serif);cursor:pointer}
+.property-pair-shortcuts>button:hover:not(:disabled){border-color:#abbbff;color:#3f31de;background:#f8f9ff}
+.property-pair-shortcuts>button[aria-pressed=true]{color:#3f31de;background:#e9eeff;border-color:#abbbff}
+.property-pair-shortcuts>button:disabled{cursor:default;opacity:.55}
+.property-pair-shortcuts>button:focus-visible{outline:2px solid #7383ff;outline-offset:2px}
+.state-fields .known-property-label{display:block;margin:0 0 4px;color:#64748b;font-size:11px;font-weight:500;line-height:16px}
+.state-inputs .state-fields .state-property-select{height:36px;min-height:36px;margin:0 0 8px;padding:8px 28px 8px 12px;border:1px solid #e2e8f0;border-radius:6px;background-color:#fff;background-position:right 8px center;background-size:16px;color:#1f2937;line-height:20px;font-size:12px;cursor:pointer}
+.state-inputs .state-fields .state-property-select:hover:not(:disabled){border-color:#abbbff}
+.workspace-input-pane .state-card:not([data-process-calculated=true]) .state-input-note{display:block;margin:0 0 12px}
+@media(max-width:800px){.property-pair-shortcuts>button{min-height:40px;font-size:11px;padding:7px 8px}}
+@media(max-width:800px){.state-inputs .state-fields .state-property-select{min-height:44px;height:44px}}

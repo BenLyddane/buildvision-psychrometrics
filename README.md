@@ -24,7 +24,7 @@ Client configuration formats vary. The server implements the official MCP SDK's 
 
 | Tool | Purpose |
 | --- | --- |
-| `calculate_state` | Dry bulb plus one moisture property to all moist-air properties |
+| `calculate_state` | Any two independent air properties to all moist-air properties |
 | `calculate_process` | Specified air states, signed loads and moisture balances |
 | `simulate_process` | Sensible, cooling-coil, evaporative and isothermal humidification steps |
 | `mix_air` | Two-stream dry-air mass, moisture and enthalpy balance |
@@ -44,13 +44,16 @@ Calculation tools return an image and URLs for an interactive chart, SVG, high-r
 
 - SI/Celsius and IP/Fahrenheit, with boundary conversion and concurrency-safe SI calculation internals.
 - Pressure or elevation, dry-air mass flow, and up to 12 states.
-- Relative humidity, wet bulb, dew point, humidity ratio, or enthalpy inputs.
+- Choose any two independent air properties from dry bulb, wet bulb, dew point, relative humidity, humidity ratio, enthalpy, specific volume, and moist-air density. Dependent, ambiguous, and impossible pairs return a clear error.
+- Choose state input and result units independently, including Celsius, Fahrenheit, Kelvin, Rankine, RH fraction, g/kg, and grains/lb. Pressure, elevation and flow have their own unit choices. Unit changes preserve physical values; charts and exports use the selected SI/IP system.
+- Edit modeled process steps, including leaving temperature/RH, evaporative effectiveness and moisture addition, then apply them together. Initial air properties remain editable and downstream states follow the model. Choose Custom to specify each state directly.
+- All eight properties remain visible below the chart, with the two supplied values marked Given. Inputs and location design conditions recalculate automatically.
 - Six presets: cooling with reheat, heating, dehumidification, evaporative cooling, air mixing, and isothermal humidification.
 - Interactive SVG charts with hover details, state selection, layers, zoom and pan.
 - A single-point workspace and process tabs, with Fahrenheit/IP as the website default.
 - SVG exports, 3x high-resolution PNGs, branded calculation reports and editable PowerPoint tables.
 - Selectable chart reference layers and an optional BV logo, preserved in exports and shared links.
-- Searchable equation calculators with variable definitions, units, substitutions and assumptions.
+- Searchable equation calculators with selectable air-state property pairs, solve-for choices for common HVAC shortcuts, variable definitions, units, substitutions and assumptions.
 - A bundled, read-only SQLite database containing 40 stations and 200 historical design conditions across nine countries. No database subscription or credentials.
 - Official BuildVision branding, a rotating Three.js mark, and reduced-motion handling.
 
@@ -72,7 +75,13 @@ All outputs include assumptions and units. Specified-state and coil chart connec
 
 `get_equations` lists each calculator ID, required fields, defaults and units. Submit those fields to `calculate_equation` or `POST /api/equations/calculate`. Each field lists its allowed units. Supply `input_units` to select units independently, such as `{"dry_bulb":"°F","pressure":"Pa","humidity_ratio":"g/kg dry air"}`. Omitted entries retain the declared native unit. Use `convert_equation_inputs` or `POST /api/equations/convert-inputs` to convert values and their bounds. Every calculator uses the same server implementation for the website, REST and MCP. Unknown fields, missing inputs and nonfinite values are rejected.
 
+Calculators with `state_groups` accept exactly two independent fields from each group's `properties`, alongside the other documented inputs. Dry bulb is optional. The website provides two property selectors for each air state, and responses include `resolved_states` in the calculator's native unit system. Modeled processes still use their stated process parameters.
+
+Common HVAC shortcuts expose `solve_for_options`. Supply `solve_for` and the input fields listed for that option to calculate heat or moisture rate, airflow, or the property difference. For example, `hvac-sensible-cfm` with `solve_for: "cfm"` accepts `heat_btuh` and `delta_temperature`. Include the same `solve_for` when converting its inputs. Omission retains the original calculation direction. Zero divisors and physically invalid results are rejected.
+
 Practical HVAC shortcuts such as `1.085 × CFM × ΔT` are labeled approximations with their assumed density and heat capacity. Use the actual-state airflow load calculator when pressure, temperature and moisture are known. Property formulas state their native unit basis explicitly. Selected inputs are converted before physical validation and calculation. Absolute-temperature and temperature-difference conversions use distinct rules. Website inputs recalculate automatically after edits.
+
+Equation results list `native_value`, `native_unit`, allowed `units`, and `unit_conversions`. Supply `output_units` keyed by result name to choose output units through REST or MCP, or use each result's unit selector on the website. Changing a displayed result unit preserves the underlying calculation.
 
 ## Location data
 

@@ -77,6 +77,10 @@ def execute(mode: Mode, inputs: BaseModel, base_url: str = "", include_svg: bool
 
 
 def render_png(svg: str, scale: int = 1) -> bytes:
+    # Enforce the raster cost ceiling at the shared boundary, including callers
+    # outside REST/MCP parameter validation. Pixel memory grows as scale squared.
+    if type(scale) is not int or not 1 <= scale <= 3:
+        raise ValueError("PNG scale must be an integer from 1 to 3.")
     # Pin the font and renderer; do not depend on the host's installed fonts.
     return resvg_py.svg_to_bytes(
         svg_string=svg,

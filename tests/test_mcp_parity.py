@@ -52,6 +52,7 @@ def test_feature_catalog_and_read_only_annotations():
     assert "chart_options" in tools["calculate_state"].inputSchema["properties"]
     equation_schema = tools["calculate_equation"].inputSchema["$defs"]["EquationCalculationRequest"]
     assert "input_units" in equation_schema["properties"]
+    assert "output_units" in equation_schema["properties"]
     conversion_schema = tools["convert_equation_inputs"].inputSchema["$defs"]["EquationInputConversionRequest"]
     assert "target_units" in conversion_schema["properties"]
 
@@ -145,7 +146,7 @@ def test_unit_conversion_preserves_unselected_units_and_converts_bounds():
     assert result["input_units"] == {**payload["input_units"], "dry_bulb": "K"}
     assert result["constraints"]["dry_bulb"]["min"] == pytest.approx(193.15)
     assert result["constraints"]["dry_bulb"]["max"] == pytest.approx(353.15)
-    assert result["constraints"]["humidity_ratio"] == {"min": 0, "max": 500, "unit": "g/kg dry air"}
+    assert result["constraints"]["humidity_ratio"] == {"min": 0, "max": None, "unit": "g/kg dry air"}
     assert result["constraints"]["pressure"] == {"min": 50000, "max": 120000, "unit": "Pa"}
 
 
@@ -157,6 +158,18 @@ def test_hvac_temperature_difference_has_no_absolute_temperature_offset():
     converted = structured(call("convert_equation_inputs", request={**payload, "target_units": {"delta_temperature": "°F"}}))
     assert converted["inputs"]["delta_temperature"] == 18
     assert converted["constraints"]["delta_temperature"] == {"min": -300, "max": 300, "unit": "°F"}
+
+
+def test_equation_output_units_preserve_calculation_through_mcp():
+    payload = {"calculator_id": "hvac-sensible-cfm", "inputs": {"cfm": 1000, "delta_temperature": 20},
+               "output_units": {"heat_btuh": "kW"}}
+    result = structured(call("calculate_equation", request=payload))
+    assert result == calculate_equation(payload)
+    output = next(item for item in result["results"] if item["key"] == "heat_btuh")
+    assert output["unit"] == "kW"
+    assert output["value"] == pytest.approx(6.3596417, rel=1e-6)
+    assert output["native_unit"] == "Btu/h"
+    assert output["native_value"] == pytest.approx(21700)
 
 
 @pytest.mark.parametrize("input_units", [{"unknown": "°C"}, {"cfm": "°F"}, {"delta_temperature": "psi"}, {"delta_temperature": True}])

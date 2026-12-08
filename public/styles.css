@@ -24,3 +24,143 @@ body{padding-left:0}.utility-header{height:70px}.utility-header .header-inner{ma
 .state-fields>.field{display:flex;flex-direction:column;min-width:0}.state-fields .field-label,.state-fields .state-property-select{height:24px;min-height:24px;line-height:18px;margin:0 0 6px;padding-top:3px;padding-bottom:3px}.state-fields .field-label{display:flex;align-items:center}.state-fields .input-with-unit{margin-top:auto;height:40px}.state-fields .input-with-unit input{height:100%}.state-fields [data-input-help]:not(input){cursor:help}.input-help{position:fixed;z-index:100;width:min(290px,calc(100vw - 16px));padding:13px 15px;border-radius:8px;background:#1e1a4d;color:#fff;box-shadow:0 8px 28px #1e1a4d26;font-size:12px;line-height:1.6;pointer-events:none}.input-help strong{font-size:12px;font-weight:600}.input-help p{margin:6px 0;color:#e2e1f2}.input-help>span{font-size:10px;color:#bfbbeb}
 
 .results-stale .chart-view,.results-stale .metrics-grid,.results-stale .state-table-panel{opacity:.5}
+
+/* Responsive calculator layout and touch controls. */
+.workspace-grid>*{min-width:0}
+.utility-connection,.hero-endpoint-row,.hero-endpoint-row code{min-width:0}
+.hero-endpoint-row button{flex-shrink:0}
+.table-scroll{max-width:100%;overscroll-behavior-x:contain}
+.metric-label,.metric-note{white-space:normal;line-height:1.5}
+.metric-card strong{display:flex;align-items:baseline;flex-wrap:wrap;gap:3px 5px;white-space:normal;overflow-wrap:anywhere}
+.metric-card strong small{margin-left:0}
+.source-note,.process-step,.utility-footer{overflow-wrap:anywhere}
+
+@media(max-width:1100px){
+  .workspace-grid{grid-template-columns:minmax(0,1fr);gap:18px}
+  .state-inputs,.state-inputs:has(.state-card:nth-child(4)){grid-template-columns:repeat(2,minmax(0,1fr));gap:24px}
+  .state-card:not(:last-child):after{display:none}
+  .state-fields,.state-inputs:has(.state-card:nth-child(4)) .state-fields{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+  .environment-fields{grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-top:20px}
+  .environment-fields:has(.flow-field[hidden]){grid-template-columns:repeat(2,minmax(0,1fr))}
+  .flow-field{grid-column:auto;margin-top:0}
+  .input-panel input,.input-panel input[type=number],.input-panel select,
+  .state-inputs .state-name,.state-inputs:has(.state-card:only-child) .state-name,
+  .state-inputs .state-property-select,.state-inputs:has(.state-card:only-child) .state-property-select,
+  .state-inputs .state-fields .input-with-unit input,.state-inputs:has(.state-card:only-child) .input-with-unit input,
+  .state-fields .input-with-unit input[data-property=humidity_ratio]{font-size:16px;min-height:44px}
+  .state-inputs .state-fields .input-with-unit{height:44px}
+  .state-inputs .state-fields .input-with-unit input{padding-left:10px;padding-right:48px}
+  .input-panel .input-with-unit>span{top:50%;transform:translateY(-50%);font-size:11px;right:10px}
+  .input-panel .field-label,.state-inputs:has(.state-card:only-child) .field-label{font-size:12px;color:#64748b}
+  .state-inputs .state-fields .field-label,.state-inputs .state-fields .state-property-select{height:auto;min-height:44px;margin-bottom:6px}
+  .state-inputs .state-property-select{color:#475569;background-size:16px;padding-right:20px}
+  .state-card-head{gap:8px;margin-bottom:8px}
+  .state-number,.state-inputs:has(.state-card:only-child) .state-number{width:24px;height:24px;font-size:11px}
+  .remove-state{width:44px;min-width:44px;height:44px;justify-content:center;align-items:center}
+  .remove-state .icon{width:16px;height:16px}
+  .input-panel .text-button,.add-state,.secondary-button{min-height:44px;font-size:12px}
+  .location-picker summary{min-height:44px;align-items:center;font-size:12px}
+  .location-results{max-height:240px}
+  .location-result{min-height:44px}
+  .location-result strong{font-size:13px}
+  .location-result span,.source-note,.mixing-controls p{font-size:11px}
+  .search-field .icon{top:14px;width:16px;height:16px}
+  .mode-tabs,.unit-toggle{height:auto}
+  .mode-tabs button{min-height:44px;padding:8px 14px;font-size:13px}
+  .unit-toggle button{min-height:44px;padding:8px 12px;font-size:12px}
+  .preset-tabs button{min-height:44px;font-size:12px}
+  .utility-connection .hero-endpoint-row button{min-width:44px;min-height:44px;font-size:11px}
+  .utility-connection .hero-endpoint-row code{font-size:11px}
+  .utility-footer a{min-height:44px;display:inline-flex;align-items:center;font-size:12px}
+  .table-heading .text-button{min-height:44px;font-size:12px}
+  .table-heading h3{font-size:14px}
+  th,th span{font-size:11px}
+  td,td:first-child{font-size:12px;min-height:44px;padding-top:16px;padding-bottom:16px}
+  .table-footnote{font-size:11px;align-items:flex-start}
+  .table-footnote .icon{margin-top:3px;flex-shrink:0}
+  .metric-card{padding:16px}
+  .metric-label{font-size:12px}
+  .metric-note{font-size:11px}
+  .metric-card strong{font-size:24px}
+  .metric-card strong small{font-size:11px}
+  .process-step{align-items:flex-start;flex-wrap:wrap;font-size:12px;line-height:1.6}
+  .process-step span:last-child{font-size:11px}
+}
+
+@media(max-width:740px){
+  .utility-header .header-inner{padding-left:max(16px,env(safe-area-inset-left));padding-right:max(16px,env(safe-area-inset-right))}
+  .page-shell{padding-left:max(16px,env(safe-area-inset-left));padding-right:max(16px,env(safe-area-inset-right))}
+  .utility-connection #brand-three-logo{display:none}
+  .utility-connection .hero-endpoint-row{padding:4px 5px 4px 10px;gap:6px}
+  .section-top{flex-wrap:wrap;gap:10px;padding:16px 0}
+  .studio-tools{margin-left:auto}
+  .preset-tabs{flex-wrap:nowrap;max-width:100%;overflow-x:auto;padding:3px 2px 12px;gap:8px;scrollbar-width:thin;overscroll-behavior-x:contain}
+  .preset-tabs button{flex-shrink:0;padding:9px 13px}
+  .metrics-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+  .utility-footer{flex-wrap:wrap;padding-bottom:max(16px,env(safe-area-inset-bottom));gap:8px 16px}
+  .toast{bottom:max(16px,env(safe-area-inset-bottom));width:max-content;overflow-wrap:anywhere}
+}
+
+@media(max-width:600px){
+  .state-inputs,.state-inputs:has(.state-card:nth-child(4)){grid-template-columns:minmax(0,1fr)}
+  .state-card:not(:last-child){border-bottom:1px solid var(--line);padding-bottom:20px}
+  .environment-fields{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .flow-field{grid-column:1/-1}
+  .field-optional{display:inline;font-size:11px}
+}
+
+@media(max-width:420px){
+  .section-title{width:100%}
+  .mode-tabs{width:100%}
+  .mode-tabs button{flex:1}
+  .state-inputs .state-fields,.state-inputs:has(.state-card:only-child) .state-fields,
+  .state-inputs:has(.state-card:nth-child(4)) .state-fields{grid-template-columns:minmax(0,1fr);gap:14px}
+  .state-inputs .state-fields .field-label{min-height:0}
+  .state-inputs .state-property-select{padding-left:10px;border:1px solid var(--line);border-radius:6px;background-color:#f8fafc;background-position:right 8px center}
+  .metric-card{padding:14px 12px}
+  .metric-card strong{font-size:22px}
+}
+
+
+.studio > .equations-panel{margin-top:0}
+
+/* Complete air-state outputs. */
+.point-results-panel .table-heading{padding-bottom:14px}
+.result-state-summary{display:flex;align-items:center;flex-wrap:wrap;gap:5px 10px;margin-top:5px;font-size:11px;line-height:1.5;color:#64748b}
+.result-state-label{overflow-wrap:anywhere}
+.result-status{color:#3f31de}
+.state-input-note{font-size:10px;line-height:1.5;color:#64748b;margin:0 0 10px}
+.state-pair-note{font-size:10px;line-height:1.5;color:#64748b;margin:8px 0 0}
+.state-fields .state-property-select{cursor:pointer;color:#64748b}
+@media(max-width:1100px){.state-input-note,.state-pair-note{font-size:12px}}
+#point-results{table-layout:fixed;white-space:normal}
+#point-results th,#point-results td{display:table-cell;padding:11px 19px;font-size:12px}
+#point-results thead th{font-weight:500}
+#point-results th:first-child{width:37%;text-align:left}
+#point-results th:nth-child(2){width:41%}
+#point-results th:last-child{width:22%}
+#point-results tbody th{font-family:var(--sans);font-weight:400;color:#475569;background:transparent;border-top:0}
+#point-results td{color:#1f2937;font-variant-numeric:tabular-nums}
+#point-results tbody tr:last-child th{border-bottom:0}
+#point-results .result-unit,#point-results .property-unit{font-family:var(--sans);font-size:10px;color:#64748b;margin-left:5px;white-space:nowrap}
+#point-results .property-value{font-family:var(--mono);font-variant-numeric:tabular-nums}
+.property-source{display:inline-block;font-family:var(--sans);font-size:10px;line-height:1.5;padding:3px 7px;border-radius:4px;white-space:nowrap}
+.property-source.given{background:#f1f5f9;color:#64748b}
+.property-source.calculated{background:#efedff;color:#3f31de}
+#state-table{min-width:1020px}
+#state-table th,#state-table td{display:table-cell}
+@media(max-width:600px){
+  .point-results-panel .table-heading{padding:14px 12px 10px}
+  #point-results th,#point-results td{padding:11px 12px;font-size:12px;min-height:0}
+  #point-results th:first-child{width:36%}
+  #point-results th:nth-child(2){width:40%}
+  #point-results th:last-child{width:24%}
+  #point-results .result-unit,#point-results .property-unit{display:block;margin:3px 0 0;font-size:10px}
+  .property-source{font-size:9px;padding:3px 5px}
+  .point-results-panel .table-footnote{padding:11px 12px}
+}
+
+.state-fields .input-with-unit input[data-property="enthalpy"],.state-fields .input-with-unit input[data-property="humidity_ratio"],.state-fields .input-with-unit input[data-property="specific_volume"],.state-fields .input-with-unit input[data-property="density"]{padding-right:48px}
+@media(max-width:360px){#point-results th:nth-child(3),#point-results td:nth-child(3){width:28%;padding-left:6px;padding-right:8px}}
+/* The complete results table replaces the compact inspector outside full screen. */
+.chart-workspace:not(.is-fullscreen) #chart-view .chart-state-inspector{display:none}

@@ -37,7 +37,7 @@ INSTRUCTIONS = """BuildVision Psychrometrics provides deterministic calculations
 State, process and mixing requests default to SI, even though the website starts in Fahrenheit.
 Explicitly select units='IP' in those requests for Fahrenheit.
 Use SI (C, kPa, meters, kg dry air/s) or IP (F, psi, feet, lb dry air/min). Relative humidity is 0-100 percent;
-humidity ratio is kg/kg or lb/lb, not g/kg or grains/lb. Provide dry bulb plus exactly one moisture property.
+humidity ratio is kg/kg or lb/lb, not g/kg or grains/lb. Provide exactly two independent properties: dry_bulb, wet_bulb, dew_point, relative_humidity, humidity_ratio, enthalpy, specific_volume, or density. Dew point and humidity ratio cannot be paired. Ambiguous or impossible pairs are rejected.
 Pressure is absolute and defaults to 101.325 kPa (14.696 psi); provide pressure OR elevation when known.
 Heat loads require dry-air mass flow, not volumetric flow. IP enthalpy preserves the SI zero reference.
 Search the location database for design conditions before guessing weather. These are historical design data,
@@ -101,7 +101,7 @@ def tool_result(mode, inputs, ctx, include_image):
 
 @mcp.tool(name="calculate_state", annotations=READ_ONLY)
 def state_tool(state: StateInput, ctx: Context, units: Literal["SI", "IP"] = "SI", pressure: float | None = None, elevation: float | None = None, include_image: bool = True, chart_options: ChartOptions | None = None) -> CallToolResult:
-    """Solve a moist-air state from dry bulb and one moisture property. Returns all properties, explicit units and a chart."""
+    """Solve a moist-air state from any two independent air properties. Returns all properties, explicit units and a chart."""
     return tool_result("states", CalculationRequest(states=[state], units=units, pressure=pressure, elevation=elevation, title=state.label, chart_options=chart_options), ctx, include_image)
 
 
@@ -195,7 +195,11 @@ def equation_calculation_tool(request: EquationCalculationRequest) -> dict[str, 
     Each input field declares its native unit and allowed units. Optional request.input_units maps input keys to
     supplied units, independently per field; omitted keys use native units. For example, one request may combine
     Fahrenheit temperature, Pa pressure and g/kg humidity ratio when those choices are listed by the calculator.
-    Temperature differences convert without a temperature offset. Formula and output units remain declared.
+    Temperature differences convert without a temperature offset. Optional request.output_units maps result keys
+    to selected output units. Results list allowed units, conversion metadata and their native values and units.
+    For calculators with state_groups, select exactly two independent properties per group using each property's
+    key from the catalog. Dry bulb is optional. For calculators with solve_for_options, request.solve_for selects
+    the unknown variable; supply that option's listed inputs. Omit solve_for to retain the default calculation.
     Input values must be finite numbers; unknown/missing inputs, incompatible units and invalid states are rejected.
     Returns results with units, original and normalized inputs, formula, substitution, assumptions and sources.
     Preserve those flags: standard-air HVAC shortcuts (1.085 × CFM × delta-T, 4.5 × CFM × delta-h, and
@@ -212,6 +216,7 @@ def equation_input_conversion_tool(request: EquationInputConversionRequest) -> d
     Discover calculator_id, exact input keys and allowed units with get_equations. Supply all input values and
     optional input_units for their current units; omitted source units use each field's native unit. target_units
     selects new units per field. Omitted target keys retain their current unit. Mixed units are supported.
+    Selected state property keys and solve_for use the same schema as calculate_equation.
     Returns converted inputs, their unit map, normalized native values, and per-field min/max bounds in target units.
     Temperature differences use scale only, not the absolute-temperature offset. This validates input ranges but
     does not solve or validate a thermodynamic state; pass the converted values and units to calculate_equation.

@@ -12,8 +12,10 @@ Tools: calculate_state, calculate_process, simulate_process, mix_air,
 search_locations, get_location_conditions, list_presets, get_preset,
 explain_parameter, get_equations, calculate_equation, convert_equation_inputs, export_calculation.
 
-Provide dry-bulb temperature plus exactly one moisture property. Relative
-humidity is percent (0-100). Humidity ratio is kg/kg or lb/lb dry air, not
+Provide exactly two independent air properties: dry bulb, wet bulb, dew point,
+relative humidity, humidity ratio, enthalpy, specific volume, or moist-air density.
+Dew point and humidity ratio cannot be paired. Ambiguous or impossible pairs
+are rejected. Relative humidity is percent (0-100). Humidity ratio is kg/kg or lb/lb dry air, not
 g/kg or grains/lb. Tools default to SI; use IP for Fahrenheit. Supply pressure OR elevation. Supply
 dry-air mass flow for heat loads. Inspect returned units and assumptions.
 
@@ -31,9 +33,16 @@ get_equations returns formulas, explanations, variables, assumptions and sources
 Filter equations by query, equation_id, or category.
 Use get_equations to discover calculator IDs, fields, units, and assumptions.
 calculate_equation executes those fixed formulas and returns substitution and results.
+For calculators with state_groups, supply exactly two independent fields from each group's properties.
+Retain the remaining documented inputs, including pressure. Dry bulb is optional for those air states.
+For calculators with solve_for_options, pass solve_for and the input fields listed for that option.
+Pass the same solve_for to convert_equation_inputs when converting a selected input combination.
+Omitting solve_for retains the default calculation direction. Results include resolved_states where applicable.
 Fixed-coefficient HVAC shortcuts are marked approximate; preserve that distinction.
 The psychro://capabilities resource summarizes features, defaults, and supported limits.
 Equation inputs accept an optional input_units map with each field independently selected.
 Use only the allowed units returned in calculator field metadata. Omitted entries use native units.
 convert_equation_inputs preserves physical values and returns converted limits.
 Absolute temperatures and temperature differences use different offset rules.
+Equation results expose native_value, native_unit, allowed units and unit_conversions.
+Use optional output_units keyed by result name to independently choose result units.

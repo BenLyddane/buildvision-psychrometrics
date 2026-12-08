@@ -4,22 +4,70 @@
   <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Process Chart | BuildVision Psychrometrics</title>
   <meta name="theme-color" content="#3F31DE"><link rel="icon" href="/buildvision-mark-color.svg">
-  <link rel="stylesheet" href="/styles.css">
-  <link rel="stylesheet" href="/methodology.css">
-  <script defer src="/methodology.js"></script>
+  <link rel="stylesheet" href="/styles.css?v=20261207-ux2">
+  <link rel="stylesheet" href="/methodology.css?v=20261207-ux2">
+  <link rel="stylesheet" href="/chart-ui.css?v=20261207-ux2">
+  <script defer src="/methodology.js?v=20261207-ux2"></script>
   <style>
-    body{margin:0;padding-left:0;background:#F9FAFB;color:#1F2937;font-family:Inter,Arial,sans-serif}.shared-header{display:flex;justify-content:space-between;align-items:center;padding:24px 5%;background:white;border-bottom:1px solid #E2E8F0;gap:20px}.shared-header img{width:168px}.shared-header a{color:#3F31DE;text-decoration:none;font-size:14px}.shared-main{max-width:1400px;margin:48px auto;padding:0 32px}.shared-kicker{font-size:11px;letter-spacing:2px;color:#3F31DE;text-transform:uppercase}.shared-main h1{font-size:36px;font-weight:500;margin:12px 0}.shared-subtitle{color:#64748B;font-size:14px;margin-bottom:28px}.shared-controls{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin:20px 0}.shared-controls button,.shared-controls a{font:inherit;font-size:13px;padding:10px 14px;border:1px solid #E2E8F0;border-radius:6px;background:#fff;cursor:pointer;color:#374151;text-decoration:none}.shared-controls button[aria-pressed=true]{background:#3F31DE;color:#fff;border-color:#3F31DE}.shared-controls label{font-size:12px;color:#64748B;display:flex;align-items:center;gap:6px}.shared-chart{background:white;border:1px solid #E2E8F0;border-radius:8px;position:relative;min-height:320px;overflow:hidden}.shared-chart svg{display:block;width:100%;height:auto}.shared-chart:has(canvas){min-height:600px}.shared-meta{display:flex;gap:24px;flex-wrap:wrap;margin-top:20px;color:#64748B;font-size:12px}.shared-error{color:#9A2424;padding:24px}.shared-assumptions{margin-top:24px;font-size:12px;line-height:1.7;color:#64748B}button:focus-visible,a:focus-visible{outline:2px solid #4A3AFF;outline-offset:3px}@media(max-width:700px){.shared-main{padding:0 16px;margin:28px auto}.shared-main h1{font-size:28px}.shared-header{padding:20px}.shared-chart:has(canvas){min-height:420px}}
+    body{margin:0;padding-left:0;background:#F9FAFB;color:#1F2937;font-family:Inter,Arial,sans-serif}
+    .shared-header{display:flex;justify-content:space-between;align-items:center;padding:24px 5%;background:white;border-bottom:1px solid #E2E8F0;gap:20px}
+    .shared-header img{display:block;width:168px;max-width:100%;height:auto}.shared-header a{display:flex;align-items:center;min-height:44px;color:#3F31DE;text-decoration:none;font-size:14px;line-height:1.5}
+    .shared-main{max-width:1400px;margin:32px auto;padding:0 32px}.shared-kicker{font-size:11px;letter-spacing:2px;color:#3F31DE;text-transform:uppercase}
+    .shared-main h1{font-size:28px;font-weight:500;margin:10px 0 24px;overflow-wrap:anywhere}.shared-chart{position:relative;background:#fff}
+    .shared-meta{display:flex;gap:12px 24px;flex-wrap:wrap;margin-top:20px;color:#64748B;font-size:12px}
+    .shared-error{color:#9A2424;padding:24px}.shared-assumptions{margin-top:24px;font-size:12px;line-height:1.7;color:#64748B;overflow-wrap:anywhere}.shared-assumptions>summary{min-height:44px;padding:10px 0;cursor:pointer}
+    .shared-export-status{padding:0 20px;font-size:12px;color:#64748B}.shared-export-status:not(:empty){padding-top:12px;padding-bottom:12px}
+    @media(max-width:700px){.shared-main{padding:0 16px;margin:24px auto}.shared-main h1{font-size:24px;letter-spacing:-.7px;line-height:1.25}.shared-header{padding:12px 16px;gap:8px 16px;flex-wrap:wrap}.shared-header img{width:130px}.shared-header a{font-size:13px}.shared-header a:last-child{flex:0 1 190px}.shared-meta{gap:8px 16px;overflow-wrap:anywhere}.shared-assumptions{font-size:13px}.shared-assumptions ul{padding-left:20px}}
   </style>
-  <script defer src="/chart-interactions.js"></script><script defer src="/shared-chart.js"></script>
+  <script defer src="/chart-interactions.js?v=20261207-ux2"></script>
+  <script defer src="/chart-workspace.js?v=20261207-ux2"></script>
+  <script defer src="/shared-chart.js?v=20261207-ux2"></script>
 </head>
 <body>
   <header class="shared-header"><a href="/"><img src="/buildvision-full-color.svg" alt="BuildVision"></a><a href="/">Open Psychrometrics Workspace</a></header>
   <main class="shared-main">
-    <div class="shared-kicker">BuildVision Psychrometrics</div><h1 id="shared-title">Air treatment process</h1>
-    <div class="shared-controls" aria-label="Chart controls"><button id="shared-reset">Reset View</button><label><input type="checkbox" data-layer="rh" checked> Relative Humidity</label><label><input type="checkbox" data-layer="enthalpy" checked> Enthalpy</label><label><input type="checkbox" data-layer="wetbulb" checked> Wet Bulb</label><label><input type="checkbox" data-layer="volume" checked> Specific Volume</label><label><input type="checkbox" data-layer="density"> Density</label><label><input type="checkbox" data-layer="dewpoint"> Dew Point</label><label><input type="checkbox" id="shared-logo" checked> BV logo</label></div>
-    <div id="shared-chart" class="shared-chart" aria-label="Interactive psychrometric chart" aria-live="polite"></div>
-    <div class="shared-controls" aria-label="Download chart"><a id="export-png" download="BuildVision-Psychrometrics.png">High-Resolution PNG</a><a id="export-svg" download="BuildVision-Psychrometrics.svg">Vector SVG</a><a id="export-pdf" download="BuildVision-Psychrometrics.pdf">PDF Report</a><a id="export-pptx" download="BuildVision-Psychrometrics.pptx">PowerPoint Slides</a><a id="export-json" download="BuildVision-Psychrometrics.json">Calculation JSON</a><button id="copy-chart">Copy Share Link</button></div>
-    <div id="shared-meta" class="shared-meta"></div><details class="shared-assumptions"><summary>Calculation Basis</summary><ul id="shared-assumptions"></ul></details>
+    <div class="shared-kicker">BuildVision Psychrometrics</div>
+    <h1 id="shared-title">Air treatment process</h1>
+    <section class="chart-panel chart-workspace" aria-label="Psychrometric chart workspace">
+      <div class="chart-heading">
+        <div><h3>Psychrometric chart</h3><p id="shared-pressure" class="chart-subtitle"></p></div>
+        <div class="chart-actions">
+          <details class="export-menu">
+            <summary><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg><span>Export</span></summary>
+            <div class="export-options">
+              <div class="export-menu-title">Chart Exports</div>
+              <a id="export-png" download="BuildVision-Psychrometrics.png">High-Resolution PNG <span>3×</span></a>
+              <a id="export-svg" download="BuildVision-Psychrometrics.svg">Vector Chart <span>SVG</span></a>
+              <a id="export-pdf" download="BuildVision-Psychrometrics.pdf">Calculation Report <span>PDF</span></a>
+              <a id="export-pptx" download="BuildVision-Psychrometrics.pptx">Presentation <span>PPTX</span></a>
+              <a id="export-json" download="BuildVision-Psychrometrics.json">Calculation Data <span>JSON</span></a>
+              <button id="copy-chart" type="button">Copy Interactive Link</button>
+            </div>
+          </details>
+          <button type="button" class="chart-control-button" data-chart-fullscreen aria-pressed="false"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M8 3H5a2 2 0 0 0-2 2v3m13-5h3a2 2 0 0 1 2 2v3m-5 13h3a2 2 0 0 0 2-2v-3M8 21H5a2 2 0 0 1-2-2v-3"/></svg><span data-fullscreen-label>Full Screen</span></button>
+        </div>
+      </div>
+      <div class="chart-toolbar">
+        <div data-chart-zoom></div>
+        <details class="chart-layers-menu">
+          <summary>Layers <span class="chart-layer-count">4</span></summary>
+          <div class="chart-layer-options">
+            <div class="chart-layer-presets"><button type="button" data-layer-preset="essential">Essential</button><button type="button" data-layer-preset="all">All Layers</button></div>
+            <label><input type="checkbox" data-layer="rh" checked> Relative humidity</label>
+            <label><input type="checkbox" data-layer="enthalpy" checked> Enthalpy</label>
+            <label><input type="checkbox" data-layer="wetbulb" checked> Wet bulb</label>
+            <label><input type="checkbox" data-layer="volume" checked> Specific volume</label>
+            <label><input type="checkbox" data-layer="density"> Density</label>
+            <label><input type="checkbox" data-layer="dewpoint"> Dew-point scale</label>
+            <label><input type="checkbox" id="shared-logo" checked> BV logo on exports</label>
+          </div>
+        </details>
+      </div>
+      <div id="shared-chart" class="shared-chart chart-view" aria-label="Interactive psychrometric chart"><div class="chart-empty"><span class="chart-loader"></span><span>Loading chart.</span></div></div>
+      <div id="shared-export-status" class="shared-export-status" role="status" aria-live="polite"></div>
+    </section>
+    <div id="shared-meta" class="shared-meta"></div>
+    <details class="shared-assumptions"><summary>Calculation Basis</summary><ul id="shared-assumptions"></ul></details>
   </main>
-</body></html>
-
+</body>
+</html>

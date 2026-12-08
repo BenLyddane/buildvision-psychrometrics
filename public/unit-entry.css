@@ -1,0 +1,3 @@
+.unit-entry-input{font-variant-numeric:tabular-nums}
+.input-with-unit:has(>.unit-entry-input[aria-invalid=true]){border-color:#c2414b}
+.unit-entry-input[aria-invalid=true]{outline-color:#c2414b}

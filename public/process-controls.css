@@ -1,0 +1,28 @@
+.process-parameter-editor{margin:20px 0;border-top:1px solid var(--line,#e2e8f0);padding-top:16px}
+.process-editor-heading{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px}
+.process-editor-heading h4{font-size:13px;font-weight:600;margin:0;color:#1f2937}
+.process-editor-heading>span{font-size:10px;color:#64748b}
+.process-editor-start,.process-editor-note{font-size:11px;line-height:1.55;color:#64748b;margin:6px 0}
+.process-editor-start strong{font-weight:500;color:#334155}
+.process-editor-list{display:grid;gap:12px;margin-top:13px}
+.process-editor-step{min-width:0;border:1px solid #e2e8f0;border-radius:7px;padding:10px;background:#f8fafc;margin:0}
+.process-editor-step legend{font-size:10px;color:#64748b;padding:0 5px}
+.process-step-heading{display:flex;align-items:center;gap:7px;margin-bottom:11px}
+.process-step-heading select{font-size:11px;padding:8px 24px 8px 8px;min-width:0;flex:1}
+.process-step-heading button{border:0;background:transparent;color:#64748b;font-size:10px;padding:6px 0;flex:0 0 auto}
+.process-step-heading button:hover:not(:disabled){color:#3f31de}
+.process-parameter{display:block;margin-top:10px}
+.process-parameter>span:first-child{display:block;font-size:10px;line-height:1.4;color:#475569;margin-bottom:5px}
+.process-parameter small{font-size:9px;color:#64748b;font-weight:400}
+.process-parameter-value{display:grid;grid-template-columns:minmax(0,1fr) 92px;gap:5px}
+.process-parameter-value input,.process-parameter-value select,.process-step-name input{height:35px;font-size:11px;padding:7px 8px;background:#fff;width:100%;min-width:0}
+.process-parameter-value select{padding-right:21px}
+.process-step-name input{font-family:inherit;font-size:11px}
+.process-editor-step>.process-editor-note{font-size:10px;margin-top:10px}
+.process-editor-actions{display:grid;grid-template-columns:1fr 1fr;gap:7px;margin-top:12px}
+.process-editor-actions button{padding:9px 7px;font-size:10px;min-height:34px}
+.process-editor-actions .primary-button{grid-column:1/-1}
+.process-editor-status{font-size:11px;line-height:1.5;color:#64748b;margin-top:9px;overflow-wrap:anywhere}
+.process-editor-status.is-error{color:#a33d2c;background:#fff4f0;border:1px solid #f1d8d0;border-radius:6px;padding:9px}
+.process-parameter-editor.has-draft .process-editor-heading>span{color:#3f31de}
+@media(max-width:740px){.process-step-heading select,.process-parameter-value input,.process-parameter-value select,.process-step-name input{min-height:44px;font-size:16px}.process-editor-actions button,.process-step-heading button{min-height:44px;font-size:12px}.process-parameter-value{grid-template-columns:minmax(0,1fr) 105px}}

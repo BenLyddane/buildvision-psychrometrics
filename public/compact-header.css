@@ -1,0 +1,36 @@
+.site-header.utility-header.has-compact-header{height:48px;min-height:48px;overflow:visible;position:relative;z-index:30}
+.has-compact-header .header-inner{max-width:1760px;display:flex;flex-direction:row;align-items:center;justify-content:space-between;padding:0 24px;gap:16px}
+.has-compact-header .brand{min-width:0;gap:10px;flex-shrink:1}
+.has-compact-header .brand>img{width:124px;height:auto}
+.has-compact-header .brand-divider,.has-compact-header .product-name{display:block}
+.has-compact-header .product-name{font-size:12px;letter-spacing:0;white-space:nowrap}
+.has-compact-header .compact-connection{display:block;flex:0 0 auto;position:relative}
+.connection-menu>summary{list-style:none;display:flex;align-items:center;justify-content:center;min-height:32px;padding:6px 12px;border:1px solid #e2e8f0;border-radius:6px;background:#fff;color:#475569;cursor:pointer;font-size:12px;font-weight:500;line-height:18px}
+.connection-menu>summary::-webkit-details-marker{display:none}
+.connection-menu>summary:hover,.connection-menu[open]>summary{color:#3f31de;background:#f8f9ff;border-color:#abbbff}
+.connection-panel{position:absolute;right:0;top:calc(100% + 8px);width:440px;max-width:calc(100vw - 32px);padding:16px;background:#fff;border:1px solid #e2e8f0;border-radius:8px;box-shadow:0 8px 28px #1e1a4d18;z-index:40}
+.connection-panel h2{font-size:14px;line-height:20px;font-weight:600;color:#1f2937;margin:0 0 6px;letter-spacing:0}
+.connection-panel>p{font-size:12px;line-height:1.6;color:#64748b;margin:0 0 12px}
+.compact-connection .connection-panel .endpoint-label{display:block;font-size:11px;margin-bottom:6px}
+.compact-connection .connection-panel .hero-endpoint-row{min-width:0;width:100%;padding:6px 6px 6px 10px;gap:8px}
+.compact-connection .connection-panel .hero-endpoint-row code{white-space:normal;overflow-wrap:anywhere;font-size:10px;line-height:1.6;min-width:0}
+.compact-connection .connection-panel .hero-endpoint-row button{min-height:34px;padding:7px 9px;font-size:11px;flex-shrink:0}
+.compact-connection #brand-three-logo{display:none!important}
+.connection-menu>summary:focus-visible{outline:2px solid #7383ff;outline-offset:3px}
+@media(max-width:800px){
+  .site-header.utility-header.has-compact-header{height:52px;min-height:52px}
+  .has-compact-header .header-inner{padding:0 max(12px,env(safe-area-inset-right)) 0 max(12px,env(safe-area-inset-left));gap:8px}
+  .has-compact-header .brand{gap:8px}
+  .has-compact-header .brand>img{width:112px}
+  .has-compact-header .product-name{font-size:11px}
+  .connection-menu>summary{min-height:40px;padding:8px 10px;font-size:12px}
+  .connection-panel{max-width:calc(100vw - 24px);padding:14px}
+  .compact-connection .connection-panel .hero-endpoint-row button{min-height:44px;min-width:44px}
+}
+@media(max-width:380px){
+  .has-compact-header .brand{gap:6px}
+  .has-compact-header .brand>img{width:100px}
+  .has-compact-header .brand-divider{display:none}
+  .has-compact-header .product-name{font-size:10px}
+  .connection-menu>summary{padding:8px}
+}

@@ -5,6 +5,7 @@ import datetime as dt
 from functools import lru_cache
 from io import BytesIO
 from pathlib import Path
+import re
 import zipfile
 from xml.sax.saxutils import escape
 
@@ -38,8 +39,11 @@ STAMP = dt.datetime(2000, 1, 1, 0, 0, 0)
 
 
 def _clean(text):
-    # Do not introduce an em dash from user-supplied titles or labels.
-    return str(text).replace("\u2014", ": ").replace("\x00", "")
+    # JSON strings can contain characters forbidden in XML. Normalize before
+    # writing PowerPoint metadata, text or notes, as well as PDF paragraphs.
+    # Keep the same replacement used by the SVG chart renderer.
+    text = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]", "�", str(text))
+    return text.replace("\u2014", ": ")
 
 
 def _plain(value):

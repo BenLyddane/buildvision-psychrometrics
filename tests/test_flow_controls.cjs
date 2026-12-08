@@ -1,0 +1,101 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const {massKgS, flowFromMass, convertFlow, prepareFlowRequest, KG_S_TO_LB_MIN, M3_S_TO_CFM, M3_KG_TO_FT3_LB} = require('../public/flow-controls.js');
+const close = (actual, expected, tolerance = 1e-9) => assert.ok(Math.abs(actual - expected) <= tolerance, `${actual} != ${expected}`);
+
+test('CFM, L/s and mass units describe the same physical flow in SI and IP', () => {
+  const si = {specific_volume: .85}, ip = {specific_volume: .85 * M3_KG_TO_FT3_LB};
+  close(massKgS(500, 'L/s', si, 'SI'), .5 / .85);
+  close(massKgS(.5 * M3_S_TO_CFM, 'CFM', ip, 'IP'), .5 / .85);
+  for (const unit of ['CFM', 'L/s', 'm³/s', 'kg/s', 'lb/min']) close(massKgS(flowFromMass(1.25, unit, ip, 'IP'), unit, ip, 'IP'), 1.25);
+  close(convertFlow(1, 'kg/s', 'lb/min'), KG_S_TO_LB_MIN);
+  close(convertFlow(500, 'L/s', 'CFM'), .5 * M3_S_TO_CFM);
+});
+
+test('equal CFM at different states produces different dry-air mass flow', () => {
+  close(massKgS(1000, 'CFM', {specific_volume: 13}, 'IP'), 1000 / 13 / KG_S_TO_LB_MIN);
+  assert.ok(massKgS(1000, 'CFM', {specific_volume: 15}, 'IP') < massKgS(1000, 'CFM', {specific_volume: 13}, 'IP'));
+});
+
+test('mass entry and optional blank flow need no preflight and do not mutate requests', async () => {
+  const body = {units: 'IP', dry_air_mass_flow: 20, states: [{dry_bulb: 75, relative_humidity: 50}]};
+  const never = () => {throw new Error('Unexpected preflight');};
+  const mass = await prepareFlowRequest({value: 1, unit: 'kg/s'}, body, '/api/calculate', undefined, never);
+  close(mass.dry_air_mass_flow, KG_S_TO_LB_MIN);assert.equal(body.dry_air_mass_flow, 20);
+  const empty = await prepareFlowRequest({value: '', unit: 'CFM'}, body, '/api/calculate', undefined, never);
+  assert.equal(empty.dry_air_mass_flow, undefined);
+  const mixed = await prepareFlowRequest({}, body, '/api/mix', undefined, never);
+  assert.deepEqual(mixed, body);
+});
+
+test('state preflight uses current input, atmospheric basis and AbortSignal', async () => {
+  const body = {units: 'SI', elevation: 1600, dry_air_mass_flow: 999, states: [{dry_bulb: 10, relative_humidity: 50}, {dry_bulb: 35, humidity_ratio: .01}]};
+  const signal = new AbortController().signal;
+  const request = async (endpoint, payload, actualSignal) => {
+    assert.equal(endpoint, '/api/calculate');assert.equal(actualSignal, signal);
+    assert.deepEqual(payload, {units: 'SI', elevation: 1600, states: [body.states[1]]});
+    return {units: {system: 'SI'}, states: [{specific_volume: 1.1}]};
+  };
+  const output = await prepareFlowRequest({value: 550, unit: 'L/s', referenceIndex: 1}, body, '/api/calculate', signal, request);
+  close(output.dry_air_mass_flow, .5);
+});
+
+test('leaving-state reference is solved from the current simulation without flow', async () => {
+  const body = {units: 'IP', pressure: 14.696, dry_air_mass_flow: 30, initial: {dry_bulb: 95, relative_humidity: 50}, steps: [{kind: 'sensible', dry_bulb: 75}]};
+  let calls = 0;
+  const request = async (endpoint, payload) => {
+    calls++;assert.equal(endpoint, '/api/simulate');assert.equal(payload.dry_air_mass_flow, undefined);
+    assert.deepEqual(payload.steps, body.steps);
+    return {units: {system: 'IP'}, states: [{specific_volume: 15}, {specific_volume: 13}]};
+  };
+  const output = await prepareFlowRequest({value: 1300, unit: 'CFM', referenceIndex: 1}, body, '/api/simulate', undefined, request);
+  close(output.dry_air_mass_flow, 100);assert.equal(calls, 1);
+});
+
+test('entering-state simulation reference only preflights the initial state', async () => {
+  const body = {units: 'SI', initial: {dry_bulb: 25, relative_humidity: 50}, steps: [{kind: 'sensible', dry_bulb: 15}]};
+  const request = async (endpoint, payload) => {
+    assert.equal(endpoint, '/api/calculate');assert.deepEqual(payload.states, [body.initial]);assert.equal(payload.steps, undefined);
+    return {states: [{specific_volume: .8}]};
+  };
+  const output = await prepareFlowRequest({value: 400, unit: 'L/s', referenceIndex: 0}, body, '/api/simulate', undefined, request);
+  close(output.dry_air_mass_flow, .5);
+});
+
+test('invalid numbers, units, physical properties and excess flow are rejected', async () => {
+  for (const value of [0, -1, NaN, Infinity, 'invalid']) await assert.rejects(prepareFlowRequest({value, unit: 'CFM'}, {units: 'SI'}, '/api/calculate'));
+  assert.throws(() => massKgS(10, 'unsupported', {specific_volume: .8}, 'SI'));
+  assert.throws(() => massKgS(10, 'CFM', {specific_volume: 0}, 'SI'));
+  await assert.rejects(prepareFlowRequest({value: 1e7, unit: 'kg/s'}, {units: 'SI'}, '/api/calculate'), /limit/);
+});
+
+test('the same physical mass-flow limit applies to SI and IP requests', async () => {
+  const never = () => {throw new Error('Unexpected preflight');};
+  for (const units of ['SI', 'IP']) {
+    for (const [unit, factor] of [['kg/s', 1], ['lb/min', KG_S_TO_LB_MIN]]) {
+      const output = await prepareFlowRequest({value: 1_000_000 * factor, unit}, {units}, '/api/calculate', undefined, never);
+      close(output.dry_air_mass_flow / (units === 'IP' ? KG_S_TO_LB_MIN : 1), 1_000_000, 1e-8);
+      await assert.rejects(prepareFlowRequest({value: 1_000_001 * factor, unit}, {units}, '/api/calculate', undefined, never), /limit/);
+    }
+  }
+});
+
+test('flow conversions keep precision and same-dimension changes need no state', () => {
+  const original = 1234.567891234567;
+  let value = original;
+  for (let i = 0; i < 100; i++) value = convertFlow(convertFlow(value, 'CFM', 'L/s'), 'L/s', 'CFM');
+  close(value, original, 1e-10);
+  close(convertFlow(KG_S_TO_LB_MIN, 'lb/min', 'kg/s'), 1);
+  assert.throws(() => convertFlow(1, 'kg/s', 'CFM'));
+  assert.throws(() => convertFlow(1000, 'CFM', 'kg/s'));
+  close(massKgS(1e-10, 'kg/s'), 1e-10, 1e-20);
+});
+
+test('invalid numeric types and overflowing conversions cannot become physical flow', () => {
+  for (const value of [null, undefined, true, [], {}]) assert.throws(() => massKgS(value, 'kg/s'));
+  assert.equal(typeof flowFromMass('1', 'kg/s'), 'number');
+  assert.throws(() => flowFromMass(Number.MAX_VALUE, 'lb/min'));
+  assert.throws(() => massKgS(1, 'CFM', {specific_volume: Number.MIN_VALUE}, 'SI'));
+  assert.throws(() => massKgS(Number.MIN_VALUE, 'lb/min'));
+  assert.throws(() => convertFlow(Number.MAX_VALUE, 'm³/s', 'CFM'));
+});

@@ -85,6 +85,34 @@ def test_enthalpy_and_both_inverses_preserve_the_common_reference():
     assert recovered_t['dry_bulb'] == pytest.approx(25, abs=1e-8)
 
 
+def test_high_humidity_states_and_enthalpy_inverses_use_physical_limits():
+    # At high temperature and low pressure, physically valid W exceeds .5.
+    state = calculate_state({'dry_bulb': 80, 'relative_humidity': 80}, pressure_pa=50000)
+    assert state['humidity_ratio'] > .5
+    assert state['enthalpy'] > 2000
+    result = values(evaluate('enthalpy-from-temperature-humidity', dry_bulb=80,
+                             humidity_ratio=state['humidity_ratio'], pressure=50))
+    recovered = values(evaluate('humidity-ratio-from-enthalpy', dry_bulb=80, enthalpy=result['enthalpy'], pressure=50))
+    assert recovered['humidity_ratio'] == pytest.approx(state['humidity_ratio'], abs=1e-8)
+    inverse = values(evaluate('temperature-from-enthalpy-humidity', enthalpy=result['enthalpy'],
+                              humidity_ratio=state['humidity_ratio'], pressure=50))
+    assert inverse['dry_bulb'] == pytest.approx(80, abs=1e-7)
+
+
+@pytest.mark.parametrize('fraction,temperature,rh', [(0, 24, 45), (1, 35, 55)])
+def test_mixing_allows_either_stream_to_supply_all_air(fraction, temperature, rh):
+    result = values(evaluate('adiabatic-air-mixing', fraction_a=fraction))
+    assert result['mixed_dry_bulb'] == pytest.approx(temperature)
+    assert result['mixed_relative_humidity'] == pytest.approx(rh)
+
+
+def test_high_temperature_humidification_is_not_capped_at_point_one():
+    result = values(evaluate('isothermal-humidification', dry_bulb=80, relative_humidity=10,
+                             humidity_increase=.2, pressure=50))
+    assert result['leaving_dry_bulb'] == 80
+    assert result['water_added_rate'] == pytest.approx(720)
+
+
 def test_specific_volume_density_and_mass_flow_have_distinct_mass_bases():
     state = values(evaluate('specific-volume-and-airflow'))
     assert state['specific_volume'] == pytest.approx(.858043264, abs=1e-9)
@@ -96,10 +124,18 @@ def test_specific_volume_density_and_mass_flow_have_distinct_mass_bases():
 
 def test_dew_point_wet_bulb_saturation_and_pressure_references():
     assert values(evaluate('dew-point-from-state'))['dew_point'] == pytest.approx(13.863973266, abs=1e-8)
-    assert values(evaluate('wet-bulb-from-state'))['wet_bulb'] == pytest.approx(17.889432149, abs=1e-8)
+    # Local convergence refinement makes this value reusable as a state input.
+    assert values(evaluate('wet-bulb-from-state'))['wet_bulb'] == pytest.approx(17.889342252, abs=1e-8)
     assert values(evaluate('saturation-vapor-pressure', dry_bulb=0))['saturation_pa'] == pytest.approx(611.153570891, abs=1e-6)
     assert values(evaluate('standard-atmosphere-pressure', elevation=0))['pressure_kpa'] == pytest.approx(101.325)
     assert values(evaluate('standard-atmosphere-pressure'))['pressure_kpa'] == pytest.approx(83.4275112912, abs=1e-7)
+
+
+def test_cold_state_wet_bulb_can_be_reused_below_dry_bulb_service_minimum():
+    state = calculate_state({'dry_bulb': -80, 'relative_humidity': 50})
+    assert state['wet_bulb'] < -80
+    result = values(evaluate('humidity-from-wet-bulb', dry_bulb=-80, wet_bulb=state['wet_bulb']))
+    assert result['relative_humidity'] == pytest.approx(50, abs=1e-6)
 
 
 def test_exact_cfm_loads_use_actual_density_and_conserve_energy():

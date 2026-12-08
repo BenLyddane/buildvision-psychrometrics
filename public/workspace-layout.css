@@ -1,0 +1,189 @@
+/* The live workspace keeps editing, charting and complete results together. */
+.has-editable-workspace .page-shell{max-width:1760px;padding-left:24px;padding-right:24px}
+.has-unified-workspace{display:block;min-width:0}
+.unified-results-column{display:block;min-width:0}
+.chart-workspace.workspace-unified{display:flex;flex-direction:column;height:calc(100dvh - var(--workspace-top,90px) - 20px);min-height:620px;max-height:1100px;overflow:hidden}
+.workspace-unified>.section-top{display:flex;align-items:center;flex-wrap:wrap;gap:12px;padding:12px 16px;border-bottom:1px solid var(--line,#e2e8f0);flex-shrink:0}
+.workspace-unified .section-title{margin:0;min-width:0}
+.workspace-unified .studio-tools{margin-left:auto;flex-shrink:0}
+.workspace-actions{display:flex;align-items:center;flex-wrap:wrap;gap:6px;min-width:0;margin-left:auto}
+.workspace-actions:empty{display:none}
+.workspace-actions:not(:empty)+.studio-tools{margin-left:0}
+.workspace-unified>.preset-tabs{gap:6px;padding:8px 16px;border-bottom:1px solid #f1f5f9;flex-shrink:0}
+.workspace-unified>.preset-tabs button{padding:7px 10px;font-size:12px;min-height:34px}
+.workspace-unified>.chart-heading{padding:12px 16px;flex-shrink:0}
+.workspace-unified>.chart-toolbar{padding:8px 16px;flex-shrink:0}
+.workspace-context-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 16px;border-bottom:1px solid var(--line,#e2e8f0);background:#fff;flex-shrink:0;min-width:0}
+.workspace-context-actions{display:flex;align-items:center;flex-wrap:wrap;gap:6px;min-width:0}
+.workspace-view-actions{display:flex;align-items:center;gap:6px;flex-shrink:0;margin-left:auto}
+.workspace-context-bar .chart-control-button{min-height:34px;padding:6px 10px;font-size:12px}
+.workspace-results-toggle[aria-pressed=true]{background:#e9eeff;border-color:#abbbff;color:#3f31de}
+.workspace-editor-shortcut{display:none}
+.workspace-body{position:relative;display:grid;grid-template-columns:296px minmax(0,1fr);flex:1;min-height:0;min-width:0;overflow:hidden;background:#fff}
+.workspace-pane{min-width:0;min-height:0;overscroll-behavior:contain}
+.workspace-input-pane{grid-column:1;grid-row:1;overflow:auto;border-right:1px solid var(--line,#e2e8f0);scrollbar-width:thin;scroll-padding:12px;background:#fafbfe}
+.workspace-input-pane .input-panel{padding:16px;margin:0;border:0;box-shadow:none;border-radius:0;background:transparent;position:static;width:auto}
+.workspace-input-pane .panel-heading{margin-bottom:14px}
+.workspace-input-pane .panel-heading .eyebrow{font-size:11px;letter-spacing:1px;color:#64748b}
+.workspace-input-pane .panel-heading .text-button{font-size:12px}
+.workspace-state-tools{display:flex;flex-direction:column;gap:8px;min-width:0}
+.workspace-state-tools:empty{display:none}
+.workspace-input-pane .state-inputs{display:block}
+.workspace-input-pane .state-card{margin-bottom:14px}
+.workspace-input-pane .state-card.is-selected{outline:0}
+.workspace-input-pane .state-card-head{margin-bottom:10px}
+.workspace-input-pane .state-name{font-size:14px}
+.workspace-input-pane .state-input-note,.workspace-input-pane .state-pair-note{font-size:11px;line-height:1.55;color:#64748b}
+.workspace-input-pane .state-fields,.workspace-input-pane .state-inputs:has(.state-card:only-child) .state-fields{display:grid;grid-template-columns:minmax(0,1fr);gap:12px}
+.workspace-input-pane .state-property-select,.workspace-input-pane .state-fields .field-label{font-size:12px;height:28px;min-height:28px;line-height:20px}
+.workspace-input-pane .state-fields .input-with-unit{height:42px}
+.workspace-input-pane .state-fields .input-with-unit input{font-size:15px;background:#fff}
+.workspace-input-pane .input-with-unit>span{font-size:11px}
+.workspace-input-pane .environment-fields{gap:10px;margin-top:16px;padding-top:14px}
+.workspace-input-pane .environment-fields .field-label{font-size:12px}
+.workspace-input-pane .environment-fields input,.workspace-input-pane .environment-fields select{font-size:13px;min-height:40px}
+.workspace-input-pane .location-picker{margin-bottom:14px}
+.workspace-input-pane .location-picker summary{font-size:12px;line-height:1.5}
+.workspace-input-pane .location-picker .location-content{padding:12px 0 0}
+.workspace-input-pane .location-result{font-size:12px;min-height:42px}
+.workspace-input-pane .location-results{max-height:220px}
+.workspace-input-pane .form-error{font-size:12px;line-height:1.6}
+.workspace-input-pane .add-state{font-size:12px;min-height:40px}
+.workspace-chart-pane{grid-column:2;grid-row:1;display:flex;flex-direction:column;overflow:hidden}
+.workspace-unified .workspace-chart-pane #chart-view{display:flex;flex-direction:column;flex:1;min-height:0;overflow:hidden}
+.workspace-unified .workspace-chart-pane .chart-interactive{display:flex;flex-direction:column;flex:1;min-height:0;overflow:auto}
+.workspace-unified .workspace-chart-pane .chart-stage{flex:1;min-height:200px;max-height:none;aspect-ratio:auto;position:relative;padding:8px}
+.workspace-unified .workspace-chart-pane .chart-stage>svg{position:absolute;inset:8px;width:calc(100% - 16px);height:calc(100% - 16px);max-height:none}
+.chart-workspace.workspace-unified #chart-view .chart-state-inspector{display:block;flex-shrink:0;padding:10px 16px}
+.workspace-unified .chart-state-values{grid-template-columns:repeat(6,minmax(0,1fr));gap:10px}
+.workspace-unified .chart-state-values dt{font-size:11px}
+.workspace-unified .chart-state-values dd{font-size:15px}
+.workspace-unified .chart-state-values dd span{font-size:11px}
+.workspace-unified .chart-state-tabs{margin-bottom:8px}
+.workspace-unified .chart-state-chip{font-size:12px;min-height:34px;padding:6px 9px}
+.workspace-unified .chart-help{padding:8px 16px;flex-shrink:0}
+.workspace-unified .chart-help[open]{max-height:35%;overflow:auto}
+.workspace-unified .chart-interaction-hint{display:none}
+.workspace-results-pane{grid-column:2;grid-row:1;display:none;overflow:auto;padding:16px;background:#f8fafc;scrollbar-width:thin;scroll-padding:12px}
+.workspace-show-results .workspace-results-pane{display:flex;flex-direction:column;gap:14px}
+.workspace-show-results .workspace-chart-pane{display:none}
+.workspace-results-pane>.state-table-panel{margin:0;flex-shrink:0;border:1px solid var(--line,#e2e8f0);border-radius:8px;background:#fff;overflow:hidden}
+.workspace-results-pane .table-heading{padding:14px 16px}
+.workspace-results-pane .table-heading h3{font-size:15px}
+.workspace-results-pane #point-results th,.workspace-results-pane #point-results td{padding:12px 16px;font-size:13px}
+.workspace-results-pane #point-results .property-unit{font-size:11px}
+.workspace-results-pane .property-source{font-size:11px}
+.workspace-results-pane .table-footnote{font-size:11px;line-height:1.6}
+.workspace-results-pane .metrics-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:0;flex-shrink:0}
+.workspace-results-pane .metric-card{padding:14px}
+.workspace-results-pane .metric-label{font-size:12px}
+.workspace-results-pane .metric-note{font-size:11px}
+.workspace-results-pane .metric-card strong{font-size:24px}
+.workspace-results-pane .metric-card strong small{font-size:11px}
+.workspace-results-pane .process-steps{margin:0;font-size:12px;flex-shrink:0}
+.workspace-drawer{position:absolute;z-index:12;inset:0 0 0 auto;width:min(560px,calc(100% - 296px));min-width:0;min-height:0;overflow:auto;background:#fff;border-left:1px solid var(--line,#e2e8f0);box-shadow:-8px 0 24px #1e1a4d0c;overscroll-behavior:contain;scrollbar-width:thin}
+.workspace-drawer[hidden]{display:none!important}
+.workspace-unified.is-fullscreen,.workspace-unified:fullscreen{height:100dvh;min-height:0;max-height:none;overflow:hidden}
+.workspace-unified.is-fullscreen .workspace-body{min-height:0}
+.workspace-unified.is-fullscreen .chart-help[open]{max-height:35%}
+.has-editable-workspace>.utility-footer{font-size:11px;padding-top:8px}
+@media(min-width:1500px){
+  .workspace-body:has(>.workspace-drawer:not([hidden])){grid-template-columns:296px minmax(0,1fr) 450px}
+  .workspace-body>.workspace-drawer:not([hidden]){position:static;grid-column:3;grid-row:1;width:auto;box-shadow:none}
+  .workspace-body:has(>.workspace-drawer:not([hidden])) .chart-state-values{grid-template-columns:repeat(3,minmax(0,1fr))}
+}
+@media(max-width:1100px){
+  .has-editable-workspace .page-shell{padding-left:16px;padding-right:16px}
+  .workspace-body{grid-template-columns:270px minmax(0,1fr)}
+  .workspace-drawer{width:calc(100% - 270px)}
+  .workspace-unified .chart-state-values{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .workspace-unified.is-fullscreen .chart-state-values{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .workspace-unified .calculation-status{width:auto}
+}
+@media(max-width:800px){
+  .has-editable-workspace .page-shell{padding-left:12px;padding-right:12px}
+  .chart-workspace.workspace-unified{height:auto;min-height:0;max-height:none}
+  .workspace-unified>.section-top{padding:10px 12px;gap:8px}
+  .workspace-unified>.chart-heading{padding:12px}
+  .workspace-unified>.chart-toolbar{padding:8px 12px}
+  .workspace-context-bar{padding:8px 12px;flex-wrap:wrap}
+  .workspace-context-actions{width:100%}
+  .workspace-context-actions:empty{display:none}
+  .workspace-view-actions{margin-left:0}
+  .workspace-editor-shortcut{display:inline-flex}
+  .workspace-body{display:flex;flex-direction:column;overflow:visible;min-height:0}
+  .workspace-input-pane{border-right:0;border-bottom:1px solid var(--line,#e2e8f0);overflow:visible}
+  .workspace-input-pane .input-panel{padding:14px}
+  .workspace-input-pane .state-fields,.workspace-input-pane .state-inputs:has(.state-card:only-child) .state-fields{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+  .workspace-input-pane .state-fields .input-with-unit input{font-size:16px}
+  .workspace-chart-pane{min-height:440px}
+  .workspace-unified .workspace-chart-pane .chart-interactive{overflow:visible}
+  .workspace-unified .workspace-chart-pane .chart-stage{min-height:260px;flex:none;aspect-ratio:var(--chart-aspect,1440/1000)}
+  .workspace-results-pane{padding:12px;overflow:visible}
+  .workspace-results-pane .table-heading{padding:12px}
+  .workspace-results-pane #point-results th,.workspace-results-pane #point-results td{padding:12px;font-size:13px}
+  .workspace-drawer{position:absolute;inset:0;width:100%;height:100%;max-height:100%;border-left:0;box-shadow:none;z-index:16}
+  .workspace-unified.is-fullscreen .workspace-body{flex:1;overflow:auto}
+  .workspace-unified.is-fullscreen .workspace-chart-pane{flex:1;min-height:440px}
+  .workspace-unified.is-fullscreen .workspace-chart-pane .chart-stage{min-height:260px;flex:1;aspect-ratio:auto}
+  .workspace-unified .chart-state-values,.workspace-unified.is-fullscreen .chart-state-values{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .workspace-context-bar .chart-control-button{min-height:44px}
+}
+@media(max-width:380px){
+  .workspace-input-pane .state-fields,.workspace-input-pane .state-inputs:has(.state-card:only-child) .state-fields{grid-template-columns:minmax(0,1fr)}
+  .workspace-unified .chart-state-values,.workspace-unified.is-fullscreen .chart-state-values{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .workspace-actions{width:100%;margin-left:0;order:3}
+}
+/* Keep the plot large while its controls remain within one reach. */
+.workspace-unified>.section-top{padding:8px 14px;gap:8px}
+.workspace-unified>.preset-tabs{padding:5px 14px}
+.workspace-unified>.preset-tabs button{min-height:30px;padding:5px 9px}
+.workspace-unified>.chart-heading{padding:8px 14px;gap:12px}
+.workspace-unified .chart-heading .chart-toolbar{display:flex;align-items:center;gap:8px;padding:0;margin-left:auto;background:transparent;border:0}
+.workspace-unified .chart-heading .chart-actions{margin-left:0;gap:6px}
+.workspace-unified .chart-heading .chart-control-label{display:none}
+.workspace-unified .chart-heading .chart-control-button,.workspace-unified .chart-heading .chart-layers-menu>summary{min-height:32px;padding:5px 8px;font-size:12px}
+.workspace-unified .chart-heading h3{font-size:14px}
+.workspace-unified .chart-heading .chart-subtitle{font-size:10px;margin-top:2px}
+.workspace-unified .workspace-context-bar{padding:6px 14px;min-height:42px}
+.workspace-unified .context-action-note{display:none}
+.workspace-unified .context-action-bar{padding:0;border:0}
+.workspace-input-pane .state-chain-list{gap:4px;max-height:166px;overflow:auto}
+.workspace-input-pane .state-chain-tab{min-height:36px;padding:5px 7px}
+.workspace-input-pane .state-chain-tab-body{flex-direction:row;align-items:center;gap:7px}
+.workspace-input-pane .state-chain-label{flex:1}
+.workspace-input-pane .state-chain-values{font-size:10px;white-space:nowrap}
+.workspace-input-pane .state-chain-mixing-note,.workspace-input-pane .state-input-note{display:none}
+.workspace-input-pane .state-card .input-with-unit{display:flex;align-items:stretch}
+.workspace-input-pane .state-card .input-with-unit>input{min-width:0;flex:1}
+.workspace-input-pane .state-card .input-with-unit>.field-unit-select{width:86px;flex:0 0 86px;border:0;border-left:1px solid #e2e8f0;border-radius:0;background-color:#f8fafc;font-size:11px;padding:8px 20px 8px 6px;margin:0;height:auto}
+.workspace-input-pane .state-fields{gap:8px}
+.workspace-input-pane .panel-heading{margin-bottom:8px}
+.workspace-input-pane .location-picker{margin-bottom:10px}
+.workspace-input-pane .environment-fields{margin-top:10px;padding-top:10px}
+@media(max-width:1000px){.workspace-unified .chart-heading .calculation-status{display:none}.workspace-unified .chart-heading{flex-wrap:wrap}.workspace-unified .chart-heading .chart-toolbar{margin-left:auto}.workspace-unified .chart-heading .chart-actions{margin-left:auto}}
+@media(max-width:800px){.workspace-input-pane .state-chain-tab-body{display:block}.workspace-input-pane .state-chain-list{max-height:150px}.workspace-unified .chart-heading .chart-toolbar{order:3;width:100%;justify-content:space-between}.workspace-unified .chart-heading .chart-actions{margin-left:auto}.workspace-input-pane .state-card .input-with-unit>.field-unit-select{width:75px;flex-basis:75px}}
+.workspace-unified .context-single-state .context-state-pair,.workspace-unified .context-single-state [data-context-action]:not([data-context-action=library]){display:none}
+.workspace-input-pane .process-quick-actions{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px}
+.workspace-input-pane .process-quick-actions button{grid-column:auto;min-height:32px;padding:5px;font-size:11px}
+.workspace-atmosphere{border-top:1px solid #e2e8f0;margin-top:12px;padding-top:10px;font-size:12px;color:#64748b}
+.workspace-atmosphere>summary{cursor:pointer;min-height:28px;line-height:28px}
+.workspace-atmosphere .environment-fields{border:0;margin:0;padding-top:8px}
+.workspace-input-pane .state-chain-actions .chart-control-button{min-height:30px;padding:4px 8px;font-size:11px}
+.workspace-input-pane .state-pair-note{display:none}
+.workspace-unified .process-airflow{padding:3px 8px}
+.workspace-unified .process-airflow-status:not(.is-error){display:none}
+.workspace-input-pane .mixing-flow-editor{padding:8px}
+.workspace-input-pane .mixing-flow-heading{margin-bottom:5px}
+.workspace-input-pane .mixing-stream-flow+.mixing-stream-flow{padding-top:6px;margin-top:6px}
+.workspace-input-pane .mixing-stream-heading label{flex-direction:row;gap:6px;align-items:baseline}
+.workspace-input-pane #mixing-controls .mixing-flow-note,.workspace-input-pane #mixing-controls .mixing-flow-status:not(.is-error){display:none}
+.workspace-input-pane #mixing-controls .mixing-stream-mass{margin:3px 0 0}
+.workspace-input-pane .state-card[data-process-calculated=true] .state-fields{display:none}
+.workspace-input-pane .state-card[data-process-calculated=true] .state-input-note{display:block;margin:0;font-size:11px}
+.workspace-input-pane .state-card[data-process-calculated=true]{margin-bottom:8px}
+.workspace-input-pane .process-editor-start,.workspace-input-pane .process-editor-note{display:none}
+.workspace-input-pane .process-editor-list{margin-top:8px}
+.workspace-input-pane .process-editor-step{padding:8px}
+.workspace-input-pane .state-card[data-calculated=true] .state-fields{display:none}
+.workspace-input-pane .state-card[data-calculated=true] .state-input-note{display:block;margin:8px 0;font-size:11px;line-height:1.6}

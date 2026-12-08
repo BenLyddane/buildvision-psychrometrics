@@ -1,0 +1,7 @@
+.workspace-history{display:inline-flex;align-items:center;flex-shrink:0;border:1px solid #e2e8f0;border-radius:6px;overflow:hidden;background:#fff}
+.workspace-history-button{border:0;background:transparent;padding:6px 9px;min-height:30px;color:#475569;font:500 11px/1.4 var(--sans,Inter,Arial,sans-serif);cursor:pointer;white-space:nowrap}
+.workspace-history-button+.workspace-history-button{border-left:1px solid #e2e8f0}
+.workspace-history-button:hover:not(:disabled){background:#eef1ff;color:#3f31de}
+.workspace-history-button:disabled{color:#94a3b8;cursor:default}
+.workspace-history-button:focus-visible{outline:2px solid #7383ff;outline-offset:-3px}
+@media(max-width:800px){.workspace-history-button{min-height:40px;padding:8px 10px;font-size:12px}}

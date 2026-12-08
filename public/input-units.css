@@ -1,0 +1,25 @@
+.input-with-unit .field-unit-select {
+  flex: 0 0 auto;
+  width: auto;
+  max-width: 112px;
+  min-width: 58px;
+  border: 0;
+  border-left: 1px solid #e5e7eb;
+  border-radius: 0 6px 6px 0;
+  padding: 8px 20px 8px 8px;
+  background-color: #f8f9fc;
+  font-size: 12px;
+}
+.input-with-unit input { min-width: 0; }
+.result-unit-select {
+  width: auto;
+  min-width: 68px;
+  max-width: 122px;
+  padding: 4px 18px 4px 6px;
+  font-size: 11px;
+  border: 1px solid #e5e7eb;
+  border-radius: 4px;
+  color: #4b5563;
+  background-color: #fff;
+}
+.equation-result-values .result-unit-select { display: block; margin-top: 5px; max-width: 170px; }

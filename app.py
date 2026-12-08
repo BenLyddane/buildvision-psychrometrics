@@ -10,7 +10,6 @@ from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
-from mcp.server.transport_security import RequestBodyLimitMiddleware
 
 from psychro.charts import render_svg
 from psychro.climate import database_info, get_location, search_locations
@@ -19,6 +18,8 @@ from psychro.exports import render_report, render_slides
 from psychro.mcp_server import mcp
 from psychro.service import VERSION, decode_chart, execute, render_png
 from psychro.presets import list_presets, get_preset
+from psychro.response_security import CalculationConcurrencyMiddleware, SecurityHeadersMiddleware
+from psychro.security import JSONShapeGuard, MCPTransportGuard
 from psychro.methodology import METHODOLOGY
 from psychro.equation_calculators import (
     EquationCalculationRequest, EquationInputConversionRequest,
@@ -37,9 +38,12 @@ async def lifespan(app):
 
 app = FastAPI(title="BuildVision Psychrometrics", version=VERSION,
               description="Deterministic PsychroLib calculations, process charts and sourced location design conditions. Public, no authentication required.", lifespan=lifespan)
-app.add_middleware(RequestBodyLimitMiddleware, max_body_size=65536)
+app.add_middleware(JSONShapeGuard)
+app.add_middleware(CalculationConcurrencyMiddleware, max_active=8)
+app.add_middleware(MCPTransportGuard)
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
                    allow_headers=["*"], expose_headers=["Mcp-Session-Id", "MCP-Protocol-Version"], allow_credentials=False)
+app.add_middleware(SecurityHeadersMiddleware)
 
 
 @app.exception_handler(ValueError)

@@ -1,26 +1,43 @@
 /* Shared chart pages use the same deterministic result and interactions as the workspace. */
 (async () => {
   const container = document.getElementById('shared-chart');
+  const panel = container.closest('.chart-workspace');
+  const exportStatus = document.getElementById('shared-export-status');
+  const exportMenu = panel.querySelector('.export-menu');
   const path = location.pathname;
   let controller, result;
+  window.initChartWorkspace(panel);
   try {
     const response = await fetch(`${path}.json`);
     if (!response.ok) throw new Error('This chart could not be loaded. Please generate a new chart in the workspace.');
     result = await response.json();
     document.getElementById('shared-title').textContent = result.title;
     document.title = `${result.title} | BuildVision Psychrometrics`;
+    document.getElementById('shared-pressure').textContent = `${result.pressure.toFixed(3)} ${result.units.pressure} · ${result.units.system} units`;
     controller = window.initChart(container, result);
     const defaults=['grid','rh','enthalpy','wetbulb','volume'];
-    document.querySelectorAll('input[data-layer]').forEach(input=>{
+    const layerInputs = [...panel.querySelectorAll('input[data-layer]')];
+    const updateLayerCount = () => {
+      panel.querySelector('.chart-layer-count').textContent = String(layerInputs.filter(input=>input.checked).length);
+    };
+    layerInputs.forEach(input=>{
       input.checked=(result.chart_options?.layers || defaults).includes(input.dataset.layer);
-      input.addEventListener('change',()=>controller.setLayer(input.dataset.layer,input.checked));
+      controller.setLayer(input.dataset.layer,input.checked);
+      input.addEventListener('change',()=>{controller.setLayer(input.dataset.layer,input.checked);updateLayerCount();});
     });
+    updateLayerCount();
+    panel.querySelectorAll('[data-layer-preset]').forEach(button=>button.addEventListener('click',()=>{
+      layerInputs.forEach(input=>{
+        input.checked=button.dataset.layerPreset==='all'||['rh','wetbulb'].includes(input.dataset.layer);
+        input.dispatchEvent(new Event('change',{bubbles:true}));
+      });
+    }));
     const logo=document.getElementById('shared-logo');
     logo.checked=result.chart_options?.show_logo!==false;
+    controller.setLogo(logo.checked);
     logo.addEventListener('change',()=>controller.setLogo(logo.checked));
-    document.getElementById('shared-reset').addEventListener('click',()=>controller.reset());
     async function selectedResult() {
-      const options={layers:[...(result.chart_options?.layers || defaults).includes('grid')?['grid']:[],...Array.from(document.querySelectorAll('input[data-layer]')).filter(input=>input.checked).map(input=>input.dataset.layer)],show_logo:logo.checked};
+      const options={layers:[...((result.chart_options?.layers || defaults).includes('grid')?['grid']:[]),...layerInputs.filter(input=>input.checked).map(input=>input.dataset.layer)],show_logo:logo.checked};
       if(JSON.stringify(result.chart_options)===JSON.stringify(options))return result;
       const endpoint=result.inputs.initial?'/api/simulate':result.inputs.stream_a?'/api/mix':'/api/calculate';
       const response=await fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...result.inputs,chart_options:options})});
@@ -31,14 +48,20 @@
       const link=document.getElementById(`export-${type}`);
       link.href=`${path}.${type}${type==='png'?'?scale=3':''}`;
       link.addEventListener('click',async event=>{
-        event.preventDefault();const target=window.open('about:blank','_blank');if(target)target.opener=null;
-        try{const selected=await selectedResult();const base=selected.chart_url.replace(/\.svg$/,'');if(target)target.location.replace(`${base}.${type}${type==='png'?'?scale=3':''}`);}
-        catch(error){target?.close();container.insertAdjacentText('beforeend',error.message);}
+        event.preventDefault();exportStatus.textContent='';
+        const target=window.open('about:blank','_blank');
+        if(!target){exportStatus.textContent='Allow pop-ups to open this export, then try again.';return;}
+        target.opener=null;
+        try{const selected=await selectedResult();const base=selected.chart_url.replace(/\.svg$/,'');target.location.replace(`${base}.${type}${type==='png'?'?scale=3':''}`);exportMenu.open=false;}
+        catch(error){target.close();exportStatus.textContent=error.message;}
       });
     }
     document.getElementById('copy-chart').addEventListener('click',async event=>{
-      try{const selected=await selectedResult();await navigator.clipboard.writeText(selected.interactive_chart_url);event.target.textContent='Link copied';}
-      catch{event.target.textContent='Unable to copy link';}
+      const button=event.currentTarget;
+      exportStatus.textContent='';button.disabled=true;
+      try{const selected=await selectedResult();await navigator.clipboard.writeText(selected.interactive_chart_url);exportStatus.textContent='Interactive chart link copied.';exportMenu.open=false;}
+      catch{exportStatus.textContent='Unable to copy the link. Check clipboard permissions and try again.';}
+      finally{button.disabled=false;}
     });
     const meta = document.getElementById('shared-meta');
     for (const text of [`${result.states.length} air states`, `${result.pressure.toFixed(3)} ${result.units.pressure}`, `${result.engine.name} ${result.engine.version}`, `Calculation ${result.calculation_id.slice(0, 12)}`]) {

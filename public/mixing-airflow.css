@@ -1,0 +1,60 @@
+/* Inputs and balances for actual-airflow mixing. */
+#mixing-controls:has(.mixing-flow-editor){padding:0;margin:16px 0;background:transparent;border:0}
+.mixing-flow-editor{padding:14px;border:1px solid #e2e8f0;background:#f8fafc;border-radius:8px}
+.mixing-flow-heading,.mixing-stream-heading,.mixing-balance-heading{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.mixing-flow-heading{margin-bottom:12px}
+.mixing-flow-heading h4{margin:0;font-size:13px;font-weight:600;color:#1f2937}
+.mixing-flow-heading>span{font-size:10px;color:#64748b}
+.mixing-stream-flow+.mixing-stream-flow{padding-top:12px;margin-top:12px;border-top:1px solid #e2e8f0}
+.mixing-stream-heading{margin-bottom:6px;align-items:flex-start}
+.mixing-stream-heading label{display:flex;flex-direction:column;gap:3px;font-size:12px;color:#475569;min-width:0}
+.mixing-stream-heading label>b{font-size:11px;font-weight:500;color:#64748b}
+.mixing-stream-heading label>span{overflow-wrap:anywhere;font-weight:500}
+.mixing-stream-heading button{border:0;background:transparent;color:#3f31de;padding:4px 0;white-space:nowrap;font-size:11px;min-height:28px}
+.mixing-flow-field{display:grid;grid-template-columns:minmax(0,1fr) 88px;gap:6px}
+.mixing-flow-field input,.mixing-flow-field select{height:38px;background:#fff;font-size:12px;padding:8px}
+.mixing-flow-field select{padding-right:23px}
+.mixing-flow-field input:invalid:not(:placeholder-shown){border-color:#e6b9b9}
+#mixing-controls .mixing-stream-mass{margin:5px 0 0;font-size:10px;line-height:1.5;color:#64748b}
+#mixing-controls .mixing-flow-note{margin:12px 0 0;font-size:11px;line-height:1.6;color:#64748b}
+#mixing-controls .mixing-flow-status{margin:6px 0 0;font-size:11px;line-height:1.5;color:#475569;min-height:16px}
+#mixing-controls .mixing-flow-status.is-error{color:#9a2424}
+.mixing-balance-panel{margin-bottom:14px;border:1px solid #e2e8f0;border-radius:8px;padding:16px;background:#fff}
+.mixing-balance-heading{flex-wrap:wrap;margin-bottom:12px}
+.mixing-balance-heading h3{font-size:14px;font-weight:600;color:#1f2937;margin:0}
+.mixing-balance-total{font-size:11px;color:#64748b}
+.mixing-result-values{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:0}
+.mixing-result-values dt{font-size:11px;color:#64748b;line-height:1.4;margin-bottom:5px}
+.mixing-result-values dd{font:500 17px/1.4 var(--mono,monospace);color:#1f2937;margin:0}
+.mixing-result-values dd>span{font:400 11px/1.5 var(--sans,Inter,Arial,sans-serif);color:#64748b;white-space:nowrap}
+.mixing-leaving-flow{font-size:12px;color:#475569;line-height:1.5;margin:12px 0}
+.mixing-balance-details{border-top:1px solid #e2e8f0;padding-top:10px}
+.mixing-balance-details>summary{color:#3f31de;font-size:12px;font-weight:500;cursor:pointer;line-height:1.5}
+.mixing-balance-content{font-size:12px;color:#475569;line-height:1.65}
+.mixing-balance-content p{margin:10px 0}
+.mixing-balance-table-scroll{overflow:auto;margin:10px 0}
+.mixing-balance-table-scroll table{width:100%;border-collapse:collapse;font-size:11px;white-space:nowrap;text-align:left}
+.mixing-balance-table-scroll th,.mixing-balance-table-scroll td{padding:8px;border-bottom:1px solid #e2e8f0}
+.mixing-balance-table-scroll th{font-weight:500;color:#475569;background:#f8fafc}
+.mixing-balance-content .mixing-reference-note{font-size:11px;color:#64748b}
+.mixing-balance-panel.is-pending .mixing-result-values,.mixing-balance-panel.is-pending .mixing-balance-content{opacity:.5}
+.mixing-flow-editor button:focus-visible,.mixing-balance-details>summary:focus-visible,.mixing-balance-table-scroll:focus-visible{outline:2px solid #7383ff;outline-offset:3px}
+@media(max-width:900px){.mixing-result-values{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:600px){.mixing-flow-field input,.mixing-flow-field select{height:44px;font-size:16px}.mixing-stream-heading button{min-height:40px;padding:8px;font-size:12px}.mixing-flow-heading h4{font-size:14px}.mixing-stream-heading label{font-size:13px}#mixing-controls .mixing-flow-note,#mixing-controls .mixing-flow-status{font-size:12px}.mixing-result-values dd{font-size:18px}.mixing-balance-details>summary{padding:6px 0}.mixing-flow-field{grid-template-columns:minmax(0,1fr) 104px}}
+#workspace-context-actions>#mixing-controls{order:2;flex:1 1 100%;margin:0;min-width:0}
+#workspace-context-actions .mixing-flow-editor{display:flex;align-items:center;gap:10px;padding:6px 8px;width:100%;box-sizing:border-box}
+#workspace-context-actions .mixing-flow-heading{margin:0;flex:0 0 auto}
+#workspace-context-actions .mixing-flow-heading h4{font-size:11px}
+#workspace-context-actions .mixing-flow-heading>span{display:none}
+#workspace-context-actions .mixing-stream-flow{display:flex;align-items:center;gap:7px;min-width:0;flex:1}
+#workspace-context-actions .mixing-stream-flow+.mixing-stream-flow{border:0;padding:0;margin:0}
+#workspace-context-actions .mixing-stream-heading{margin:0;min-width:0;max-width:120px}
+#workspace-context-actions .mixing-stream-heading label>b{display:none}
+#workspace-context-actions .mixing-stream-heading label>span{font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:110px}
+#workspace-context-actions .mixing-stream-heading button{display:none}
+#workspace-context-actions .mixing-flow-field{grid-template-columns:minmax(65px,100px) 75px;gap:4px}
+#workspace-context-actions .mixing-flow-field input,#workspace-context-actions .mixing-flow-field select{height:32px;padding:5px 7px;font-size:12px}
+#workspace-context-actions .mixing-stream-mass,#workspace-context-actions .mixing-flow-note,#workspace-context-actions .mixing-flow-status:not(.is-error){display:none}
+.mixing-balance-shortcut{border:1px solid #d7dced;border-radius:5px;background:#fff;color:#3f31de;font-size:11px;white-space:nowrap;padding:7px 8px}
+@media(max-width:1100px){#workspace-context-actions .mixing-flow-heading{display:none}}
+@media(max-width:800px){#workspace-context-actions .mixing-flow-editor{display:grid;grid-template-columns:1fr;gap:8px}#workspace-context-actions .mixing-stream-flow{justify-content:space-between}#workspace-context-actions .mixing-flow-field{grid-template-columns:minmax(75px,1fr) 90px}#workspace-context-actions .mixing-flow-field input,#workspace-context-actions .mixing-flow-field select{height:40px;font-size:16px}.mixing-balance-shortcut{min-height:38px}}

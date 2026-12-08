@@ -2,7 +2,8 @@
 (() => {
   const escape = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const number = (value, decimals = 2) => Number(value).toLocaleString('en-US', {maximumFractionDigits: decimals});
-  window.initChart = function initChart(container, result) {
+  let chartInstance = 0;
+  window.initChart = function initChart(container, result, previousView = null) {
     if (!container || !result) throw new Error('A container and calculation result are required.');
     container.replaceChildren();
     const root = document.createElement('div');
@@ -21,9 +22,29 @@
     let three = null, threePromise = null, view = '2d', destroyed = false;
     let selected = -1;
     const svg = stage2d.querySelector('svg');
+    const plot = svg?.querySelector('#chart-plot');
+    if (plot) {
+      const {left,top,width,height}=plot.dataset;
+      const geometry=[left,top,width,height].map(Number);
+      if(geometry.every(Number.isFinite) && geometry[2]>0 && geometry[3]>0) {
+        // The workspace already supplies the title and state readout. Frame the
+        // plot, reference key and axes, leaving report-only furniture in exports.
+        svg.setAttribute('viewBox',`${geometry[0]-70} ${geometry[1]-52} ${geometry[2]+240} ${geometry[3]+122}`);
+        // Clip report furniture as well as framing it. SVG letterboxing can
+        // otherwise reveal content outside the viewBox on tall mobile screens.
+        const clip=document.createElementNS('http://www.w3.org/2000/svg','clipPath');
+        clip.id=`workspace-chart-crop-${++chartInstance}`;
+        const rect=document.createElementNS('http://www.w3.org/2000/svg','rect');
+        ['x','y','width','height'].forEach((key,index)=>rect.setAttribute(key,[geometry[0]-70,geometry[1]-52,geometry[2]+240,geometry[3]+122][index]));
+        clip.append(rect);svg.querySelector('defs')?.append(clip);
+        svg.querySelector(':scope > g')?.setAttribute('clip-path',`url(#${clip.id})`);
+      }
+    }
+    svg?.setAttribute('role','group');
     const originalViewBox = svg?.getAttribute('viewBox');
     const baseBox = originalViewBox?.split(/\s+/).map(Number);
-    let zoomLevel = 1, panStart = null;
+    if(baseBox) stage2d.style.setProperty('--chart-aspect',`${baseBox[2]} / ${baseBox[3]}`);
+    let zoomLevel = 1, panStart = null, dragged = false, lastPointerType = 'mouse';
     const viewControls = document.createElement('div');
     viewControls.className = 'chart-view-controls';
     viewControls.setAttribute('aria-label', '2D chart controls');
@@ -33,12 +54,23 @@
     const zoomTools = document.createElement('div');
     zoomTools.className = 'chart-zoom-tools';
     zoomTools.setAttribute('aria-label','Chart zoom');
-    zoomTools.innerHTML = '<button type="button" aria-label="Zoom out" title="Zoom out" disabled>−</button><span aria-live="polite">100%</span><button type="button" aria-label="Zoom in" title="Zoom in">+</button>';
+    zoomTools.innerHTML = '<button type="button" aria-label="Zoom out" title="Zoom out (-)" disabled><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg></button><span aria-live="polite">100%</span><button type="button" aria-label="Zoom in" title="Zoom in (+)"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>';
+    const fitButton = document.createElement('button');
+    fitButton.type = 'button';
+    fitButton.className = 'chart-control-button';
+    fitButton.textContent = 'Fit View';
+    fitButton.title = 'Fit the whole chart (0)';
+    fitButton.addEventListener('click', reset);
     const zoomHint = document.createElement('span');
     zoomHint.className = 'chart-zoom-hint';
     zoomHint.textContent = 'Zoom in to pan the chart';
-    viewControls.append(zoomLabel, zoomTools, zoomHint);
-    root.append(viewControls);
+    viewControls.append(zoomLabel, zoomTools, fitButton);
+    const panel = container.closest('.chart-workspace');
+    const zoomSlot = panel?.querySelector('[data-chart-zoom]');
+    (zoomSlot || root).prepend(viewControls);
+    stage2d.tabIndex = 0;
+    stage2d.setAttribute('role', 'region');
+    stage2d.setAttribute('aria-label', 'Chart plot. Use plus and minus to zoom, arrow keys to pan, and 0 to fit.');
     function zoom(factor) {
       if (!svg || !baseBox) return;
       const current = svg.getAttribute('viewBox').split(/\s+/).map(Number);
@@ -51,7 +83,7 @@
       zoomTools.querySelector('span').textContent = `${Math.round(100*next)}%`;
       zoomTools.querySelectorAll('button')[0].disabled = next <= 1;
       zoomTools.querySelectorAll('button')[1].disabled = next >= 4;
-      zoomHint.textContent = next > 1 ? 'Drag the chart to pan' : 'Zoom in to pan the chart';
+      zoomHint.textContent = next > 1 ? 'Drag to pan. Use Fit View to see the whole chart.' : 'Select a state to see its properties. Zoom in for a closer look.';
       svg.style.cursor = next>1 ? 'grab' : '';
       svg.style.touchAction = next>1 ? 'none' : '';
       tooltip.hidden = true;
@@ -59,20 +91,78 @@
     zoomTools.querySelectorAll('button')[0].addEventListener('click',()=>zoom(1/1.25));
     zoomTools.querySelectorAll('button')[1].addEventListener('click',()=>zoom(1.25));
     svg?.addEventListener('pointerdown',event=>{
-      if (zoomLevel<=1 || event.target.closest('[data-state-index]')) return;
-      panStart={x:event.clientX,y:event.clientY,box:svg.getAttribute('viewBox').split(/\s+/).map(Number)};
+      if (event.isPrimary === false || panStart) return;
+      lastPointerType = event.pointerType;
+      dragged = false;
+      if (event.pointerType === 'touch') hide();
+      if (zoomLevel<=1 || (event.pointerType !== 'touch' && event.target.closest('[data-state-index]'))) return;
+      if (event.button !== 0) return;
+      panStart={pointerId:event.pointerId,x:event.clientX,y:event.clientY,box:svg.getAttribute('viewBox').split(/\s+/).map(Number)};
       svg.setPointerCapture(event.pointerId);svg.style.cursor='grabbing';
     });
     svg?.addEventListener('pointermove',event=>{
-      if(!panStart || !baseBox)return;
+      if(!panStart || !baseBox || event.pointerId!==panStart.pointerId)return;
+      if (Math.hypot(event.clientX-panStart.x,event.clientY-panStart.y)>4) dragged=true;
+      if (!dragged) return;
+      hide();
       const bounds=svg.getBoundingClientRect(),box=panStart.box;
       const scale=Math.max(box[2]/bounds.width,box[3]/bounds.height);
       const x=Math.max(baseBox[0],Math.min(baseBox[0]+baseBox[2]-box[2],box[0]-(event.clientX-panStart.x)*scale));
       const y=Math.max(baseBox[1],Math.min(baseBox[1]+baseBox[3]-box[3],box[1]-(event.clientY-panStart.y)*scale));
       svg.setAttribute('viewBox',`${x} ${y} ${box[2]} ${box[3]}`);
     });
-    const stopPan=()=>{panStart=null;if(svg)svg.style.cursor=zoomLevel>1?'grab':'';};
+    const stopPan=event=>{
+      if (panStart && event.pointerId!==panStart.pointerId) return;
+      panStart=null;
+      if(svg)svg.style.cursor=zoomLevel>1?'grab':'';
+    };
     svg?.addEventListener('pointerup',stopPan);svg?.addEventListener('pointercancel',stopPan);
+    svg?.addEventListener('lostpointercapture',stopPan);
+    stage2d.addEventListener('keydown',event=>{
+      if (event.target!==stage2d || event.ctrlKey || event.metaKey || event.altKey || !svg || !baseBox) return;
+      if (['+','=','-','0'].includes(event.key)) {
+        event.preventDefault();
+        if(event.key==='0')reset();else zoom(event.key==='-'?1/1.25:1.25);
+      } else if(zoomLevel>1 && ['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(event.key)) {
+        event.preventDefault();
+        const box=svg.getAttribute('viewBox').split(/\s+/).map(Number);
+        const dx=event.key==='ArrowRight'?1:event.key==='ArrowLeft'?-1:0;
+        const dy=event.key==='ArrowDown'?1:event.key==='ArrowUp'?-1:0;
+        box[0]=Math.max(baseBox[0],Math.min(baseBox[0]+baseBox[2]-box[2],box[0]+dx*box[2]*.1));
+        box[1]=Math.max(baseBox[1],Math.min(baseBox[1]+baseBox[3]-box[3],box[1]+dy*box[3]*.1));
+        svg.setAttribute('viewBox',box.join(' '));hide();
+      }
+    });
+    const inspector = document.createElement('section');
+    inspector.className = 'chart-state-inspector';
+    inspector.setAttribute('aria-label','Air state properties');
+    const stateTabs = document.createElement('div');
+    stateTabs.className = 'chart-state-tabs';
+    stateTabs.setAttribute('role','group');
+    stateTabs.setAttribute('aria-label','Select air state');
+    const colors = ['#4a3aff','#0891b2','#8b5cf6','#d97706','#059669','#db2777','#2563eb','#dc2626','#7c3aed','#0d9488','#64748b','#c026d3'];
+    result.states.forEach((state,index)=>{
+      const button=document.createElement('button');
+      button.type='button';button.className='chart-state-chip';
+      const color=stage2d.querySelector(`[data-state-index="${index}"] [data-state-marker]`)?.getAttribute('fill') || colors[index%colors.length];
+      button.innerHTML=`<span class="legend-dot" style="background:${escape(color)}"></span>${escape(state.label)}`;
+      button.setAttribute('aria-pressed','false');
+      button.addEventListener('click',()=>{hide();selectState(index,true);});
+      stateTabs.append(button);
+    });
+    const stateValues=document.createElement('dl');
+    stateValues.className='chart-state-values';
+    stateValues.setAttribute('aria-live','polite');
+    inspector.append(stateTabs,stateValues);
+    root.append(inspector);
+    function updateInspector(index) {
+      const state=result.states[index];
+      stateTabs.querySelectorAll('button').forEach((button,i)=>button.setAttribute('aria-pressed',String(i===index)));
+      if(!state){stateValues.replaceChildren();return;}
+      const units=result.units || {}, ip=units.system==='IP';
+      const values=[['Dry bulb',state.dry_bulb,units.temperature,1],['Wet bulb',state.wet_bulb,units.temperature,1],['Relative humidity',state.relative_humidity,'%',1],['Dew point',state.dew_point,units.temperature,1],['Humidity ratio',state.humidity_ratio*(ip?7000:1000),ip?'gr/lb':'g/kg',2],['Enthalpy',state.enthalpy,ip?'Btu/lb':'kJ/kg',2]];
+      stateValues.innerHTML=values.map(([label,value,unit,digits])=>`<div><dt>${escape(label)}</dt><dd>${number(value,digits)} <span>${escape(unit)}</span></dd></div>`).join('');
+    }
     const format = (label, value) => `<div class="tooltip-row"><span>${escape(label)}</span><span>${escape(value)}</span></div>`;
     function tooltipContent(index) {
       const state = result.states[index], units = result.units || {};
@@ -97,7 +187,7 @@
       let top = py - bounds.top - tooltip.offsetHeight - 13;
       if (top < 4) top = py - bounds.top + 18;
       tooltip.style.left = `${left}px`;
-      tooltip.style.top = `${Math.max(4, top)}px`;
+      tooltip.style.top = `${Math.max(4, Math.min(top,bounds.height-tooltip.offsetHeight-4))}px`;
     }
     function show(index, event, target) {
       tooltip.innerHTML = tooltipContent(index);
@@ -106,17 +196,50 @@
     }
     function hide() { tooltip.hidden = true; }
     function selectState(index, dispatch = false) {
+      if (!Number.isInteger(index) || index < -1 || index >= result.states.length) return;
       selected = index;
+      updateInspector(index);
       if (view === '3d') three?.selectState?.(index);
-      stage2d.querySelectorAll('[data-state-index]').forEach(node => node.classList.toggle('is-selected', Number(node.dataset.stateIndex) === index));
+      stage2d.querySelectorAll('[data-state-index]').forEach(node => {
+        const active=Number(node.dataset.stateIndex)===index;
+        node.classList.toggle('is-selected',active);
+        node.setAttribute('aria-pressed',String(active));
+      });
       if (dispatch) container.dispatchEvent(new CustomEvent('chart-state-select', {bubbles:true, detail:{index}}));
     }
+    // A finger can select within a 44px target even when the SVG is scaled down.
+    // Resolve the closest marker so adjacent hit areas do not mask each other.
+    stage2d.addEventListener('click', event => {
+      const touch = event.pointerType === 'touch' || (!event.pointerType && event.detail > 0 && lastPointerType === 'touch');
+      if (!touch) return;
+      hide();
+      if (dragged) { event.stopPropagation(); return; }
+      const plotBounds = svg?.getBoundingClientRect();
+      if (!plotBounds) return;
+      let nearest = null, distance = Infinity;
+      stage2d.querySelectorAll('[data-state-index]').forEach(node => {
+        const marker = node.querySelector('[data-state-marker], circle');
+        if (!marker || !marker.getClientRects().length) return;
+        const bounds = marker.getBoundingClientRect();
+        const x = bounds.left + bounds.width / 2, y = bounds.top + bounds.height / 2;
+        if (x < plotBounds.left || x > plotBounds.right || y < plotBounds.top || y > plotBounds.bottom) return;
+        const delta = Math.hypot(event.clientX - x, event.clientY - y);
+        if (delta <= Math.max(22, bounds.width / 2) && delta < distance) {
+          nearest = Number(node.dataset.stateIndex);
+          distance = delta;
+        }
+      });
+      if (nearest !== null) {
+        event.stopPropagation();
+        selectState(nearest, true);
+      }
+    }, true);
     stage2d.querySelectorAll('[data-state-index]').forEach(node => {
       const index = Number(node.dataset.stateIndex);
-      node.addEventListener('pointerenter', event => show(index, event, node));
-      node.addEventListener('pointermove', event => positionTip(event, node));
+      node.addEventListener('pointerenter', event => { if (event.pointerType !== 'touch') show(index, event, node); });
+      node.addEventListener('pointermove', event => { if (event.pointerType !== 'touch') positionTip(event, node); });
       node.addEventListener('pointerleave', hide);
-      node.addEventListener('focus', () => show(index, null, node));
+      node.addEventListener('focus', () => { if (node.matches(':focus-visible')) show(index, null, node); });
       node.addEventListener('blur', hide);
       node.addEventListener('click', event => { selectState(index, true); show(index, event, node); });
       node.addEventListener('keydown', event => {
@@ -126,8 +249,12 @@
     });
     const help = document.createElement('details');
     help.className = 'chart-help';
-    help.innerHTML = '<summary>Read the Chart</summary><p>Hover a line or axis for context. Select a parameter below for its meaning, units, and equation.</p><div class="chart-help-buttons"></div><div class="chart-help-panel" hidden aria-live="polite"></div>';
+    help.innerHTML = '<summary>Read the Chart</summary><p>While this guide is open, tap or hover a line or axis for context. Select a parameter for its meaning, units, and equation. Use the zoom controls for a closer look, then drag to pan. On a keyboard, use + / - to zoom, arrow keys to pan, and 0 to fit the focused chart.</p><div class="chart-help-buttons"></div><div class="chart-help-panel" hidden aria-live="polite"></div>';
     root.append(help);
+    help.addEventListener('toggle',()=>{root.classList.toggle('chart-reading-mode',help.open);hide();});
+    zoomHint.textContent='Select a state to see its properties. Zoom in for a closer look.';
+    zoomHint.classList.add('chart-interaction-hint');
+    root.append(zoomHint);
     const helpKeys = ['dry_bulb','humidity_ratio','relative_humidity','saturation','wet_bulb','dew_point','enthalpy','specific_volume','density','pressure','mass_flow','total_load','sensible_load','latent_load','water_rate','process'];
     const getDefinition = key => window.PsychroEducation?.definitions?.[key];
     function definitionContent(key, value) {
@@ -157,9 +284,9 @@
         button.type = 'button'; button.dataset.parameter = key; button.textContent = item.title;
         button.setAttribute('aria-pressed', 'false');
         button.addEventListener('click', () => selectHelp(key));
-        button.addEventListener('pointerenter', event => showParameter(key, null, event, button));
+        button.addEventListener('pointerenter', event => { if (event.pointerType !== 'touch') showParameter(key, null, event, button); });
         button.addEventListener('pointerleave', hide);
-        button.addEventListener('focus', () => showParameter(key, null, null, button));
+        button.addEventListener('focus', () => { if (button.matches(':focus-visible')) showParameter(key, null, null, button); });
         button.addEventListener('blur', hide);
         buttons.append(button);
       });
@@ -197,10 +324,10 @@
         // groups. A marker always remains the topmost interaction target.
         node.parentNode.insertBefore(target, node.nextSibling);
       }
-      target.addEventListener('pointerenter', event => showParameter(key, node.dataset.value, event, target));
-      target.addEventListener('pointermove', event => positionTip(event, target));
+      target.addEventListener('pointerenter', event => {if(event.pointerType !== 'touch' && help.open && !panStart)showParameter(key, node.dataset.value, event, target);});
+      target.addEventListener('pointermove', event => {if(event.pointerType !== 'touch' && help.open && !panStart)positionTip(event, target);});
       target.addEventListener('pointerleave', hide);
-      target.addEventListener('click', () => { help.open = true; selectHelp(key); hide(); });
+      target.addEventListener('click', () => { if(help.open && !dragged){selectHelp(key);hide();} });
     });
     root.addEventListener('keydown', event => { if (event.key === 'Escape') hide(); });
     if (window.PsychroEducation?.ready) window.PsychroEducation.ready.then(buildHelp);
@@ -244,12 +371,25 @@
       zoomLevel=1;zoomTools.querySelector('span').textContent='100%';
       zoomTools.querySelectorAll('button')[0].disabled=true;
       zoomTools.querySelectorAll('button')[1].disabled=false;
-      zoomHint.textContent='Zoom in to pan the chart';
+      zoomHint.textContent='Select a state to see its properties. Zoom in for a closer look.';
+      panStart=null;dragged=false;
       three?.reset?.();
       hide();
-      selectState(-1, true);
     }
-    function destroy() { destroyed = true; three?.dispose?.(); container.replaceChildren(); }
-    return {setView, setLayer, setLogo, reset, selectState, destroy, get selectedState() { return selected; }};
+    if(previousView?.zoomLevel>1 && baseBox && svg) {
+      zoom(previousView.zoomLevel);
+      const box=svg.getAttribute('viewBox').split(/\s+/).map(Number);
+      box[0]=baseBox[0]+Math.max(0,Math.min(1,previousView.x || 0))*(baseBox[2]-box[2]);
+      box[1]=baseBox[1]+Math.max(0,Math.min(1,previousView.y || 0))*(baseBox[3]-box[3]);
+      svg.setAttribute('viewBox',box.join(' '));
+    }
+    help.open=Boolean(previousView?.reading);
+    selectState(Math.max(0,Math.min(result.states.length-1,previousView?.selected || 0)));
+    function getViewState() {
+      const box=svg?.getAttribute('viewBox').split(/\s+/).map(Number);
+      return {zoomLevel,selected,reading:help.open,x:zoomLevel>1?(box[0]-baseBox[0])/(baseBox[2]-box[2]):0,y:zoomLevel>1?(box[1]-baseBox[1])/(baseBox[3]-box[3]):0};
+    }
+    function destroy() { destroyed = true; three?.dispose?.(); viewControls.remove(); document.removeEventListener('psychro-education-ready',buildHelp); container.replaceChildren(); }
+    return {setView, setLayer, setLogo, reset, selectState, destroy, getViewState, get selectedState() { return selected; }};
   };
 })();

@@ -1,6 +1,9 @@
 .chart-help{padding:14px 16px 10px;border-top:1px solid #E2E8F0;background:#fff}.chart-help summary{font-size:12px;font-weight:500;color:#3F31DE;cursor:pointer;padding:2px 0 8px}.chart-help>p{font-size:11px;color:#64748B;margin:0 0 12px;line-height:1.6}.chart-help-buttons{display:flex;gap:6px;flex-wrap:wrap}.chart-help-buttons button{font:inherit;font-size:11px;border:1px solid #E2E8F0;border-radius:5px;background:#F8FAFC;color:#475569;padding:7px 9px;cursor:help}.chart-help-buttons button:hover,.chart-help-buttons button:focus-visible{background:#EFEDFF;border-color:#ABBBFF;color:#3F31DE}.chart-help-buttons button[aria-pressed=true]{color:#3F31DE;background:#EFEDFF;border-color:#ABBBFF}.chart-help-panel{margin-top:12px;padding:14px;background:#F5F4FF;border-radius:6px;line-height:1.65;font-size:12px;color:#475569}.chart-help-panel strong{color:#1E1A4D;font-size:13px}.chart-help-panel p{margin:8px 0 0}.chart-help-panel a{display:inline-block;margin-top:8px;color:#3F31DE}.chart-tooltip .tooltip-explanation{font-size:11px;line-height:1.6;color:#CFD0E7;max-width:310px;margin:8px 0 0;white-space:normal}.chart-tooltip .tooltip-reading{font-size:10px;line-height:1.6;color:#ADB0D6;max-width:310px;margin:6px 0 0;white-space:normal}.chart-tooltip .tooltip-property{color:inherit;text-decoration:underline;text-decoration-style:dotted;text-underline-offset:3px;cursor:help}.chart-tooltip .tooltip-unit{display:block;font-size:10px;font-weight:400;color:#B2B4D0;margin:4px 0 8px}.chart-stage [data-parameter]{cursor:help}.chart-parameter-link{font-size:11px;color:#C9C4FF;text-decoration:underline}.chart-help-panel[hidden],.equation-card[hidden],.equation-group[hidden]{display:none}@media(max-width:800px){.equation-heading{display:block}.equation-heading>p{margin-top:16px;max-width:100%}.equation-groups{grid-template-columns:1fr}.equation-tools{flex-wrap:wrap}.equation-tools label{width:100%}.equation-tools input{flex:1;min-width:180px}.equation-count{margin-left:0}.equation-heading h2{font-size:29px}.equation-section{margin-top:40px;padding-top:32px}}@media(prefers-reduced-motion:reduce){.equation-expand{transition:none}}
 .chart-tooltip{max-width:320px}.chart-help-buttons button{min-height:36px}.chart-help summary:focus-visible,.chart-help-buttons button:focus-visible,.chart-help-panel a:focus-visible{outline:2px solid #4A3AFF;outline-offset:3px}
 /* Keep controls in normal flow, never over the chart, labels, or legend. */
+.calculator-explorer .equation-result-unit{display:block;width:100%;max-width:210px;min-height:32px;margin-top:7px;border:1px solid #dce2ff;border-radius:4px;background:#fff;color:#3f31de;padding:6px 24px 6px 8px;font:11px Inter,system-ui,sans-serif;line-height:1.5;cursor:pointer}
+.calculator-explorer .equation-result-unit:focus-visible{outline:2px solid #7383ff;outline-offset:2px}
+@media(max-width:760px),(pointer:coarse){.calculator-explorer .equation-result-unit{min-height:44px;max-width:none;font-size:16px;padding:10px 28px 10px 10px}}
 .chart-interactive .chart-view-controls{display:flex;align-items:center;gap:12px;min-height:54px;padding:10px 16px;background:#fff;border-top:1px solid #E2E8F0;box-sizing:border-box}.chart-interactive .chart-view-controls[hidden]{display:none}.chart-view-controls .chart-control-label{font-size:11px;font-weight:500;color:#475569}.chart-view-controls .chart-zoom-hint{font-size:11px;color:#64748B;margin-left:auto;text-align:right}.chart-interactive .chart-view-controls .chart-zoom-tools{position:static;inset:auto;z-index:auto;display:flex;gap:3px;align-items:center;padding:3px;border:1px solid #E2E8F0;border-radius:6px;background:#F8FAFC;box-shadow:none;flex-shrink:0}.chart-view-controls .chart-zoom-tools button{width:28px;height:28px;font-size:17px}.chart-view-controls .chart-zoom-tools button:disabled{opacity:.35;cursor:default}.chart-view-controls .chart-zoom-tools button:focus-visible{outline:2px solid #4A3AFF;outline-offset:2px}.chart-view-controls .chart-zoom-tools span{min-width:42px;font-size:10px;text-align:center;color:#475569}.chart-interactive>.chart-help{border-top:1px solid #E2E8F0}.chart-stage .chart-hover-hit{pointer-events:stroke}.chart-stage [data-state-index]{pointer-events:all}@media(max-width:480px){.chart-interactive .chart-view-controls{gap:8px;padding:10px 12px}.chart-view-controls .chart-zoom-tools button{width:32px;height:32px}.chart-view-controls .chart-zoom-hint{max-width:120px;font-size:10px;line-height:1.5}}
 
 /* Equation explorer. The chart control and tooltip styles above remain shared. */
@@ -17,5 +20,145 @@
 @media(max-width:760px){.calculator-explorer .equation-explorer-grid{grid-template-columns:1fr}.calculator-explorer .equation-list{max-height:215px}.calculator-explorer .equation-detail-header h3{font-size:19px}.calculator-explorer .equation-input-grid{grid-template-columns:1fr 1fr;gap:18px 14px}.calculator-explorer .equation-input>label{font-size:11px}.calculator-explorer .equation-input-value input{font-size:13px}.calculator-explorer .equation-input-value select{font-size:10px;min-width:76px;width:40%;padding-right:23px}.calculator-explorer .equation-input>p{font-size:10px}.calculator-explorer .equation-native-basis{font-size:10px}.calculator-explorer .equation-reference-detail{margin-top:22px;padding-top:20px}.calculator-explorer .equation-detail-header{margin-bottom:17px}.calculator-explorer .equation-result-values{grid-template-columns:repeat(2,minmax(0,1fr))}.calculator-explorer .equation-nav-item{font-size:11px;padding:10px;min-height:52px}.equation-approximation{font-size:9px}.equation-unit-presets button{font-size:9px}.calculator-explorer .equation-calculation-result{padding:16px}.calculator-explorer .equation-result-values>div>span{font-size:10px}}
 @media(max-width:480px){.calculator-explorer .equation-input-grid{grid-template-columns:1fr;gap:18px}.calculator-explorer .equation-input-value select{width:36%;max-width:132px;min-width:90px;font-size:11px}.calculator-explorer .equation-input-value input{font-size:14px;padding:12px}.calculator-explorer .equation-input>label{font-size:12px}.calculator-explorer .equation-input>p{font-size:10px}.calculator-explorer .equation-calculator-heading{margin-bottom:17px}.calculator-explorer .equation-result-values{grid-template-columns:1fr;gap:15px}.calculator-explorer .equation-result-values output{font-size:22px}.calculator-explorer .equation-nav-item{font-size:10px;padding:9px;min-height:48px}.calculator-explorer .equation-category-tabs{gap:5px}.calculator-explorer .equation-category-tabs button{padding:7px 8px;font-size:9px;gap:5px}.calculator-explorer .equation-reference-header{gap:8px}.calculator-explorer .equation-reference-header h4{font-size:12px}.calculator-explorer .equation-copy{font-size:9px}.calculator-explorer .equation-calculation-result{padding:15px}.calculator-explorer .equation-detail-header h3{font-size:18px}.calculator-explorer .equation-native-basis{font-size:10px}}
 
+/* Keep calculator fields readable and prevent focus zoom on touch devices. */
+@media (max-width: 760px), (pointer: coarse) {
+  .equation-search-control input,
+  .calculator-explorer .equation-input-value input,
+  .calculator-explorer .equation-input-value select {
+    min-height: 44px;
+    font-size: 16px;
+  }
+  .calculator-explorer .equation-category-tabs button,
+  .calculator-explorer .equation-unit-presets button,
+  .calculator-explorer .equation-copy,
+  .calculator-explorer .equation-copy-result,
+  .calculator-explorer .equation-reset-inputs,
+  .calculator-explorer .equation-empty button {
+    min-height: 44px;
+    padding: 10px 12px;
+    font-size: 12px;
+  }
+  .equation-search-control input { padding-right: 66px; }
+  .equation-search-control button {
+    top: 0;
+    right: 0;
+    min-height: 44px;
+    padding: 10px 12px;
+    font-size: 12px;
+  }
+  .calculator-explorer .equation-substitution summary,
+  .equation-reference summary,
+  .equation-detail-sources a {
+    min-height: 44px;
+    padding-block: 10px;
+  }
+}
+
+@media (max-width: 760px) {
+  .calculator-explorer .equation-searchbar { gap: 10px; }
+  .calculator-explorer .equation-searchbar > label { font-size: 13px; }
+  .calculator-explorer .equation-search-control { flex-basis: 100%; }
+  .calculator-explorer .equation-count { margin-left: 0; font-size: 12px; }
+  .calculator-explorer .equation-category-tabs {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    gap: 8px;
+    padding: 3px 3px 12px;
+    scrollbar-width: thin;
+  }
+  .calculator-explorer .equation-category-tabs button {
+    flex-shrink: 0;
+    white-space: nowrap;
+  }
+  .calculator-explorer .equation-category-tabs button > span { font-size: 10px; }
+  .calculator-explorer .equation-list { max-height: 240px; }
+  .calculator-explorer .equation-nav-item { font-size: 12px; padding: 12px; }
+  .calculator-explorer .equation-nav-item > small { font-size: 11px; }
+  .calculator-explorer .equation-detail-header,
+  .calculator-explorer .equation-calculator-heading,
+  .calculator-explorer .equation-reference-header,
+  .calculator-explorer .equation-result-heading { flex-wrap: wrap; }
+  .calculator-explorer .equation-detail-header > div { min-width: 0; }
+  .calculator-explorer .equation-detail-header h3 { overflow-wrap: anywhere; }
+  .calculator-explorer .equation-approximation { white-space: normal; font-size: 11px; }
+  .calculator-explorer .equation-input-grid { grid-template-columns: minmax(0, 1fr); }
+  .calculator-explorer .equation-input > label { font-size: 13px; }
+  .calculator-explorer .equation-input > label code { font-size: 11px; }
+  .calculator-explorer .equation-input-value { gap: 0; }
+  .calculator-explorer .equation-input-value select {
+    width: 55%;
+    min-width: 0;
+    max-width: 240px;
+    padding: 10px 28px 10px 10px;
+  }
+  .calculator-explorer .equation-input > p,
+  .calculator-explorer .equation-native-basis,
+  .calculator-explorer .equation-use p,
+  .calculator-explorer .equation-assumptions p,
+  .calculator-explorer .equation-detail-sources a { font-size: 12px; }
+  .calculator-explorer .equation-calculate-actions { flex-wrap: wrap; gap: 8px; }
+  .calculator-explorer .equation-calculation-state { font-size: 12px; }
+  .calculator-explorer .equation-result-values > div { min-width: 0; }
+  .calculator-explorer .equation-result-values > div > span { font-size: 12px; }
+  .calculator-explorer .equation-result-values output > small {
+    display: block;
+    margin: 4px 0 0;
+    font-size: 12px;
+    line-height: 1.6;
+  }
+  .calculator-explorer .equation-formulas p,
+  .calculator-explorer .equation-substitution code,
+  .calculator-explorer .equation-substitution summary { font-size: 12px; }
+  .calculator-explorer .equation-variable-table thead th,
+  .calculator-explorer .equation-variable-table tbody th,
+  .calculator-explorer .equation-variable-table tbody td { font-size: 12px; }
+  .calculator-explorer .equation-variable-table thead th { overflow-wrap: anywhere; }
+  .calculator-explorer .equation-variable-table thead th:last-child { width: 28%; }
+  .calculator-explorer .equation-reference { min-width: 0; }
+  .calculator-explorer .equation-reference > span { overflow-wrap: anywhere; font-size: 10px; }
+  .calculator-explorer .equation-reference > details { min-width: 0; }
+  .calculator-explorer .equation-reference p,
+  .calculator-explorer .equation-reference summary,
+  .calculator-explorer .equation-reference a { overflow-wrap: anywhere; font-size: 12px; }
+}
+
+@media (max-width: 480px) {
+  .calculator-explorer .equation-list { grid-template-columns: minmax(0, 1fr); }
+  .calculator-explorer .equation-input-value { flex-wrap: wrap; }
+  .calculator-explorer .equation-input-value input { flex-basis: 100%; }
+  .calculator-explorer .equation-input-value select {
+    width: 100%;
+    max-width: none;
+    border-left: 0;
+    border-top: 1px solid #e2e8f0;
+  }
+  .calculator-explorer .equation-variable-table {
+    overflow-x: auto;
+    scrollbar-width: thin;
+  }
+  .calculator-explorer .equation-variable-table table { min-width: 360px; }
+}
 .equation-input-label-row{display:flex;align-items:center;gap:7px;margin-bottom:8px;min-height:24px}.equation-input-label-row>label{display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:12px;color:#475569;font-weight:500;line-height:1.5;flex:1;min-width:0}.equation-input-label-row>label code{font-family:'JetBrains Mono',monospace;font-size:10px;font-weight:400;color:#8a7fcc;white-space:nowrap}.equation-input-help{display:flex;align-items:center;justify-content:center;border:0;border-radius:4px;background:transparent;color:#8b8db3;width:24px;height:24px;padding:4px;flex-shrink:0}.equation-input-help svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}.equation-input-help:hover,.equation-input-help[aria-expanded=true]{color:#3f31de;background:#e9eeff}.equation-symbol-help{border:0;background:transparent;padding:0;color:#3f31de;text-align:left;font:inherit;line-height:inherit;cursor:help;text-decoration:underline;text-decoration-style:dotted;text-decoration-color:#a5a0d1;text-underline-offset:4px}.equation-symbol-help:hover,.equation-symbol-help[aria-expanded=true]{text-decoration-color:#3f31de}.equation-symbol-help code{font:inherit}.equation-definition-popover{position:fixed;z-index:150;width:350px;max-width:calc(100vw - 24px);max-height:calc(100vh - 24px);overflow:auto;padding:15px 17px;border:1px solid #d9ddf4;border-radius:7px;background:#fff;box-shadow:0 5px 22px #1e1a4d20;color:#475569;font-family:Inter,system-ui,sans-serif}.equation-definition-popover[hidden]{display:none}.equation-definition-popover strong{font-size:12px;font-weight:500;color:#1e1a4d;line-height:1.6}.equation-definition-popover p{font-size:12px;line-height:1.75;margin:7px 0 0}.calculator-explorer .equation-input>.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}.calculator-explorer .equation-input-grid{row-gap:16px}.equation-input-help:focus-visible,.equation-symbol-help:focus-visible{outline:2px solid #7383ff;outline-offset:3px}@media(max-width:760px){.equation-input-label-row>label{font-size:11px}.equation-input-help{width:28px;height:28px;padding:6px}.equation-definition-popover{padding:14px 16px}.equation-definition-popover p{font-size:11px}.equation-input-label-row{margin-bottom:6px}}@media(max-width:480px){.equation-input-label-row>label{font-size:12px}.equation-input-help{width:28px;height:28px}.equation-definition-popover{width:326px}.equation-definition-popover strong{font-size:12px}.equation-definition-popover p{font-size:11px;line-height:1.8}}
 .equation-related-relations{margin-top:20px}.equation-related-relations>h5{font-size:12px;font-weight:500;color:#475569;margin:0 0 8px}.calculator-explorer .equation-input>.equation-input-role{font-size:10px;color:#64748b;line-height:1.6;margin:6px 0 0}
+
+@media (max-width: 760px), (pointer: coarse) {
+  .equation-input-help { width: 44px; height: 44px; padding: 12px; }
+  .equation-symbol-help { min-width: 44px; min-height: 44px; }
+  .equation-input-label-row > label { font-size: 13px; }
+  .equation-definition-popover,
+  .equation-definition-popover strong,
+  .equation-definition-popover p { font-size: 13px; }
+}
+
+/* Known-property and equation target selection. */
+.calculator-explorer .equation-state-heading{grid-column:1/-1;display:flex;align-items:baseline;flex-wrap:wrap;gap:5px 12px;padding-top:3px;border-bottom:1px solid #e2e8f0;padding-bottom:9px}
+.calculator-explorer .equation-state-heading strong{font-size:12px;font-weight:500;color:#334155}
+.calculator-explorer .equation-state-heading span{font-size:11px;color:#64748b;line-height:1.5}
+.calculator-explorer .equation-input>.equation-property-label{display:block;font-size:10px;font-weight:500;color:#64748b;margin:0 0 6px}
+.calculator-explorer .equation-property-select,.calculator-explorer .equation-solve-control select{width:100%;min-height:40px;border:1px solid #abbbff;border-radius:6px;background-color:#fff;background-position:right 10px center;background-size:12px;color:#3f31de;font:500 12px/1.5 Inter,system-ui,sans-serif;padding:9px 30px 9px 10px;cursor:pointer}
+.calculator-explorer .equation-property-select{margin-bottom:8px}
+.calculator-explorer .equation-property-select:focus-visible,.calculator-explorer .equation-solve-control select:focus-visible{outline:2px solid #7383ff;outline-offset:2px}
+.calculator-explorer .equation-solve-control{padding-bottom:18px;margin-bottom:18px;border-bottom:1px solid #e2e8f0}
+.calculator-explorer .equation-solve-control>label{display:block;font-size:12px;font-weight:500;color:#334155;margin-bottom:7px}
+.calculator-explorer .equation-solve-control>p{font-size:11px;line-height:1.6;color:#64748b;margin:7px 0 0}
+@media(max-width:760px),(pointer:coarse){.calculator-explorer .equation-property-select,.calculator-explorer .equation-solve-control select{font-size:16px;min-height:44px}.calculator-explorer .equation-state-heading strong,.calculator-explorer .equation-state-heading span,.calculator-explorer .equation-input>.equation-property-label,.calculator-explorer .equation-solve-control>label,.calculator-explorer .equation-solve-control>p{font-size:12px}}

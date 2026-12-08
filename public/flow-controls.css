@@ -1,0 +1,27 @@
+/* Flow and its resulting load stay together above the chart. */
+.has-direct-airflow .flow-field{display:none!important}
+.process-airflow[hidden]{display:none!important}
+.process-airflow{flex:1 1 100%;min-width:0;padding:7px 12px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px}
+.process-airflow-row{display:flex;align-items:center;flex-wrap:wrap;gap:8px;min-width:0}
+.process-airflow-row>label{color:#475569;font-size:11px;font-weight:600}
+.process-airflow-entry{display:flex;align-items:stretch;background:#fff;border:1px solid #cbd5e1;border-radius:6px;overflow:hidden;max-width:200px}
+.process-airflow-entry:focus-within{border-color:#6366f1;box-shadow:0 0 0 2px #e9eeff}
+.process-airflow-entry input,.process-airflow-entry select{border:0;box-shadow:none!important;border-radius:0;min-height:32px;min-width:0;background:transparent;font:inherit;font-size:12px}
+.process-airflow-entry input{width:96px;padding:6px 8px;color:#1f2937}
+.process-airflow-entry select{width:82px;padding:6px 20px 6px 6px;border-left:1px solid #e2e8f0;color:#475569}
+.process-airflow-reference{display:flex;align-items:center;gap:6px;min-width:0}
+.process-airflow-reference[hidden]{display:none!important}
+.process-airflow-reference select{max-width:180px;min-height:32px;font-size:12px;padding:6px 24px 6px 8px;background-color:#fff}
+.process-airflow-load{margin-left:auto;font-size:12px;font-weight:600;white-space:nowrap;color:#3f31de}
+.process-airflow-status{margin:4px 0 0;color:#64748b;font-size:10px;line-height:1.4}
+.process-airflow-status:empty{display:none}
+.process-airflow-status.is-error{color:#b91c1c}
+@media(max-width:800px){
+  .process-airflow{padding:7px 8px}
+  .process-airflow-row{gap:6px}
+  .process-airflow-entry input,.process-airflow-entry select,.process-airflow-reference select{min-height:40px;font-size:13px}
+  .process-airflow-entry input{width:80px}
+  .process-airflow-reference{flex:1}
+  .process-airflow-reference select{width:100%;min-width:80px;max-width:none}
+  .process-airflow-load{margin-left:0}
+}

@@ -10,11 +10,47 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/styles.css">
-  <link rel="stylesheet" href="/methodology.css">
-  <script defer src="/methodology.js"></script>
-  <script defer src="/chart-interactions.js"></script>
-  <script defer src="/app.js"></script>
+  <link rel="stylesheet" href="/styles.css?v=20261207-ux2">
+  <link rel="stylesheet" href="/methodology.css?v=20261207-inputs3">
+  <link rel="stylesheet" href="/chart-ui.css?v=20261207-ux2">
+  <link rel="stylesheet" href="/workspace-layout.css?v=20261207-ux3">
+  <link rel="stylesheet" href="/input-units.css?v=20261207-ux2">
+  <link rel="stylesheet" href="/mixing-airflow.css?v=20261207-ux2">
+  <link rel="stylesheet" href="/context-calculators.css?v=20261207-ux2">
+  <link rel="stylesheet" href="/flow-controls.css?v=20261207-ux2">
+  <link rel="stylesheet" href="/process-actions.css?v=20261207-ux2">
+  <link rel="stylesheet" href="/saved-workspaces.css?v=20261207-ux2">
+  <link rel="stylesheet" href="/undo-history.css?v=20261207-ux2">
+  <link rel="stylesheet" href="/unit-entry.css?v=20261207-ux2">
+  <link rel="stylesheet" href="/copy-results.css?v=20261207-ux2">
+  <link rel="stylesheet" href="/calculator-shortcuts.css?v=20261207-ux2">
+  <link rel="stylesheet" href="/property-pairs.css?v=20261207-inputs3">
+  <link rel="stylesheet" href="/compact-header.css?v=20261207-ux2">
+  <link rel="stylesheet" href="/baseline-compare.css?v=20261207-ux2">
+  <script defer src="/input-units.js?v=20261207-ux2"></script>
+  <link rel="stylesheet" href="/state-chain.css?v=20261207-ux2">
+  <script defer src="/methodology.js?v=20261207-inputs3"></script>
+  <script defer src="/chart-workspace.js?v=20261207-ux2"></script>
+  <script defer src="/chart-interactions.js?v=20261207-ux2"></script>
+  <script defer src="/workspace-layout.js?v=20261207-ux2"></script>
+  <script defer src="/mixing-airflow.js?v=20261207-ux2"></script>
+  <script defer src="/context-calculators.js?v=20261207-ux2"></script>
+  <script defer src="/flow-controls.js?v=20261207-ux2"></script>
+  <script defer src="/process-actions.js?v=20261207-ux2"></script>
+  <script defer src="/state-chain.js?v=20261207-ux2"></script>
+  <script defer src="/saved-workspaces.js?v=20261207-ux2"></script>
+  <script defer src="/undo-history.js?v=20261207-ux2"></script>
+  <script defer src="/unit-entry.js?v=20261207-ux2"></script>
+  <script defer src="/copy-results.js?v=20261207-ux2"></script>
+  <script defer src="/calculator-shortcuts.js?v=20261207-ux2"></script>
+  <script defer src="/property-pairs.js?v=20261207-ux2"></script>
+  <script defer src="/compact-header.js?v=20261207-ux2"></script>
+  <script defer src="/baseline-compare.js?v=20261207-ux2"></script>
+  <script defer src="/mobile-workspace.js?v=20261207-ux2"></script>
+  <link rel="stylesheet" href="/process-controls.css?v=20261207-ux2">
+  <script defer src="/process-controls.js?v=20261207-ux3"></script>
+  <script defer src="/app.js?v=20261207-inputs3"></script>
+  <link rel="stylesheet" href="/mobile-workspace.css?v=20261207-ux2">
 </head>
 <body>
 <svg class="icon-sprite" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"><defs>
@@ -37,7 +73,59 @@
 </header>
 <main class="page-shell">
   <section id="studio" class="studio" aria-labelledby="studio-heading">
-    <div class="section-top"><div class="section-title"><h2 id="studio-heading" class="sr-only">Psychrometrics</h2><div class="mode-tabs" role="tablist" aria-label="Calculation mode"><button type="button" role="tab" data-mode="point" aria-selected="true" tabindex="0">Single Point</button><button type="button" role="tab" data-mode="process" aria-selected="false" tabindex="-1">Process</button></div></div><div class="studio-tools"><label for="preset" class="sr-only">Process preset</label><select id="preset" class="preset-select" hidden aria-hidden="true" tabindex="-1"><option value="cooling">Cooling + reheat</option><option value="heating">Sensible heating</option><option value="dehumidification">Cooling + dehumidification</option><option value="evaporative">Evaporative cooling</option><option value="mixing">Air Mixing</option><option value="humidification">Isothermal Humidification</option><option value="custom">Custom process</option></select><div class="unit-toggle" role="group" aria-label="Unit system"><button type="button" data-unit="IP" aria-pressed="true">°F / IP</button><button type="button" data-unit="SI" aria-pressed="false">°C / SI</button></div></div></div>
+    <div class="section-top"><div class="section-title"><h2 id="studio-heading" class="sr-only">Psychrometrics</h2><div class="mode-tabs" role="tablist" aria-label="Calculation mode"><button id="point-tab" type="button" role="tab" aria-controls="point-panel" data-mode="point" aria-selected="true" tabindex="0">Single Point</button><button id="process-tab" type="button" role="tab" aria-controls="process-panel" data-mode="process" aria-selected="false" tabindex="-1">Process</button><button id="equations-tab" type="button" role="tab" aria-controls="equations-panel" data-mode="equations" aria-selected="false" tabindex="-1">Equations</button></div></div><div class="studio-tools"><label for="preset" class="sr-only">Process preset</label><select id="preset" class="preset-select" hidden aria-hidden="true" tabindex="-1"><option value="cooling">Cooling + reheat</option><option value="heating">Sensible heating</option><option value="dehumidification">Cooling + dehumidification</option><option value="evaporative">Evaporative cooling</option><option value="mixing">Air Mixing</option><option value="humidification">Isothermal Humidification</option><option value="custom">Custom process</option></select><div class="unit-toggle" role="group" aria-label="Unit system"><button type="button" data-unit="IP" aria-pressed="true">°F / IP</button><button type="button" data-unit="SI" aria-pressed="false">°C / SI</button></div></div></div>
+    <section id="point-panel" role="tabpanel" aria-labelledby="point-tab" data-workspace-panel="point">
+    <div class="workspace-grid">
+      <aside class="input-panel">
+        <form id="process-form">
+          <div class="panel-heading"><span class="eyebrow small">INPUTS</span><button id="reset-button" class="text-button" type="button">Reset</button></div>
+          <details class="location-picker" id="location-details"><summary><span><svg class="icon"><use href="#i-pin"/></svg> Location design conditions</span><span class="summary-plus">+</span></summary><div class="location-content"><label class="field-label" for="location-search">Search design conditions</label><div class="search-field"><svg class="icon"><use href="#i-search"/></svg><input id="location-search" type="search" placeholder="City or country" autocomplete="off"></div><div id="location-results" class="location-results" role="list" aria-live="polite"></div><div id="location-selection" hidden><label class="field-label" for="design-condition">Design condition</label><select id="design-condition"></select><div id="location-source" class="source-note"></div></div></div></details>
+          <div id="state-inputs" class="state-inputs"></div>
+          <button id="add-state" class="add-state" type="button" hidden><svg class="icon"><use href="#i-plus"/></svg> Add air state <span id="state-count">3 / 12</span></button>
+          <div id="mixing-controls" class="mixing-controls" hidden><label for="mixing-fraction" class="field-label">Stream A share of dry-air mass</label><div class="input-with-unit"><input id="mixing-fraction" disabled type="number" min="1" max="99" step="1" value="50"><span>%</span></div><p>Stream B supplies the remaining fraction. Mixing conserves water vapor and enthalpy.</p></div><div class="environment-fields"><div class="field"><label for="pressure-mode" class="field-label">Atmospheric basis</label><select id="pressure-mode"><option value="elevation">Elevation</option><option value="pressure">Pressure</option></select></div><div class="field"><label for="atmosphere-value" class="field-label" id="atmosphere-label">Elevation</label><div class="input-with-unit"><input id="atmosphere-value" type="number" step="any" value="0" required><span id="atmosphere-unit">m</span></div></div><div class="field flow-field" hidden><label for="mass-flow" class="field-label">Dry-air mass flow <span class="field-optional">optional</span></label><div class="input-with-unit"><input id="mass-flow" disabled type="number" step="any" min="0.000001" value="132.277357"><span id="flow-unit">kg/s</span></div></div></div>
+          <div id="form-error" class="form-error" role="alert" hidden></div>
+        </form>
+      </aside>
+      <div class="results-column">
+        <section class="chart-panel chart-workspace" aria-label="Psychrometric chart workspace">
+          <div class="chart-heading">
+            <div><h3>Psychrometric chart</h3><p class="chart-subtitle">Pressure <span id="pressure-caption" class="mono">14.696 psi</span></p></div>
+            <div class="chart-actions">
+              <span id="calculation-status" class="calculation-status" role="status"><span class="status-dot"></span>Ready to calculate</span>
+              <details class="export-menu"><summary><svg class="icon"><use href="#i-download"/></svg><span>Export</span></summary><div class="export-options"><div class="export-menu-title">BUILDVISION EXPORTS</div><button type="button" class="export-action" data-export="png" disabled>High-Resolution PNG <span>3×</span></button><button type="button" id="download-svg" disabled>Vector Chart <span>SVG</span></button><button type="button" class="export-action" data-export="pdf" disabled>Calculation Report <span>PDF</span></button><button type="button" class="export-action" data-export="pptx" disabled>Presentation <span>PPTX</span></button><button type="button" class="export-action" data-export="share" disabled>Copy Interactive Link <svg class="icon"><use href="#i-copy"/></svg></button></div></details>
+              <button type="button" class="chart-control-button" data-chart-fullscreen aria-pressed="false"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3M3 16v3a2 2 0 0 0 2 2h3m8 0h3a2 2 0 0 0 2-2v-3"/></svg><span data-fullscreen-label>Full Screen</span></button>
+            </div>
+          </div>
+          <div class="chart-toolbar">
+            <div data-chart-zoom></div>
+            <details class="chart-layers-menu">
+              <summary>Layers <span class="chart-layer-count">2</span></summary>
+              <div class="chart-layer-options">
+                <div class="chart-layer-presets"><button type="button" data-layer-preset="essential">Essential</button><button type="button" data-layer-preset="all">All Layers</button></div>
+                <label><input type="checkbox" data-chart-layer="rh" checked> Relative humidity</label>
+                <label><input type="checkbox" data-chart-layer="enthalpy"> Enthalpy</label>
+                <label><input type="checkbox" data-chart-layer="wetbulb" checked> Wet bulb</label>
+                <label><input type="checkbox" data-chart-layer="volume"> Specific volume</label>
+                <label><input type="checkbox" data-chart-layer="density"> Density</label>
+                <label><input type="checkbox" data-chart-layer="dewpoint"> Dew-point scale</label>
+                <label class="chart-logo-option"><input type="checkbox" id="chart-logo" checked> BV logo on exports</label>
+              </div>
+            </details>
+          </div>
+          <div id="chart-view" class="chart-view" aria-label="Interactive psychrometric chart"><div class="chart-empty"><span class="chart-loader"></span><span>Calculating chart.</span></div></div>
+        </section>
+        <section id="point-results-panel" class="state-table-panel point-results-panel" aria-labelledby="point-results-heading" aria-live="polite" aria-atomic="false">
+          <div class="table-heading"><div><h3 id="point-results-heading">Air state properties</h3><p class="result-state-summary"><span id="point-result-label" class="result-state-label">Air state</span><span id="point-result-status" class="result-status">Calculating</span></p></div><button id="download-point-json" type="button" class="text-button" disabled>Export JSON <svg class="icon"><use href="#i-download"/></svg></button></div>
+          <table id="point-results"><thead><tr><th scope="col">Property</th><th scope="col">Value</th><th scope="col">Source</th></tr></thead><tbody><tr><td colspan="3" class="empty-cell">Calculating air state properties.</td></tr></tbody></table>
+          <div class="table-footnote"><svg class="icon"><use href="#i-info"/></svg><span>Calculated at <span id="point-result-pressure">14.696 psi</span>. Specific volume, humidity ratio and enthalpy are per unit of dry air.</span></div>
+        </section>
+        <div id="metrics" class="metrics-grid" hidden aria-label="Process results"><div class="metric-card"><span class="metric-label">Total heat transfer</span><strong id="metric-total">...</strong><span class="metric-note" id="metric-total-note">Across the process</span></div><div class="metric-card"><span class="metric-label">Sensible heat</span><strong id="metric-sensible">...</strong><span class="metric-note">Temperature change</span></div><div class="metric-card"><span class="metric-label">Latent heat</span><strong id="metric-latent">...</strong><span class="metric-note">Moisture change</span></div><div class="metric-card"><span class="metric-label">Moisture removed</span><strong id="metric-water">...</strong><span class="metric-note" id="metric-water-note">Net across the process</span></div></div>
+        <div id="state-table-panel" class="state-table-panel" hidden><div class="table-heading"><h3>Air state properties</h3><button id="download-json" type="button" class="text-button" disabled>Export JSON <svg class="icon"><use href="#i-download"/></svg></button></div><div class="table-scroll" role="region" aria-label="Air state results. Scroll horizontally for more properties." tabindex="0"><table id="state-table"><thead><tr><th scope="col">Air state</th><th scope="col">Dry bulb <span data-unit-label="temperature">°F</span></th><th scope="col">Wet bulb <span data-unit-label="temperature">°F</span></th><th scope="col">Dew point <span data-unit-label="temperature">°F</span></th><th scope="col">RH <span>%</span></th><th scope="col">Humidity ratio <span data-unit-label="humidity_ratio">lb/lb dry air</span></th><th scope="col">Enthalpy <span data-unit-label="enthalpy">Btu/lb</span></th><th scope="col">Specific volume <span data-unit-label="specific_volume">ft³/lb dry air</span></th><th scope="col">Moist-air density <span data-unit-label="density">lb/ft³</span></th></tr></thead><tbody><tr><td colspan="9" class="empty-cell">No calculated states.</td></tr></tbody></table></div><div class="table-footnote"><svg class="icon"><use href="#i-info"/></svg><span id="table-note">Properties per unit of dry air. Heat added is positive; heat removed is negative.</span></div></div>
+        <div id="process-steps" class="process-steps" hidden></div>
+      </div>
+    </div>
+    </section>
+    <section id="process-panel" role="tabpanel" aria-labelledby="process-tab" data-workspace-panel="process" hidden>
     <div id="process-presets" class="preset-tabs" role="tablist" aria-label="Process type" hidden>
       <button type="button" role="tab" data-preset="cooling" aria-selected="true" tabindex="0">Cooling + Reheat</button>
       <button type="button" role="tab" data-preset="heating" aria-selected="false" tabindex="-1">Heating</button>
@@ -47,30 +135,12 @@
       <button type="button" role="tab" data-preset="humidification" aria-selected="false" tabindex="-1">Humidification</button>
       <button type="button" role="tab" data-preset="custom" aria-selected="false" tabindex="-1">Custom</button>
     </div>
-    <div class="workspace-grid">
-      <aside class="input-panel">
-        <form id="process-form">
-          <div class="panel-heading"><span class="eyebrow small">INPUTS</span><button id="reset-button" class="text-button" type="button">Reset</button></div>
-          <details class="location-picker" id="location-details"><summary><span><svg class="icon"><use href="#i-pin"/></svg> Location design conditions</span><span class="summary-plus">+</span></summary><div class="location-content"><label class="field-label" for="location-search">Search design conditions</label><div class="search-field"><svg class="icon"><use href="#i-search"/></svg><input id="location-search" type="search" placeholder="City or country" autocomplete="off"></div><div id="location-results" class="location-results" role="list" aria-live="polite"></div><div id="location-selection" hidden><label class="field-label" for="design-condition">Design condition</label><select id="design-condition"></select><div id="location-source" class="source-note"></div><button id="apply-location" type="button" class="secondary-button wide">Use outdoor condition <svg class="icon"><use href="#i-arrow"/></svg></button></div></div></details>
-          <div id="state-inputs" class="state-inputs"></div>
-          <button id="add-state" class="add-state" type="button" hidden><svg class="icon"><use href="#i-plus"/></svg> Add air state <span id="state-count">3 / 12</span></button>
-          <div id="mixing-controls" class="mixing-controls" hidden><label for="mixing-fraction" class="field-label">Stream A share of dry-air mass</label><div class="input-with-unit"><input id="mixing-fraction" disabled type="number" min="1" max="99" step="1" value="50"><span>%</span></div><p>Stream B supplies the remaining fraction. Mixing conserves water vapor and enthalpy.</p></div><div class="environment-fields"><div class="field"><label for="pressure-mode" class="field-label">Atmospheric basis</label><select id="pressure-mode"><option value="elevation">Elevation</option><option value="pressure">Pressure</option></select></div><div class="field"><label for="atmosphere-value" class="field-label" id="atmosphere-label">Elevation</label><div class="input-with-unit"><input id="atmosphere-value" type="number" step="any" value="0" required><span id="atmosphere-unit">m</span></div></div><div class="field flow-field" hidden><label for="mass-flow" class="field-label">Dry-air mass flow <span class="field-optional">optional</span></label><div class="input-with-unit"><input id="mass-flow" disabled type="number" step="any" min="0.000001" value="132.277357"><span id="flow-unit">kg/s</span></div></div></div>
-          <div id="form-error" class="form-error" role="alert" hidden></div>
-        </form>
-      </aside>
-      <div class="results-column">
-        <div class="chart-panel"><div class="chart-heading"><div><h3>Psychrometric chart</h3></div><div class="chart-actions"><span id="calculation-status" class="calculation-status"><span class="status-dot"></span> Ready to calculate</span><details class="export-menu"><summary><svg class="icon"><use href="#i-download"/></svg><span>Export</span></summary><div class="export-options"><div class="export-menu-title">BUILDVISION EXPORTS</div><button type="button" class="export-action" data-export="png" disabled>High-Resolution PNG <span>3×</span></button><button type="button" id="download-svg" disabled>Vector Chart <span>SVG</span></button><button type="button" class="export-action" data-export="pdf" disabled>Calculation Report <span>PDF</span></button><button type="button" class="export-action" data-export="pptx" disabled>Presentation <span>PPTX</span></button><button type="button" class="export-action" data-export="share" disabled>Copy Interactive Link <svg class="icon"><use href="#i-copy"/></svg></button></div></details></div></div><div class="chart-toolbar"><div class="chart-layers"><label><input type="checkbox" data-chart-layer="rh" checked> Relative humidity</label><label><input type="checkbox" data-chart-layer="enthalpy" checked> Enthalpy</label><label><input type="checkbox" data-chart-layer="wetbulb" checked> Wet bulb</label><label><input type="checkbox" data-chart-layer="volume" checked> Specific volume</label><label><input type="checkbox" data-chart-layer="density"> Density</label><label><input type="checkbox" data-chart-layer="dewpoint"> Dew-point scale</label><label><input type="checkbox" id="chart-logo" checked> BV logo</label><button type="button" id="chart-reset" class="text-button">Reset View</button></div></div><div id="chart-view" class="chart-view" aria-live="polite"><div class="chart-empty"><span class="chart-loader"></span><span>Calculating chart.</span></div></div><div class="chart-bottom"><div class="chart-legend" id="chart-legend"></div><span id="pressure-caption" class="mono">14.696 psi</span></div></div>
-        <div id="metrics" class="metrics-grid" aria-label="Process results"><div class="metric-card"><span class="metric-label">Total heat transfer</span><strong id="metric-total">...</strong><span class="metric-note" id="metric-total-note">Across the process</span></div><div class="metric-card"><span class="metric-label">Sensible heat</span><strong id="metric-sensible">...</strong><span class="metric-note">Temperature change</span></div><div class="metric-card"><span class="metric-label">Latent heat</span><strong id="metric-latent">...</strong><span class="metric-note">Moisture change</span></div><div class="metric-card"><span class="metric-label">Moisture removed</span><strong id="metric-water">...</strong><span class="metric-note" id="metric-water-note">Net across the process</span></div></div>
-        <div class="state-table-panel"><div class="table-heading"><h3>Results</h3><button id="download-json" type="button" class="text-button" disabled>Export JSON <svg class="icon"><use href="#i-download"/></svg></button></div><div class="table-scroll"><table id="state-table"><thead><tr><th scope="col">Air state</th><th scope="col">Dry bulb <span data-unit-label="temperature">°F</span></th><th scope="col">Wet bulb <span data-unit-label="temperature">°F</span></th><th scope="col">RH <span>%</span></th><th scope="col">Humidity ratio <span data-unit-label="display_humidity">gr/lb</span></th><th scope="col">Enthalpy <span data-unit-label="enthalpy">Btu/lb</span></th></tr></thead><tbody><tr><td colspan="6" class="empty-cell">No calculated states.</td></tr></tbody></table></div><div class="table-footnote"><svg class="icon"><use href="#i-info"/></svg><span id="table-note">Properties per unit of dry air. Heat added is positive; heat removed is negative.</span></div></div>
-        <div id="process-steps" class="process-steps" hidden></div>
-      </div>
-    </div>
+    </section>
+    <section id="equations-panel" class="equations-panel" role="tabpanel" aria-labelledby="equations-tab" data-workspace-panel="equations" hidden><h2 id="equations-heading">Equations</h2><div id="equations"></div></section>
   </section>
-
-  <section class="equations-panel" aria-labelledby="equations-heading"><h2 id="equations-heading">Equations</h2><div id="equations"></div></section>
 </main>
+<div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 <footer class="utility-footer"><a href="mailto:Ben@BuildVision.io">Contact Us</a><span>·</span><a href="https://BuildVision.io" target="_blank" rel="noopener">BuildVision.io</a></footer>
 
-<div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 </body>
 </html>

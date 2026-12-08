@@ -58,7 +58,11 @@ def test_pressure_and_elevation_equivalence():
     elevated = calculate_process(request)
     assert elevated["pressure"] == pytest.approx(83.42, abs=0.1)
     equivalent = calculate_process({"states": request["states"], "pressure": elevated["pressure"]})
-    assert elevated["states"] == equivalent["states"]
+    for key, value in elevated["states"][0].items():
+        if isinstance(value, float):
+            assert equivalent["states"][0][key] == pytest.approx(value, rel=0, abs=1e-8)
+        else:
+            assert equivalent["states"][0][key] == value
     imperial = calculate_process({"states": [{"dry_bulb": 77, "relative_humidity": 50}], "units": "IP", "elevation": 5280})
     assert imperial["pressure_pa"] == elevated["pressure_pa"]
     assert imperial["states"][0]["humidity_ratio"] == elevated["states"][0]["humidity_ratio"]
@@ -206,3 +210,48 @@ def test_mixing_paths_follow_dry_air_mass_balances():
             fraction = index / (len(path["points"]) - 1)
             for key in ("enthalpy", "humidity_ratio"):
                 assert point[key] == pytest.approx(start[key] * (1-fraction) + end[key] * fraction, abs=1e-9)
+
+
+@pytest.mark.parametrize("fraction,index", [(0, 1), (1, 0)])
+def test_mixing_allows_full_bypass(fraction, index):
+    result = mix_air({"stream_a": {"dry_bulb": 35, "relative_humidity": 50},
+                     "stream_b": {"dry_bulb": 20, "relative_humidity": 40},
+                     "fraction_a": fraction})
+    for key in ("dry_bulb", "humidity_ratio", "enthalpy"):
+        assert result["states"][2][key] == pytest.approx(result["states"][index][key], rel=0, abs=1e-10)
+    assert result["mixing"]["fraction_a"] == fraction
+
+
+def test_humidification_uses_saturation_instead_of_an_arbitrary_moisture_cap():
+    result = simulate_process({"initial": {"dry_bulb": 75, "relative_humidity": 10},
+                               "steps": [{"kind": "humidification", "delta_humidity_ratio": .2}]})
+    assert result["states"][1]["humidity_ratio"] - result["states"][0]["humidity_ratio"] == pytest.approx(.2)
+    assert result["states"][1]["relative_humidity"] <= 100
+    with pytest.raises(ValueError, match="supersaturated"):
+        simulate_process({"initial": {"dry_bulb": 25, "relative_humidity": 50},
+                          "steps": [{"kind": "humidification", "delta_humidity_ratio": .2}]})
+
+
+def test_mass_flow_limit_has_the_same_physical_value_in_both_unit_systems():
+    mass_si = 900_000
+    mass_ip = mass_si * 2.2046226218487757 * 60
+    si = calculate_process({"states": [{"dry_bulb": 20, "relative_humidity": 40},
+                                        {"dry_bulb": 30, "humidity_ratio": .005}],
+                            "dry_air_mass_flow": mass_si})
+    ip = calculate_process({"units": "IP", "states": [{"dry_bulb": 68, "relative_humidity": 40},
+                                                       {"dry_bulb": 86, "humidity_ratio": .005}],
+                            "dry_air_mass_flow": mass_ip})
+    assert ip["segments"][0]["total_load"] / 3412.14163312794 == pytest.approx(si["segments"][0]["total_load"])
+    for units, mass in [("SI", 1_000_001), ("IP", 1_000_001 * 2.2046226218487757 * 60)]:
+        with pytest.raises(ValueError, match="must not exceed"):
+            calculate_process({"units": units, "states": [{"dry_bulb": 25, "relative_humidity": 50}],
+                               "dry_air_mass_flow": mass})
+
+
+@pytest.mark.parametrize("temperature", [-80., 80.])
+def test_boundary_temperatures_tolerate_unit_conversion_roundoff(temperature):
+    perturbed = math.nextafter(temperature, math.copysign(math.inf, temperature))
+    result = calculate_state({"dry_bulb": perturbed, "relative_humidity": 50})
+    assert result["dry_bulb"] == temperature
+    with pytest.raises(ValueError, match="between -80 and 80"):
+        calculate_state({"dry_bulb": temperature + math.copysign(.001, temperature), "relative_humidity": 50})

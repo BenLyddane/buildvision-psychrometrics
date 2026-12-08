@@ -164,4 +164,90 @@ def test_nonfinite_values_rejected_even_with_units(value):
 
 def test_unitful_request_and_conversion_schemas_are_exposed():
     assert 'input_units' in EquationCalculationRequest.model_json_schema()['properties']
+    assert 'output_units' in EquationCalculationRequest.model_json_schema()['properties']
     assert 'target_units' in EquationInputConversionRequest.model_json_schema()['properties']
+    assert 'output_units' not in EquationInputConversionRequest.model_json_schema()['properties']
+
+
+@pytest.mark.parametrize('calculator,key,unit', [
+    (calculator['id'], field['key'], unit)
+    for calculator in CALCULATORS for field in calculator['inputs'] for unit in field['units']
+])
+def test_every_supported_input_unit_preserves_calculation(calculator, key, unit):
+    native = defaults(calculator)
+    converted = convert_equation_inputs(calculator, native, target_units={key: unit})
+    actual = calculate_equation({'calculator_id': calculator, 'inputs': converted['inputs'], 'input_units': converted['input_units']})
+    expected = calculate_equation({'calculator_id': calculator, 'inputs': native})
+    assert values(actual) == pytest.approx(values(expected), rel=1e-8, abs=1e-8)
+
+
+@pytest.mark.parametrize('unit,pressure', [('hPa', 1013.25), ('mbar', 1013.25), ('atm', 1),
+                                         ('inHg', 101325 / 3386.389), ('mmHg', 101325 / 133.3224)])
+def test_barometric_units_use_absolute_pressure(unit, pressure):
+    result = calculate_equation({'calculator_id': 'enthalpy-from-temperature-humidity',
+                                'inputs': {'dry_bulb': 25, 'humidity_ratio': .01, 'pressure': pressure},
+                                'input_units': {'pressure': unit}})
+    assert result['normalized_inputs']['pressure'] == pytest.approx(101.325)
+    assert values(result)['enthalpy'] == pytest.approx(50.625)
+
+
+def test_rankine_absolute_temperature_and_intervals():
+    absolute = calculate_equation({'calculator_id': 'temperature-unit-conversion',
+                                   'inputs': {'temperature_c': 491.67}, 'input_units': {'temperature_c': '°R'}})
+    assert values(absolute)['kelvin'] == pytest.approx(273.15)
+    assert values(absolute)['fahrenheit'] == pytest.approx(32)
+    interval = calculate_equation({'calculator_id': 'hvac-sensible-cfm',
+                                   'inputs': {'cfm': 1000, 'delta_temperature': 18}, 'input_units': {'delta_temperature': '°R'}})
+    assert values(interval)['heat_btuh'] == pytest.approx(19530)
+
+
+@pytest.mark.parametrize('calculator', list(CATALOG))
+@pytest.mark.parametrize('system', ['SI', 'IP'])
+def test_each_result_can_select_compatible_units_independently(calculator, system):
+    inputs = defaults(calculator)
+    baseline = calculate_equation({'calculator_id': calculator, 'inputs': inputs})
+    selected = {row['key']: row['preferred_units'][system] for row in baseline['results']}
+    result = calculate_equation({'calculator_id': calculator, 'inputs': inputs, 'output_units': selected})
+    assert result['output_units'] == selected
+    assert result['effective_output_units'] == selected
+    assert result['substitution'] == baseline['substitution']
+    for actual, native in zip(result['results'], baseline['results']):
+        assert actual['native_value'] == native['native_value']
+        assert actual['native_unit'] == native['unit']
+        affine = actual['unit_conversions'][actual['unit']]
+        assert actual['value'] * affine['scale'] + affine['offset'] == pytest.approx(native['native_value'], abs=1e-8)
+
+
+def test_output_conversion_preserves_tiny_values_and_mass_basis():
+    tiny_ratio = calculate_equation({'calculator_id': 'humidity-unit-conversion', 'inputs': {'humidity_ratio': 1e-12}})
+    assert tiny_ratio['normalized_inputs']['humidity_ratio'] == 1e-12
+    assert values(tiny_ratio)['lb_per_lb'] == 1e-12
+    saturated = calculate_equation({'calculator_id': 'saturation-vapor-pressure', 'inputs': {'dry_bulb': -80},
+                                    'output_units': {'saturation_pa': 'bar'}})
+    row = saturated['results'][0]
+    assert row['value'] > 0
+    assert row['value'] * 100000 == pytest.approx(row['native_value'], rel=1e-14)
+    airflow = calculate_equation({'calculator_id': 'specific-volume-and-airflow', 'inputs': defaults('specific-volume-and-airflow'),
+                                 'output_units': {'dry_air_density': 'lb dry air/ft³', 'dry_air_mass_flow': 'lb/s'}})
+    density = next(row for row in airflow['results'] if row['key'] == 'dry_air_density')
+    assert 'kg/m³' not in density['units']
+    assert density['value'] == pytest.approx(density['native_value'] / 16.01846337396014)
+
+
+def test_negative_ratios_are_not_rounded_into_valid_zero_inputs():
+    with pytest.raises(ValueError, match='at least 0'):
+        calculate_equation({'calculator_id': 'humidity-unit-conversion', 'inputs': {'humidity_ratio': -1e-13}})
+
+
+@pytest.mark.parametrize('output_units', [{'unknown': '°F'}, {'saturation_pa': 'kW'}, {'saturation_pa': None}, []])
+def test_output_conversion_rejects_unknown_or_incompatible_units(output_units):
+    with pytest.raises(ValueError):
+        calculate_equation({'calculator_id': 'saturation-vapor-pressure', 'inputs': {'dry_bulb': 25}, 'output_units': output_units})
+
+
+def test_unbounded_humidity_ratio_limits_survive_unit_conversion():
+    converted = convert_equation_inputs('humidity-unit-conversion', {'humidity_ratio': 2}, target_units={'humidity_ratio': 'g/kg dry air'})
+    assert converted['inputs']['humidity_ratio'] == 2000
+    assert converted['constraints']['humidity_ratio'] == {'min': 0, 'max': None, 'unit': 'g/kg dry air'}
+    result = calculate_equation({'calculator_id': 'humidity-unit-conversion', 'inputs': converted['inputs'], 'input_units': converted['input_units']})
+    assert values(result)['grains_per_lb'] == 14000
