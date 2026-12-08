@@ -29,7 +29,7 @@ def test_pdf_has_branding_properties_loads_and_traceable_basis(process):
     texts = [page.extract_text() for page in reader.pages]
     assert all('BuildVision Psychrometrics' in text for text in texts)
     text = '\n'.join(texts)
-    for expected in ['Outdoor air', 'Coil leaving', 'Supply air', '0.017765', '-54.42', 'kW', 'PsychroLib', process['calculation_id']]:
+    for expected in ['Outdoor air', 'Coil leaving', 'Supply air', '17.77', 'g/kg dry air', '-54.42', 'kW', 'PsychroLib', process['calculation_id']]:
         assert expected in text
     assert payload == render_report(process)
 
@@ -40,7 +40,7 @@ def test_slides_have_editable_tables_full_basis_and_high_resolution_chart(proces
     assert len(deck.slides) == 4
     table_text = '\n'.join(cell.text for slide in deck.slides for shape in slide.shapes if shape.has_table for row in shape.table.rows for cell in row.cells)
     assert 'Outdoor air' in table_text and '-54.42' in table_text
-    assert 'kg/kg dry air' in table_text
+    assert 'g/kg dry air' in table_text
     assert all(any(shape.shape_type == 13 for shape in slide.shapes) for slide in deck.slides)
     notes = '\n'.join(slide.notes_slide.notes_text_frame.text for slide in deck.slides)
     assert process['calculation_id'] in notes and 'condensate liquid enthalpy is excluded' in notes

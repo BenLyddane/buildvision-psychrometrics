@@ -34,7 +34,7 @@
     humidity_ratio: {min: 0}, specific_volume: {min: 0, exclusiveMin: true},
     density: {min: 0, exclusiveMin: true}, pressure: {min: 50, max: 120},
     elevation: {min: -500, max: 5500}, mass_flow: {min: 0, exclusiveMin: true},
-    effectiveness: {min: 0, max: 1}, ratio: {min: 0, exclusiveMin: true},
+    effectiveness: {min: 0, max: 1}, ratio: {min: .000001, max: 1000000},
   };
   function quantity(property) {
     const name = quantityNames[property] || property;
@@ -42,6 +42,23 @@
     return name;
   }
   function options(property) { return Object.keys(quantities[quantity(property)]); }
+  const displayValues = new WeakMap();
+  const displayFormat = new Intl.NumberFormat('en-US', {maximumFractionDigits: 2, useGrouping: false});
+  function format(value) {
+    if (value == null || typeof value === 'string' && !value.trim()) return '';
+    const numeric = Number(value);
+    if (!Number.isFinite(numeric)) return String(value);
+    return displayFormat.format(Math.abs(numeric) < .005 ? 0 : numeric);
+  }
+  function setDisplayValue(input, value) {
+    input.value = format(value);
+    displayValues.set(input, {text: input.value, value});
+  }
+  function readDisplayValue(input) {
+    const cached = displayValues.get(input);
+    return cached && input.value === cached.text ? cached.value : input.value;
+  }
+  function clearDisplayValue(input) { displayValues.delete(input); }
   function nativeUnit(property, system) {
     if (!['SI', 'IP'].includes(system)) throw new Error('Choose SI or IP units.');
     return native[quantity(property)][system === 'IP' ? 1 : 0];
@@ -100,7 +117,7 @@
     result.units = toSystem;
     return result;
   }
-  const api = Object.freeze({options, nativeUnit, convert, bounds, convertRecipe});
+  const api = Object.freeze({options, nativeUnit, convert, bounds, convertRecipe, format, setDisplayValue, readDisplayValue, clearDisplayValue});
   if (typeof window !== 'undefined') window.PsychroInputUnits = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })();

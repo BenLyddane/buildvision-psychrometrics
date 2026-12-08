@@ -44,7 +44,10 @@ Search the location database for design conditions before guessing weather. Thes
 not live weather; preserve source and vintage. Location conditions and preset descriptions identify their units;
 convert location values before using them in an IP request. Heating records have no coincident humidity; ask for it.
 Use calculate_state for a single point or calculate_process for a list of explicitly specified states.
-Use simulate_process for sensible, cooling-coil, evaporative or isothermal humidification sequences.
+Use simulate_process for sensible, cooling-coil, evaporative, isothermal humidification or recovery-wheel sequences.
+Wheel steps accept wheel_type='dry' or 'enthalpy', exhaust with two independent properties, sensible_effectiveness,
+and exhaust_flow_ratio on a dry-air mass basis (default 1). Enthalpy wheels also require latent_effectiveness.
+Effectiveness values are fractions from 0 to 1. Wheel exhaust inlet/outlet states and signed transfers are in segments[].wheel.
 Use mix_air for two streams with a dry-air mass fraction. Inspect returned assumptions and units.
 Use list_presets then get_preset for explicit example inputs in either unit system. Replace examples with project inputs.
 Use explain_parameter for chart reading help and get_equations for the equations, conventions and sources.
@@ -113,7 +116,7 @@ def process_tool(request: CalculationRequest, ctx: Context, include_image: bool 
 
 @mcp.tool(name="simulate_process", annotations=READ_ONLY)
 def simulate_tool(request: ProcessRequest, ctx: Context, include_image: bool = True) -> CallToolResult:
-    """Build a process from an initial state and steps: sensible (target_dry_bulb), cooling_coil (target_dry_bulb + relative_humidity), evaporative (efficiency 0-1), humidification (isothermal delta_humidity_ratio)."""
+    """Build a process from an initial state and steps: sensible (target_dry_bulb), cooling_coil (target_dry_bulb + relative_humidity), evaporative (efficiency 0-1), humidification (isothermal delta_humidity_ratio), wheel (wheel_type dry/enthalpy, exhaust air state, sensible_effectiveness, exhaust_flow_ratio; enthalpy also requires latent_effectiveness). Wheel effectiveness is 0-1, ratio uses dry-air mass, and both exhaust states and conserved transfers are returned in segments[].wheel."""
     return tool_result("process", request, ctx, include_image)
 
 
@@ -146,8 +149,8 @@ def methodology() -> str:
 
 
 @mcp.tool(name="get_preset", annotations=READ_ONLY)
-def preset_tool(name: Literal["cooling", "heating", "dehumidification", "evaporative", "mixing", "humidification"], units: Literal["SI", "IP"] = "SI") -> dict[str, Any]:
-    """Return explicit example inputs for six common scenarios. Call simulate_process or mix_air with the returned request to calculate and render. Defaults are illustrative, not project design criteria."""
+def preset_tool(name: Literal["cooling", "heating", "dehumidification", "evaporative", "mixing", "humidification", "dry_wheel", "enthalpy_wheel"], units: Literal["SI", "IP"] = "SI") -> dict[str, Any]:
+    """Return explicit example inputs for common scenarios, including dry and enthalpy recovery wheels. Call simulate_process or mix_air with the returned request to calculate and render. Defaults are illustrative, not project design criteria."""
     return get_preset(name, units)
 
 
@@ -324,6 +327,7 @@ def capabilities() -> str:
             "single_air_state": ["calculate_state"],
             "specified_air_states_and_loads": ["calculate_process"],
             "process_sequence": ["simulate_process"],
+            "dry_and_enthalpy_wheels": ["simulate_process", "calculate_equation"],
             "air_mixing": ["mix_air"],
             "scenario_presets": ["list_presets", "get_preset"],
             "historical_design_conditions": ["search_locations", "get_location_conditions"],

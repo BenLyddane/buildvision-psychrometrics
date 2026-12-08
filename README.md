@@ -26,10 +26,10 @@ Client configuration formats vary. The server implements the official MCP SDK's 
 | --- | --- |
 | `calculate_state` | Any two independent air properties to all moist-air properties |
 | `calculate_process` | Specified air states, signed loads and moisture balances |
-| `simulate_process` | Sensible, cooling-coil, evaporative and isothermal humidification steps |
+| `simulate_process` | Sensible, cooling-coil, evaporative, humidification and recovery-wheel steps |
 | `mix_air` | Two-stream dry-air mass, moisture and enthalpy balance |
 | `list_presets` | Discover available scenario IDs and process modes |
-| `get_preset` | Explicit default inputs for six common scenarios |
+| `get_preset` | Explicit default inputs for eight common scenarios |
 | `search_locations` | Search the sourced design-condition database |
 | `get_location_conditions` | Station conditions, elevation, source and vintage |
 | `get_equations` | Search formulas, variable definitions, calculator inputs and assumptions |
@@ -48,7 +48,7 @@ Calculation tools return an image and URLs for an interactive chart, SVG, high-r
 - Choose state input and result units independently, including Celsius, Fahrenheit, Kelvin, Rankine, RH fraction, g/kg, and grains/lb. Pressure, elevation and flow have their own unit choices. Unit changes preserve physical values; charts and exports use the selected SI/IP system.
 - Edit modeled process steps, including leaving temperature/RH, evaporative effectiveness and moisture addition, then apply them together. Initial air properties remain editable and downstream states follow the model. Choose Custom to specify each state directly.
 - All eight properties remain visible below the chart, with the two supplied values marked Given. Inputs and location design conditions recalculate automatically.
-- Six presets: cooling with reheat, heating, dehumidification, evaporative cooling, air mixing, and isothermal humidification.
+- Eight presets: cooling with reheat, heating, dehumidification, evaporative cooling, air mixing, isothermal humidification, dry sensible wheels, and enthalpy wheels.
 - Interactive SVG charts with hover details, state selection, layers, zoom and pan.
 - A single-point workspace and process tabs, with Fahrenheit/IP as the website default.
 - SVG exports, 3x high-resolution PNGs, branded calculation reports and editable PowerPoint tables.
@@ -67,9 +67,23 @@ Pressure is kPa in SI and psi in IP. Elevation is m or ft. Dry-air mass flow is 
 
 PsychroLib is fixed to SI once at startup. Requests never change its global unit system. Impossible/supersaturated states, nonfinite values, ambiguous moisture inputs, and unsupported pressure/elevation ranges are rejected. The minimum humidity ratio follows PsychroLib's `1e-7` numerical floor.
 
-Coils use specified leaving temperature/RH, not an apparatus-dew-point or bypass-factor performance model. Evaporative cooling assumes constant moist-air enthalpy and effectiveness relative to adiabatic saturation. Humidification is isothermal and needs external heat to hold temperature. Mixing is based on dry-air mass, not volume, and rejects fog-producing mixtures. Loads are air-stream enthalpy changes and exclude condensate liquid enthalpy. Sensible/latent separation uses entering humidity ratio. Equipment sizing, steam injection, heat recovery, pressure losses and transient processes are not modeled.
+Coils use specified leaving temperature/RH, not an apparatus-dew-point or bypass-factor performance model. Evaporative cooling assumes constant moist-air enthalpy and effectiveness relative to adiabatic saturation. Humidification is isothermal and needs external heat to hold temperature. Mixing is based on dry-air mass, not volume, and rejects fog-producing mixtures. Loads are air-stream enthalpy changes and exclude condensate liquid enthalpy. Sensible/latent separation uses entering humidity ratio. Equipment sizing, steam injection, pressure losses and transient processes are not modeled.
 
 All outputs include assumptions and units. Specified-state and coil chart connections are illustrative. Solved sensible, humidification, evaporative and mixing paths follow their defined balances.
+
+## Heat-recovery wheels
+
+Choose Dry Wheel or Enthalpy Wheel in Process, or use Wheel beside any calculated state to start or extend a supply-air process. Both entering streams accept any two independent air properties. The exhaust inlet and outlet are reported separately from the supply chain, including all eight properties and signed heat and vapor transfer. Wheel controls, unit changes, saved setups, charts and exports retain the exhaust conditions.
+
+The `dry-wheel` and `enthalpy-wheel` equation calculators accept actual supply and exhaust volume flow with independent unit choices. They derive dry-air mass flow from each inlet specific volume. The process step instead accepts `exhaust_flow_ratio`, the exhaust/supply **dry-air mass ratio**, not a CFM ratio. A supplied process airflow determines transfer rates; without it, both outlet states still calculate.
+
+For supply and exhaust dry-air mass rates `ms` and `me`, define `Cs = ms × (1.006 + 1.86 Ws)` and `Ce = me × (1.006 + 1.86 We)` in kW/K. Then `Ts,out = Ts,in + εs × min(Cs, Ce)/Cs × (Te,in − Ts,in)` and `Ws,out = Ws,in + εl × min(ms, me)/ms × (We,in − Ws,in)`. A dry wheel sets `εl = 0`. Exhaust humidity ratio and enthalpy are solved by conservation, and its dry bulb follows the common psychrometric enthalpy relation. Supply total heat is `ms × Δh`; vapor transfer is `ms × ΔW`. Moisture removed by a wheel is transferred to exhaust and is not condensate.
+
+Effectiveness inputs describe operating conditions, not a manufacturer rating or wheel-speed curve. Supersaturated outlets are rejected. Condensation, frost, leakage, purge/carryover, motor heat and regeneration-driven desiccant performance are outside this ideal recovery model. See the [EnergyPlus heat-exchanger reference](https://bigladdersoftware.com/epx/docs/26-1/engineering-reference/heat-exchangers.html) for the sensible effectiveness framework.
+
+```json
+{"units":"SI","dry_air_mass_flow":1,"initial":{"dry_bulb":35,"relative_humidity":50},"steps":[{"kind":"wheel","wheel_type":"enthalpy","exhaust":{"dry_bulb":24,"relative_humidity":45},"sensible_effectiveness":0.75,"latent_effectiveness":0.65,"exhaust_flow_ratio":1}]}
+```
 
 ## Equation calculators
 

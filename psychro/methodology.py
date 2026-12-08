@@ -181,6 +181,46 @@ EQUATION_DETAILS["conversions"]["variables"] += [
     variable("V̇", "Actual volumetric airflow, converted independently of dry-air mass flow.", "m³/s"),
     variable("CFM", "Volumetric airflow in cubic feet per minute.", "ft³/min"),
 ]
+EQUATIONS.append({
+    "id": "wheel", "group": "Process models", "title": "Dry and enthalpy heat-recovery wheels",
+    "formula": [
+        "ṁs = V̇s / vs; ṁe = V̇e / ve; r = ṁe / ṁs",
+        "cp = 1.006 + 1.86W; Cs = ṁs cp,s; Ce = ṁe cp,e",
+        "Ts,out = Ts,in + εs min(Cs, Ce)/Cs (Te,in − Ts,in)",
+        "Ws,out = Ws,in + εl min(ṁs, ṁe)/ṁs (We,in − Ws,in)",
+        "Dry wheel: εl = 0",
+        "he,out = he,in − (hs,out − hs,in)/r",
+        "We,out = We,in − (Ws,out − Ws,in)/r",
+        "Te,out = (he,out − 2501 We,out) / (1.006 + 1.86 We,out)",
+        "Q̇total,s = ṁs (hs,out − hs,in); Q̇sensible,s = Cs (Ts,out − Ts,in)",
+        "Q̇latent,s = Q̇total,s − Q̇sensible,s; ṁwater,s = 3600 ṁs (Ws,out − Ws,in)",
+    ],
+    "note": "Supply and exhaust remain separate. Effectiveness values are operating inputs on the stated minimum-capacity bases. Equal volumetric flows do not imply equal dry-air mass flows. The model conserves total enthalpy and water vapor. Transferred moisture is not condensate. Both outlets must be unsaturated or exactly saturated; condensation, frost, leakage, purge, bypass, pressure loss, and motor or fan heat are not modeled. Desiccant regeneration requires a separate performance model.",
+    "symbols": "s: supply; e: exhaust; in/out: inlet/outlet. Heat and moisture rates are positive for addition to the named stream.",
+    "sources": [{"label": "EnergyPlus air-to-air sensible-effectiveness reference", "url": "https://bigladdersoftware.com/epx/docs/26-1/engineering-reference/heat-exchangers.html"}],
+})
+EQUATION_DETAILS["wheel"] = {
+    "explanation": "Models sensible transfer in a dry wheel or sensible and moisture transfer in an enthalpy wheel. Both outlet air states follow the declared effectiveness and exact exhaust enthalpy and moisture balances.",
+    "use_when": "Predict supply and exhaust outlet states from any two independent properties at each inlet, the airflow on each side, and operating effectiveness values.",
+    "unit_basis": "Temperature: °C. Enthalpy: kJ/kg dry air. Airflow: actual m³/s at each inlet. Dry-air mass: kg/s. Heat: kW. Water: kg/h. The sensible relation follows the cited method; the minimum dry-air moisture-transfer and exhaust conservation convention are explicitly defined here, not the complete EnergyPlus model.",
+    "variables": [
+        variable("V̇s, V̇e", "Actual supply and exhaust inlet volume flows at their respective air states.", "m³/s"),
+        variable("vs, ve", "Supply and exhaust inlet specific volumes on a dry-air mass basis.", "m³/kg dry air"),
+        variable("ṁs, ṁe", "Supply and exhaust dry-air mass flow rates, each equal to its own inlet volume flow divided by specific volume.", "kg dry air/s"),
+        variable("r", "Exhaust divided by supply dry-air mass flow. One means equal dry-air mass flow.", "dimensionless"),
+        variable("cp", "Entering moist-air heat capacity per unit dry-air mass, 1.006 + 1.86W.", "kJ/(kg dry air·K)"),
+        variable("Cs, Ce", "Supply and exhaust entering heat-capacity rates.", "kW/K"),
+        variable("εs", "Sensible effectiveness on the minimum entering heat-capacity-rate basis.", "0 to 1"),
+        variable("εl", "Moisture effectiveness on the minimum dry-air mass-flow basis. Zero for a dry wheel.", "0 to 1"),
+        variable("T", "Dry-bulb temperature at the indexed stream and inlet or outlet.", "°C"),
+        variable("W", "Water-vapor mass per unit dry-air mass at the indexed air state.", "kg/kg dry air"),
+        variable("h", "Moist-air enthalpy at the indexed air state using the common PsychroLib SI reference.", "kJ/kg dry air"),
+        variable("Q̇total,s", "Total heat transfer into supply; exhaust receives its negative.", "kW"),
+        variable("Q̇sensible,s", "Supply temperature-change contribution using supply inlet humidity ratio.", "kW"),
+        variable("Q̇latent,s", "Supply total heat minus supply sensible heat.", "kW"),
+        variable("ṁwater,s", "Water vapor transferred into supply; exhaust receives its negative. This is not condensate.", "kg/h"),
+    ],
+}
 for equation in EQUATIONS:
     equation.update(EQUATION_DETAILS[equation["id"]])
 

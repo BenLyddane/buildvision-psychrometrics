@@ -8,6 +8,8 @@ PRESETS = {
     "evaporative": {"name": "Evaporative cooling", "mode": "process", "description": "Cool hot, dry air at constant moist-air enthalpy with 80% adiabatic saturation effectiveness.", "request": {"initial": {"label": "Outdoor air", "dry_bulb": 38, "relative_humidity": 20}, "steps": [{"kind": "evaporative", "efficiency": 0.8, "label": "Supply air"}]}},
     "mixing": {"name": "Air mixing", "mode": "mixing", "description": "Mix 35 C outdoor air and 24 C return air at equal dry-air mass flow. Fraction is mass-based, not volumetric.", "request": {"stream_a": {"label": "Outdoor air", "dry_bulb": 35, "relative_humidity": 50}, "stream_b": {"label": "Return air", "dry_bulb": 24, "relative_humidity": 50}, "fraction_a": 0.5}},
     "humidification": {"name": "Isothermal humidification", "mode": "process", "description": "Add 0.003 kg of water per kg of dry air at a constant 22 C. External heat maintains temperature; this is not a steam-injection model.", "request": {"initial": {"label": "Entering air", "dry_bulb": 22, "relative_humidity": 25}, "steps": [{"kind": "humidification", "delta_humidity_ratio": 0.003, "label": "Humidified air"}]}},
+    "dry_wheel": {"name": "Dry sensible wheel", "mode": "process", "description": "Recover sensible heat between 35 C supply inlet and 24 C exhaust inlet at 75% sensible effectiveness and equal dry-air mass flow. No moisture transfer.", "request": {"initial": {"label": "Supply inlet", "dry_bulb": 35, "relative_humidity": 35}, "steps": [{"kind": "wheel", "wheel_type": "dry", "exhaust": {"label": "Exhaust inlet", "dry_bulb": 24, "relative_humidity": 45}, "sensible_effectiveness": 0.75, "exhaust_flow_ratio": 1, "label": "Wheel supply leaving"}]}},
+    "enthalpy_wheel": {"name": "Enthalpy recovery wheel", "mode": "process", "description": "Transfer heat and water vapor between 35 C, 50% RH supply inlet and 24 C, 45% RH exhaust inlet, with 75% sensible and 65% latent effectiveness and equal dry-air mass flow.", "request": {"initial": {"label": "Supply inlet", "dry_bulb": 35, "relative_humidity": 50}, "steps": [{"kind": "wheel", "wheel_type": "enthalpy", "exhaust": {"label": "Exhaust inlet", "dry_bulb": 24, "relative_humidity": 45}, "sensible_effectiveness": 0.75, "latent_effectiveness": 0.65, "exhaust_flow_ratio": 1, "label": "Wheel supply leaving"}]}},
 }
 
 
@@ -28,6 +30,8 @@ def get_preset(name: str, units: str = "SI"):
         for step in request.get("steps", []):
             if "target_dry_bulb" in step:
                 step["target_dry_bulb"] = step["target_dry_bulb"] * 9 / 5 + 32
+            if "exhaust" in step:
+                step["exhaust"]["dry_bulb"] = step["exhaust"]["dry_bulb"] * 9 / 5 + 32
     preset["id"] = name
     preset["note"] = "Illustrative defaults, not project design requirements. Replace conditions and flow with your actual design inputs."
     return preset

@@ -35,9 +35,9 @@
   }
   if(typeof module!=='undefined'&&module.exports){module.exports={independentPair,activeFields,availableFields,selectedFormula,requestPayload};return;}
   const education=window.PsychroEducation={definitions:{},equations:[],ready:null};
-  const number=value=>Number(value).toLocaleString('en-US',Math.abs(Number(value))>=0.1?{maximumFractionDigits:3}:{maximumSignificantDigits:6});
+  const number=value=>Number(value).toLocaleString('en-US',{maximumFractionDigits:2});
   const normalize=value=>String(value||'').replace(/\s+/g,' ').trim();
-  const inputText=value=>typeof value==='number'&&Number.isFinite(value)?String(Number(value.toPrecision(12))):String(value??'');
+  const inputText=value=>value!=null&&String(value).trim()!==''&&Number.isFinite(Number(value))?Number(value).toLocaleString('en-US',{maximumFractionDigits:2,useGrouping:false}):String(value??'');
   function buildExplorer(section,data) {
     const equations=data.equations;
     const entries=equations.flatMap(equation=>(equation.calculators||[]).map(calculator=>({equation,calculator})));
@@ -179,6 +179,10 @@
         saved.inputs[key]=value;saved.native_values[key]=value.trim()!==''&&Number.isFinite(Number(value))?toNative(field,value,saved.input_units[key]):null;
         invalidate(entry);schedule(entry,300);
       });
+      form.addEventListener('focusout',event=>{
+        const key=event.target.dataset.inputKey;if(!key)return;
+        event.target.value=inputText(saved.inputs[key]);
+      });
       form.addEventListener('change',event=>{
         if(event.target.matches('[data-solve-for]')){changeSolveFor(entry,event.target.value);return;}
         if(event.target.dataset.stateGroup){
@@ -281,20 +285,20 @@
     function renderCalculationResult(target,result) {
       const saved=calculatorValues.get(result.calculator_id),rows=displayedResults(result,saved);
       const output=target.querySelector('.equation-calculation-result');output.hidden=false;
-      output.innerHTML=`<div class="equation-result-heading"><h5>Results</h5><button type="button" class="equation-copy-result">Copy Results</button></div><div class="equation-result-values">${rows.map(item=>`<div><span>${escape(item.label)}</span><output data-output-value="${escape(item.key)}" aria-label="${escape(item.label)}: ${escape(number(item.value))} ${escape(item.unit)}" title="${escape(item.value)} ${escape(item.unit)}">${escape(number(item.value))}</output><select class="equation-result-unit" data-output-unit="${escape(item.key)}" aria-label="${escape(item.label)} result unit" title="${escape(item.unit_note||item.unit)}">${choices(item).map(unit=>`<option value="${escape(unit)}" ${unit===item.unit?'selected':''}>${escape(unit)}</option>`).join('')}</select></div>`).join('')}</div>${result.substitution?`<details class="equation-substitution"><summary>Calculation Steps</summary><code>${escape(result.substitution)}</code></details>`:''}`;
+      output.innerHTML=`<div class="equation-result-heading"><h5>Results</h5><button type="button" class="equation-copy-result">Copy Results</button></div><div class="equation-result-values">${rows.map(item=>`<div><span>${escape(item.label)}</span><output data-output-value="${escape(item.key)}" aria-label="${escape(item.label)}: ${escape(number(item.value))} ${escape(item.unit)}" title="${escape(number(item.value))} ${escape(item.unit)}">${escape(number(item.value))}</output><select class="equation-result-unit" data-output-unit="${escape(item.key)}" aria-label="${escape(item.label)} result unit" title="${escape(item.unit_note||item.unit)}">${choices(item).map(unit=>`<option value="${escape(unit)}" ${unit===item.unit?'selected':''}>${escape(unit)}</option>`).join('')}</select></div>`).join('')}</div>${result.substitution?`<details class="equation-substitution"><summary>Calculation Steps</summary><code>${escape(result.substitution)}</code></details>`:''}`;
       output.querySelectorAll('[data-output-unit]').forEach(select=>select.addEventListener('change',()=>{
         const key=select.dataset.outputUnit,row=result.results.find(item=>item.key===key);
         if(!row||!choices(row).includes(select.value))return;
         saved.output_units[key]=select.value;
         const displayed=displayedResults(result,saved).find(item=>item.key===key),value=output.querySelector(`[data-output-value="${CSS.escape(key)}"]`);
-        value.textContent=number(displayed.value);value.title=`${displayed.value} ${displayed.unit}`;
+        value.textContent=number(displayed.value);value.title=`${number(displayed.value)} ${displayed.unit}`;
         value.setAttribute('aria-label',`${displayed.label}: ${number(displayed.value)} ${displayed.unit}`);
         select.title=displayed.unit_note||displayed.unit;
         updateUnitPresetState(entryById.get(result.calculator_id));
       }));
       output.querySelector('.equation-copy-result').addEventListener('click',async event=>{
-        const inputLines=Object.entries(result.inputs||{}).map(([key,value])=>`${key}: ${value} ${result.effective_input_units?.[key]||result.input_units?.[key]||''}`.trim());
-        await copyText([result.title,result.formula,...inputLines,result.substitution,...displayedResults(result,saved).map(item=>`${item.label}: ${item.value} ${item.unit}`),...(result.assumptions||[])].filter(Boolean).join('\n'),event.currentTarget,'Copied');
+        const inputLines=Object.entries(result.inputs||{}).map(([key,value])=>`${key}: ${number(value)} ${result.effective_input_units?.[key]||result.input_units?.[key]||''}`.trim());
+        await copyText([result.title,result.formula,...inputLines,result.substitution,...displayedResults(result,saved).map(item=>`${item.label}: ${number(item.value)} ${item.unit}`),...(result.assumptions||[])].filter(Boolean).join('\n'),event.currentTarget,'Copied');
       });
       updateUnitPresetState(entryById.get(result.calculator_id));
     }

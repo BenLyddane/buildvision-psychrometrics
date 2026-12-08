@@ -2,7 +2,7 @@
 (() => {
   'use strict';
   const escape=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-  const number=value=>Number(value).toLocaleString('en-US',{maximumFractionDigits:3});
+  const number=value=>Number(value).toLocaleString('en-US',{maximumFractionDigits:2});
   let initialized=false;
   function setup(){
     if(initialized || !window.PsychroApp || !document.getElementById('workspace-drawer'))return;
@@ -10,7 +10,7 @@
     const api=window.PsychroApp,panel=document.querySelector('.chart-workspace');
     const drawer=document.getElementById('workspace-drawer'),mount=document.getElementById('workspace-context-actions');
     const explorerPanel=document.querySelector('.equations-panel');
-    let fromIndex=0,toIndex=1,lastFocus=null,opening=false,contextSignature=null,contextOptions=null;
+    let fromIndex=0,toIndex=1,lastFocus=null,opening=false,contextSignature=null,contextOptions=null,openRequest=0;
     const header=document.createElement('header');header.className='context-drawer-header';
     header.innerHTML='<div><h3 id="context-drawer-title">Calculators</h3><p id="context-drawer-note" role="status"></p></div><div class="context-drawer-tools"><button type="button" data-context-library>Browse</button><button type="button" data-context-reference aria-pressed="false">Reference</button><button type="button" data-context-close aria-label="Close calculators">Close</button></div>';
     const content=document.createElement('div');content.className='context-drawer-content';
@@ -19,7 +19,9 @@
     drawer.setAttribute('role','region');drawer.setAttribute('aria-labelledby','context-drawer-title');
     const bar=document.createElement('div');bar.className='context-action-bar';
     bar.innerHTML='<div class="context-state-pair"><label>From<select id="context-state-from" aria-label="Calculator entering air state"></select></label><label>To<select id="context-state-to" aria-label="Calculator leaving air state"></select></label></div><div class="context-action-buttons"><button type="button" data-context-action="load">Heat Load</button><button type="button" data-context-action="mix">Mix Air</button><button type="button" data-context-action="compare">Compare</button><button type="button" data-context-action="library">Calculators</button></div><span class="context-action-note" role="status"></span>';
-    mount?.append(bar);
+    const toolsMenu=document.createElement('details');toolsMenu.className='context-tools-menu';
+    const toolsSummary=document.createElement('summary');toolsSummary.textContent='State Tools';
+    toolsMenu.append(toolsSummary,bar);mount?.append(toolsMenu);
     const fromSelect=bar.querySelector('#context-state-from'),toSelect=bar.querySelector('#context-state-to');
     const note=header.querySelector('#context-drawer-note'),title=header.querySelector('#context-drawer-title');
     const explorer=()=>window.PsychroEducation?.calculators;
@@ -54,18 +56,22 @@
       drawer.hidden=false;panel.classList.add('has-calculator-drawer');
       document.dispatchEvent(new CustomEvent('psychro:drawer',{detail:{open:true}}));
     }
-    function close(){
+    function close({restoreFocus=true}={}){
+      openRequest++;
       drawer.hidden=true;panel.classList.remove('has-calculator-drawer');
-      lastFocus?.isConnected&&lastFocus.focus?.({preventScroll:true});
       document.dispatchEvent(new CustomEvent('psychro:drawer',{detail:{open:false}}));
+      if(restoreFocus&&lastFocus?.isConnected){
+        const target=lastFocus.closest?.('details:not([open])')?.querySelector('summary')||lastFocus;
+        target.focus?.({preventScroll:true});
+      }
     }
-    function showLibrary(){
+    function showLibrary({focus=true}={}){
       comparison.hidden=true;if(explorerPanel)explorerPanel.hidden=false;
       drawer.classList.remove('context-calculator-focused','show-calculator-reference');
       header.querySelector('[data-context-reference]').setAttribute('aria-pressed','false');
-      title.textContent='Calculators';note.textContent='Choose a calculator or search by what you need to solve.';
+      title.textContent=api.getActiveTab()==='equations'?'Equations':'Calculators';note.textContent='Choose a calculator or search by what you need to solve.';
       contextSignature=null;contextOptions=null;refresh.hidden=true;reveal();
-      explorer()?.focusSearch();
+      if(focus)explorer()?.focusSearch();
     }
     // Supply values with their actual display units. The equation catalog owns
     // all subsequent conversion, including absolute vs differential temperature.
@@ -82,7 +88,19 @@
       const volume=mass!=null?mass*first.specific_volume:null;
       const pairs={dry_bulb:[first.dry_bulb,temperatureUnit],temperature_c:[first.dry_bulb,temperatureUnit],wet_bulb:[first.wet_bulb,temperatureUnit],relative_humidity:[first.relative_humidity,'%'],humidity_ratio:[first.humidity_ratio,ip?'lb/lb dry air':'kg/kg dry air'],enthalpy:[first.enthalpy,enthalpyUnit],pressure:[result.pressure,pressureUnit],pressure_kpa:[result.pressure,pressureUnit],entering_temperature:[first.dry_bulb,temperatureUnit],entering_rh:[first.relative_humidity,'%'],entering_humidity_ratio:[first.humidity_ratio,ip?'lb/lb dry air':'kg/kg dry air']};
       if(pair)Object.assign(pairs,{leaving_temperature:[pair.dry_bulb,temperatureUnit],leaving_rh:[pair.relative_humidity,'%'],leaving_humidity_ratio:[pair.humidity_ratio,ip?'lb/lb dry air':'kg/kg dry air'],delta_temperature:[pair.dry_bulb-first.dry_bulb,temperatureUnit],delta_enthalpy:[pair.enthalpy-first.enthalpy,enthalpyUnit],delta_grains:[(pair.humidity_ratio-first.humidity_ratio)*7000,'grains/lb dry air']});
-      if(mass!=null){pairs.dry_air_mass_flow=[mass,massUnit];pairs.mass_flow=[mass,massUnit];pairs.volume_flow=[volume,ip?'CFM':'m³/s'];pairs.cfm=[volume,ip?'CFM':'m³/s'];}
+      if(mass!=null){pairs.dry_air_mass_flow=[mass,massUnit];pairs.mass_flow=[mass,massUnit];pairs.volume_flow=[volume,ip?'CFM':'m³/s'];pairs.cfm=[volume,ip?'CFM':'m³/s'];pairs.supply_airflow=[volume,ip?'CFM':'m³/s'];}
+      if (['dry-wheel','enthalpy-wheel'].includes(id)) {
+        const prior = result.segments?.find(segment => segment.from === fromIndex && segment.wheel)?.wheel;
+        if (prior) {
+          pairs.leaving_temperature=[prior.exhaust_inlet.dry_bulb,temperatureUnit];pairs.leaving_rh=[prior.exhaust_inlet.relative_humidity,'%'];
+          if (prior.exhaust_dry_air_mass_flow != null) pairs.exhaust_airflow=[prior.exhaust_dry_air_mass_flow*prior.exhaust_inlet.specific_volume,ip?'CFM':'m³/s'];
+          pairs.sensible_effectiveness=[prior.sensible_effectiveness,'fraction'];pairs.latent_effectiveness=[prior.latent_effectiveness,'fraction'];
+        } else if (pair && mass != null) {
+          let exhaustMass = result.dry_air_mass_flow;
+          if (result.kind==='mixing' && toIndex<2 && result.mixing) exhaustMass*=toIndex===0?result.mixing.fraction_a:result.mixing.fraction_b;
+          pairs.exhaust_airflow=[exhaustMass*pair.specific_volume,ip?'CFM':'m³/s'];
+        }
+      }
       const snapshot=api.getSnapshot();
       if(snapshot.atmosphereMode==='elevation'&&String(snapshot.atmosphereValue).trim()!==''){pairs.elevation=[Number(snapshot.atmosphereValue),ip?'ft':'m'];pairs.elevation_m=pairs.elevation;}
       if(result.kind==='mixing'&&fromIndex===0&&toIndex===1&&result.mixing?.fraction_a!=null)pairs.fraction_a=[result.mixing.fraction_a,'fraction'];
@@ -91,6 +109,10 @@
         const source=pairs[field.key],allowed=field.units?.length?field.units:[field.unit];
         if(source&&Number.isFinite(Number(source[0]))){
           let unit=source[1];if(unit==='CFM'&&!allowed.includes(unit)&&allowed.includes('ft³/min'))unit='ft³/min';
+          const humidityUnit=ip?'grains/lb dry air':'g/kg dry air';
+          if(['kg/kg dry air','lb/lb dry air'].includes(unit)&&allowed.includes(humidityUnit)){
+            inputs[field.key]=Number(source[0])*(ip?7000:1000);input_units[field.key]=humidityUnit;continue;
+          }
           if(allowed.includes(unit)){inputs[field.key]=Number(source[0]);input_units[field.key]=unit;continue;}
         }
         inputs[field.key]='';
@@ -100,19 +122,23 @@
       return{inputs,input_units,system:result.units.system,context:`Using ${first.label}${usesPair&&pair?` → ${pair.label}`:''}. ${Object.values(inputs).some(value=>value==='')?'Enter the remaining values.':'Values copied from the current calculation.'}`};
     }
     async function open(id,options={}){
+      const request=++openRequest;
+      if(!id)showLibrary(options);
       await window.PsychroEducation?.ready;
+      if(request!==openRequest)return;
       if(!explorer())throw new Error('Calculators are unavailable. Try reloading the workspace.');
-      if(!id){showLibrary();return;}
+      if(!id){if(options.focus!==false)explorer().focusSearch();return;}
+      const standalone=api.getActiveTab()==='equations';
       let prepared=options;
-      if(!Object.prototype.hasOwnProperty.call(options,'inputs'))prepared={...currentInputs(id),...options};
-      contextOptions={id};contextSignature=resultSignature();refresh.hidden=true;
+      if(!standalone&&!Object.prototype.hasOwnProperty.call(options,'inputs'))prepared={...currentInputs(id),...options};
+      contextOptions=standalone?null:{id};contextSignature=standalone?null:resultSignature();refresh.hidden=true;
       opening=true;
       try{explorer().open(id,{...prepared,system:prepared.system||api.getSnapshot().units});}
       finally{opening=false;}
       comparison.hidden=true;if(explorerPanel)explorerPanel.hidden=false;
-      drawer.classList.add('context-calculator-focused');drawer.classList.remove('show-calculator-reference');
+      drawer.classList.toggle('context-calculator-focused',!standalone);drawer.classList.remove('show-calculator-reference');
       header.querySelector('[data-context-reference]').setAttribute('aria-pressed','false');
-      title.textContent='Calculator';note.textContent=String(prepared.context||'Inputs copied into this calculator. Changes here do not modify the chart.');
+      title.textContent=standalone?'Equations':'Calculator';note.textContent=standalone?'Choose a calculator or search by what you need to solve.':String(prepared.context||'Inputs copied into this calculator. Changes here do not modify the chart.');
       reveal();content.scrollTop=0;
       const firstInput=content.querySelector('[data-input-key]');firstInput?.focus({preventScroll:true});
     }
@@ -128,6 +154,7 @@
     toSelect.addEventListener('change',()=>{toIndex=Number(toSelect.value);updateAvailability();});
     bar.addEventListener('click',async event=>{
       const action=event.target.closest('[data-context-action]')?.dataset.contextAction;if(!action)return;
+      toolsMenu.open=false;
       try{
         if(action==='library')await open();
         else if(action==='load')await open('actual-cfm-heat-loads');
@@ -139,11 +166,11 @@
       }catch(error){api.notify(error.message);}
     });
     refresh.addEventListener('click',()=>{if(contextOptions?.compare)compare();else if(contextOptions?.id)open(contextOptions.id).catch(error=>api.notify(error.message));});
-    header.querySelector('[data-context-close]').addEventListener('click',close);
-    header.querySelector('[data-context-library]').addEventListener('click',showLibrary);
+    header.querySelector('[data-context-close]').addEventListener('click',()=>close());
+    header.querySelector('[data-context-library]').addEventListener('click',()=>showLibrary());
     header.querySelector('[data-context-reference]').addEventListener('click',event=>{const active=drawer.classList.toggle('show-calculator-reference');event.currentTarget.setAttribute('aria-pressed',String(active));if(active)content.querySelector('.equation-reference-detail')?.scrollIntoView({block:'nearest'});});
     // Let Escape close the local tool first, before the outer fullscreen handler.
-    window.addEventListener('keydown',event=>{if(event.key==='Escape'&&!drawer.hidden&&drawer.contains(event.target)){event.preventDefault();event.stopImmediatePropagation();close();}},true);
+    window.addEventListener('keydown',event=>{if(event.key==='Escape'&&api.getActiveTab()!=='equations'&&!drawer.hidden&&drawer.contains(event.target)){event.preventDefault();event.stopImmediatePropagation();close();}},true);
     panel.addEventListener('click',event=>{
       const link=event.target.closest?.('a[href]');
       if(!link || event.button!==0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || link.target==='_blank')return;
@@ -167,7 +194,10 @@
     document.addEventListener('psychro:selection',event=>{if(Number.isInteger(event.detail?.index)){const index=event.detail.index;fromIndex=index>0?index-1:0;toIndex=index>0?index:1;rebuildStates();}});
     document.addEventListener('psychro:calculator-explorer-ready',()=>{updateAvailability();document.dispatchEvent(new CustomEvent('psychro:calculators-ready'));});
     document.addEventListener('psychro:open-calculator',event=>open(event.detail?.id,event.detail?.options||{}).catch(error=>api.notify(error.message)));
-    window.PsychroCalculators={open,openLibrary:()=>open(),close,getEntries:entries,getSelectedId:()=>explorer()?.getSelectedId()||null,compare};
+    document.addEventListener('psychro:tab-change',()=>{toolsMenu.open=false;});
+    document.addEventListener('pointerdown',event=>{if(!toolsMenu.contains(event.target))toolsMenu.open=false;});
+    toolsMenu.addEventListener('keydown',event=>{if(event.key==='Escape'){toolsMenu.open=false;toolsSummary.focus();}});
+    window.PsychroCalculators={open,openLibrary:options=>open(null,options),close,getEntries:entries,getSelectedId:()=>explorer()?.getSelectedId()||null,compare};
     rebuildStates();if(explorer())document.dispatchEvent(new CustomEvent('psychro:calculators-ready'));
   }
   document.addEventListener('psychro:ready',setup);document.addEventListener('psychro:layout',setup);if(window.PsychroApp)setup();

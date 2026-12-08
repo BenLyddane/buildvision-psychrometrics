@@ -39,7 +39,23 @@
     addStep.type = 'button';
     addStep.className = 'chart-control-button state-chain-add-step';
     addStep.textContent = 'Add Step';
-    actions.append(duplicate, addStep);
+    const options = document.createElement('details');
+    options.id = 'workspace-state-options';
+    options.className = 'state-options-menu';
+    const optionsToggle = document.createElement('summary');
+    optionsToggle.className = 'chart-control-button';
+    const optionsContent = document.createElement('div');
+    optionsContent.id = 'workspace-state-options-content';
+    optionsContent.className = 'state-options-content';
+    optionsContent.setAttribute('aria-label', 'More air state actions');
+    duplicate.textContent = 'Duplicate state';
+    optionsContent.append(duplicate);
+    const addState = document.getElementById('add-state');
+    if (addState) optionsContent.append(addState);
+    const quickActions = document.querySelector('.process-quick-actions');
+    if (quickActions) optionsContent.append(quickActions);
+    options.append(optionsToggle, optionsContent);
+    actions.append(addStep, options);
     const mixedNote = document.createElement('p');
     mixedNote.className = 'state-chain-mixing-note';
     mixedNote.textContent = 'Select a stream to edit its conditions, or Mixed Air to inspect the result.';
@@ -85,6 +101,10 @@
       const result = fresh ? api.getResult() : null;
       chain.classList.toggle('state-chain-single', snapshot.states.length === 1);
       chain.classList.toggle('state-chain-mixing', mixing);
+      chain.classList.toggle('state-chain-point', snapshot.mode === 'point');
+      if (snapshot.mode === 'point') {
+        if (inputs.nextElementSibling !== chain) inputs.after(chain);
+      } else if (chain.nextElementSibling !== tools) tools.before(chain);
       heading.hidden = list.hidden = snapshot.states.length === 1;
       count.textContent = `${snapshot.states.length} / 12`;
       count.hidden = mixing;
@@ -120,7 +140,11 @@
         card.hidden = index !== selected;
         card.classList.toggle('state-card-active', index === selected);
       });
-      actions.hidden = mixing;
+      actions.hidden = false;
+      duplicate.hidden = mixing;
+      addStep.hidden = mixing || snapshot.mode !== 'process';
+      optionsToggle.textContent = snapshot.mode === 'point' ? 'Air state options' : 'More';
+      optionsToggle.setAttribute('aria-label', snapshot.mode === 'point' ? 'Air state options' : 'More air state actions');
       mixedNote.hidden = !mixing;
       duplicate.disabled = snapshot.states.length >= 12;
       duplicate.setAttribute('aria-label', `Duplicate ${snapshot.states[selected]?.label || 'selected state'}`);
@@ -145,7 +169,21 @@
         : (index + (['ArrowDown', 'ArrowRight'].includes(event.key) ? 1 : -1) + total) % total;
       select(next, {focusTab: true});
     });
-    duplicate.addEventListener('click', () => api.duplicateState(api.getSelectedIndex()));
+    duplicate.addEventListener('click', () => {
+      options.open = false;
+      api.duplicateState(api.getSelectedIndex());
+      optionsToggle.focus({preventScroll: true});
+    });
+    addState?.addEventListener('click', () => { options.open = false; optionsToggle.focus({preventScroll: true}); });
+    options.addEventListener('keydown', event => {
+      if (event.key !== 'Escape' || !options.open) return;
+      event.preventDefault();event.stopPropagation();options.open = false;optionsToggle.focus({preventScroll: true});
+    });
+    options.addEventListener('toggle', () => {
+      if (options.open) optionsContent.scrollIntoView({block: 'nearest', behavior: 'instant'});
+    });
+    document.addEventListener('click', event => { if (options.open && !options.contains(event.target)) options.open = false; });
+    api.on('tab-change', () => { options.open = false; });
     addStep.addEventListener('click', () => {
       if (!api.isFresh()) return;
       if (window.PsychroProcessActions?.open) window.PsychroProcessActions.open();

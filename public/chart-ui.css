@@ -35,8 +35,15 @@
 .chart-workspace .chart-interactive{min-height:0;display:flex;flex-direction:column}
 .chart-workspace .chart-stage{min-height:0;padding:8px;aspect-ratio:var(--chart-aspect,1440/1000);max-height:620px;overflow:hidden;background:#fff}
 .chart-workspace .chart-stage svg{width:100%;height:100%;max-height:none;display:block;touch-action:pan-y pinch-zoom}
-.chart-workspace .chart-stage [data-parameter]{cursor:inherit}
-.chart-workspace .chart-reading-mode .chart-stage [data-parameter]{cursor:help}
+.chart-workspace .chart-stage [data-parameter]{cursor:help}
+.chart-stage text[data-parameter],.chart-stage [data-family-key]{pointer-events:bounding-box}
+.chart-stage path.is-chart-highlighted{stroke:#4a3aff;stroke-width:2.4px;vector-effect:non-scaling-stroke}
+.chart-stage text.is-chart-highlighted,.chart-stage g.is-chart-highlighted text{fill:#3f31de;font-weight:700}
+.chart-stage g.is-chart-highlighted>path{stroke:#4a3aff}
+.chart-family-hover .chart-stage path.is-chart-highlighted{stroke-width:1.2px}
+.chart-family-hover .chart-stage path[data-axis].is-chart-highlighted{stroke-width:2.4px}
+.chart-stage .chart-reference-guide{pointer-events:none}
+.chart-stage [data-parameter]:focus-visible{outline:2px solid #4a3aff;outline-offset:4px}
 .chart-workspace .chart-stage [data-state-index]{cursor:pointer}
 .chart-workspace .chart-tooltip{max-width:min(290px,calc(100% - 16px));max-height:calc(100% - 8px);overflow:hidden;font-size:12px}
 .chart-workspace .tooltip-row,.chart-workspace .tooltip-row span:last-child{font-size:11px}

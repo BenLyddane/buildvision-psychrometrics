@@ -1,7 +1,130 @@
 /* Shared interactive presentation for server-calculated chart results. */
 (() => {
+  // Chart paths are polylines from the server. Use their actual segments, not
+  // overlapping SVG hit strokes, to resolve the closest visible reference.
+  function parsePolyline(path) {
+    const tokens = String(path || '').match(/[MLHVZmlhvz]|[-+]?(?:\d*\.\d+|\d+\.?\d*)(?:e[-+]?\d+)?/gi) || [];
+    const points = [];
+    let command = '', x = 0, y = 0, start = null, i = 0;
+    while (i < tokens.length) {
+      if (/^[a-z]$/i.test(tokens[i])) command = tokens[i++];
+      const relative = command === command.toLowerCase(), kind = command.toUpperCase();
+      if (kind === 'Z') { if (start) points.push([...start]); command = ''; continue; }
+      const count = kind === 'H' || kind === 'V' ? 1 : kind === 'M' || kind === 'L' ? 2 : 0;
+      if (!count || i + count > tokens.length || tokens.slice(i, i + count).some(value => !Number.isFinite(Number(value)))) break;
+      const a = Number(tokens[i++]), b = count === 2 ? Number(tokens[i++]) : 0;
+      if (kind === 'H') x = relative ? x + a : a;
+      else if (kind === 'V') y = relative ? y + a : a;
+      else { x = relative ? x + a : a; y = relative ? y + b : b; }
+      if (kind === 'M') {
+        if (points.length) points.push(null); // Never bridge separate subpaths.
+        start = [x, y]; command = relative ? 'l' : 'L';
+      }
+      points.push([x, y]);
+    }
+    return points;
+  }
+  // Clip the actual SVG polyline before measuring hover distance. The optional
+  // envelope is the monotonic-x saturation edge, without its closing bottom edge.
+  function clipPolyline(points, {left, top, width, height}, envelopePoints = null) {
+    const right = left + width, bottom = top + height, epsilon = 1e-9;
+    const output = [];
+    let connected = false;
+    const equal = (a, b) => Math.abs(a[0] - b[0]) <= epsilon && Math.abs(a[1] - b[1]) <= epsilon;
+    const append = (a, b) => {
+      if (connected && output.length && equal(output[output.length - 1], a)) output.push(b);
+      else {
+        if (output.length) output.push(null);
+        output.push(a, b);
+      }
+      connected = true;
+    };
+    const envelope = envelopePoints?.length >= 2 ? envelopePoints : null;
+    const edgeAt = x => {
+      let low = 0, high = envelope.length - 1;
+      while (low + 1 < high) {
+        const middle = (low + high) >> 1;
+        if (envelope[middle][0] <= x) low = middle;
+        else high = middle;
+      }
+      return Math.min(low, envelope.length - 2);
+    };
+    for (let i = 1; i < points.length; i++) {
+      const a = points[i - 1], b = points[i];
+      if (!a || !b) { connected = false; continue; }
+      const dx = b[0] - a[0], dy = b[1] - a[1];
+      const at = t => [a[0] + dx * t, a[1] + dy * t];
+      let enter = 0, leave = 1;
+      // Liang-Barsky rectangle clipping retains the precise boundary endpoint.
+      for (const [p, q] of [[-dx, a[0] - left], [dx, right - a[0]], [-dy, a[1] - top], [dy, bottom - a[1]]]) {
+        if (p === 0) {
+          if (q < 0) { enter = 1; leave = 0; break; }
+        } else if (p < 0) enter = Math.max(enter, q / p);
+        else leave = Math.min(leave, q / p);
+      }
+      if (enter > leave) { connected = false; continue; }
+      if (!envelope) { append(at(enter), at(leave)); continue; }
+      const intervals = [];
+      // On each saturation edge the signed vertical separation is linear.
+      // Split at its zero to keep only the portion inside the air envelope.
+      const keepAbove = (from, to, edge) => {
+        const [ex, ey] = envelope[edge], [fx, fy] = envelope[edge + 1];
+        if (fx <= ex || from > to) return;
+        const slope = (fy - ey) / (fx - ex);
+        const separation = t => a[1] + dy * t - ey - slope * (a[0] + dx * t - ex);
+        const start = separation(from), end = separation(to);
+        if (start < -epsilon && end < -epsilon) return;
+        if (start < 0 && end >= 0) from += (to - from) * -start / (end - start);
+        else if (start >= 0 && end < 0) to = from + (to - from) * start / (start - end);
+        intervals.push([from, to]);
+      };
+      if (dx === 0) {
+        if (a[0] >= envelope[0][0] && a[0] <= envelope[envelope.length - 1][0]) keepAbove(enter, leave, edgeAt(a[0]));
+      } else {
+        const minX = Math.max(envelope[0][0], Math.min(at(enter)[0], at(leave)[0]));
+        const maxX = Math.min(envelope[envelope.length - 1][0], Math.max(at(enter)[0], at(leave)[0]));
+        if (minX <= maxX) {
+          for (let edge = edgeAt(minX); edge < envelope.length - 1 && envelope[edge][0] <= maxX; edge++) {
+            const first = (envelope[edge][0] - a[0]) / dx;
+            const second = (envelope[edge + 1][0] - a[0]) / dx;
+            keepAbove(Math.max(enter, Math.min(first, second)), Math.min(leave, Math.max(first, second)), edge);
+          }
+        }
+        intervals.sort((one, two) => one[0] - two[0]);
+      }
+      if (!intervals.length) connected = false;
+      for (const [from, to] of intervals) append(at(from), at(to));
+    }
+    return output;
+  }
+  function nearestOnPolyline(points, point, maxDistance = Infinity) {
+    let nearest = null, best = maxDistance * maxDistance;
+    for (let i = 1; i < points.length; i++) {
+      if (!points[i - 1] || !points[i]) continue;
+      const [ax, ay] = points[i - 1], [bx, by] = points[i];
+      const dx = bx - ax, dy = by - ay, length = dx * dx + dy * dy;
+      const along = length ? Math.max(0, Math.min(1, ((point.x - ax) * dx + (point.y - ay) * dy) / length)) : 0;
+      const x = ax + along * dx, y = ay + along * dy;
+      const distance = (point.x - x) ** 2 + (point.y - y) ** 2;
+      if (distance <= best) { best = distance; nearest = {x, y, distance: Math.sqrt(distance)}; }
+    }
+    return nearest;
+  }
+  function nearestCurve(curves, point, tolerance, previous = null, isVisiblePoint = () => true) {
+    let nearest = null;
+    for (const curve of curves) {
+      if (curve.visible === false) continue;
+      const projected = nearestOnPolyline(curve.points, point, tolerance);
+      if (!projected || !isVisiblePoint(projected, curve)) continue;
+      if (!nearest || projected.distance < nearest.point.distance - 1e-7 ||
+          (Math.abs(projected.distance - nearest.point.distance) <= 1e-7 && curve === previous)) nearest = {curve, point: projected};
+    }
+    return nearest;
+  }
+  if (typeof module !== 'undefined' && module.exports) module.exports = {parsePolyline, clipPolyline, nearestOnPolyline, nearestCurve};
+  if (typeof window === 'undefined') return;
   const escape = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-  const number = (value, decimals = 2) => Number(value).toLocaleString('en-US', {maximumFractionDigits: decimals});
+  const number = (value, decimals = 2) => Number(value).toLocaleString('en-US', {maximumFractionDigits: Math.min(decimals, 2)});
   let chartInstance = 0;
   window.initChart = function initChart(container, result, previousView = null) {
     if (!container || !result) throw new Error('A container and calculation result are required.');
@@ -17,10 +140,12 @@
     tooltip.className = 'chart-tooltip';
     tooltip.hidden = true;
     tooltip.setAttribute('role', 'tooltip');
+    tooltip.id = `chart-tooltip-${++chartInstance}`;
     root.append(stage2d, stage3d, tooltip);
     container.append(root);
     let three = null, threePromise = null, view = '2d', destroyed = false;
     let selected = -1;
+    let activeReference = null, highlighted = [];
     const svg = stage2d.querySelector('svg');
     const plot = svg?.querySelector('#chart-plot');
     if (plot) {
@@ -29,22 +154,23 @@
       if(geometry.every(Number.isFinite) && geometry[2]>0 && geometry[3]>0) {
         // The workspace already supplies the title and state readout. Frame the
         // plot, reference key and axes, leaving report-only furniture in exports.
-        svg.setAttribute('viewBox',`${geometry[0]-70} ${geometry[1]-52} ${geometry[2]+240} ${geometry[3]+122}`);
+        svg.setAttribute('viewBox',`${geometry[0]-70} ${geometry[1]-52} ${geometry[2]+260} ${geometry[3]+122}`);
         // Clip report furniture as well as framing it. SVG letterboxing can
         // otherwise reveal content outside the viewBox on tall mobile screens.
         const clip=document.createElementNS('http://www.w3.org/2000/svg','clipPath');
         clip.id=`workspace-chart-crop-${++chartInstance}`;
         const rect=document.createElementNS('http://www.w3.org/2000/svg','rect');
-        ['x','y','width','height'].forEach((key,index)=>rect.setAttribute(key,[geometry[0]-70,geometry[1]-52,geometry[2]+240,geometry[3]+122][index]));
+        ['x','y','width','height'].forEach((key,index)=>rect.setAttribute(key,[geometry[0]-70,geometry[1]-52,geometry[2]+260,geometry[3]+122][index]));
         clip.append(rect);svg.querySelector('defs')?.append(clip);
         svg.querySelector(':scope > g')?.setAttribute('clip-path',`url(#${clip.id})`);
       }
     }
     svg?.setAttribute('role','group');
+    svg?.setAttribute('preserveAspectRatio','xMidYMid meet');
     const originalViewBox = svg?.getAttribute('viewBox');
     const baseBox = originalViewBox?.split(/\s+/).map(Number);
     if(baseBox) stage2d.style.setProperty('--chart-aspect',`${baseBox[2]} / ${baseBox[3]}`);
-    let zoomLevel = 1, panStart = null, dragged = false, lastPointerType = 'mouse';
+    let zoomLevel = 1, panStart = null, dragged = false, lastPointerType = 'mouse', pointerDownTarget = null;
     const viewControls = document.createElement('div');
     viewControls.className = 'chart-view-controls';
     viewControls.setAttribute('aria-label', '2D chart controls');
@@ -83,19 +209,20 @@
       zoomTools.querySelector('span').textContent = `${Math.round(100*next)}%`;
       zoomTools.querySelectorAll('button')[0].disabled = next <= 1;
       zoomTools.querySelectorAll('button')[1].disabled = next >= 4;
-      zoomHint.textContent = next > 1 ? 'Drag to pan. Use Fit View to see the whole chart.' : 'Select a state to see its properties. Zoom in for a closer look.';
+      zoomHint.textContent = next > 1 ? 'Drag to pan. Hover axes and lines to explore.' : 'Hover axes and lines to explore. Select a state to see its properties.';
       svg.style.cursor = next>1 ? 'grab' : '';
       svg.style.touchAction = next>1 ? 'none' : '';
-      tooltip.hidden = true;
+      hide();
     }
     zoomTools.querySelectorAll('button')[0].addEventListener('click',()=>zoom(1/1.25));
     zoomTools.querySelectorAll('button')[1].addEventListener('click',()=>zoom(1.25));
     svg?.addEventListener('pointerdown',event=>{
       if (event.isPrimary === false || panStart) return;
       lastPointerType = event.pointerType;
+      pointerDownTarget = event.target;
       dragged = false;
       if (event.pointerType === 'touch') hide();
-      if (zoomLevel<=1 || (event.pointerType !== 'touch' && event.target.closest('[data-state-index]'))) return;
+      if (zoomLevel<=1 || (event.pointerType !== 'touch' && event.target.closest('[data-state-index], text[data-parameter], [data-family-key]'))) return;
       if (event.button !== 0) return;
       panStart={pointerId:event.pointerId,x:event.clientX,y:event.clientY,box:svg.getAttribute('viewBox').split(/\s+/).map(Number)};
       svg.setPointerCapture(event.pointerId);svg.style.cursor='grabbing';
@@ -172,10 +299,10 @@
         format('Wet bulb', `${number(state.wet_bulb)} ${units.temperature || '°C'}`) +
         format('Dew point', `${number(state.dew_point)} ${units.temperature || '°C'}`) +
         format('Relative humidity', `${number(state.relative_humidity, 1)}%`) +
-        format('Humidity ratio', `${number(state.humidity_ratio, 6)} ${units.system === 'IP' ? 'lb/lb' : 'kg/kg'}`) +
+        format('Humidity ratio', `${number(state.humidity_ratio * (units.system === 'IP' ? 7000 : 1000), 2)} ${units.system === 'IP' ? 'grains/lb' : 'g/kg'} dry air`) +
         format('Enthalpy', `${number(state.enthalpy)} ${units.system === 'IP' ? 'Btu/lb' : 'kJ/kg'}`) +
-        format('Specific volume', `${number(state.specific_volume, 4)} ${units.system === 'IP' ? 'ft³/lb' : 'm³/kg'}`) +
-        format('Moist-air density', `${number(state.density, 4)} ${units.system === 'IP' ? 'lb/ft³' : 'kg/m³'}`) +
+        format('Specific volume', `${number(state.specific_volume)} ${units.system === 'IP' ? 'ft³/lb' : 'm³/kg'}`) +
+        format('Moist-air density', `${number(state.density)} ${units.system === 'IP' ? 'lb/ft³' : 'kg/m³'}`) +
         '<p class="tooltip-reading">Properties are calculated at the chart pressure. Open “Read the Chart” below for every parameter and equation.</p>';
     }
     function positionTip(event, target) {
@@ -190,11 +317,19 @@
       tooltip.style.top = `${Math.max(4, Math.min(top,bounds.height-tooltip.offsetHeight-4))}px`;
     }
     function show(index, event, target) {
+      clearHighlight();
       tooltip.innerHTML = tooltipContent(index);
       tooltip.hidden = false;
       positionTip(event, target);
     }
-    function hide() { tooltip.hidden = true; }
+    function clearHighlight() {
+      highlighted.forEach(node => { node.classList.remove('is-chart-highlighted'); node.removeAttribute('aria-describedby'); });
+      highlighted = [];
+      activeReference = null;
+      root.classList.remove('chart-family-hover');
+      stage2d.querySelectorAll('.chart-reference-guide').forEach(node => node.remove());
+    }
+    function hide() { tooltip.hidden = true; clearHighlight(); }
     function selectState(index, dispatch = false) {
       if (!Number.isInteger(index) || index < -1 || index >= result.states.length) return;
       selected = index;
@@ -236,12 +371,12 @@
     }, true);
     stage2d.querySelectorAll('[data-state-index]').forEach(node => {
       const index = Number(node.dataset.stateIndex);
-      node.addEventListener('pointerenter', event => { if (event.pointerType !== 'touch') show(index, event, node); });
+      node.addEventListener('pointerenter', event => { if (event.pointerType !== 'touch' && !panStart) show(index, event, node); });
       node.addEventListener('pointermove', event => { if (event.pointerType !== 'touch') positionTip(event, node); });
       node.addEventListener('pointerleave', hide);
       node.addEventListener('focus', () => { if (node.matches(':focus-visible')) show(index, null, node); });
       node.addEventListener('blur', hide);
-      node.addEventListener('click', event => { selectState(index, true); show(index, event, node); });
+      node.addEventListener('click', event => { if (!dragged) { selectState(index, true); if (event.pointerType !== 'touch') show(index, event, node); } });
       node.addEventListener('keydown', event => {
         if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); selectState(index, true); show(index, null, node); }
         if (event.key === 'Escape') { hide(); node.blur(); }
@@ -249,10 +384,10 @@
     });
     const help = document.createElement('details');
     help.className = 'chart-help';
-    help.innerHTML = '<summary>Read the Chart</summary><p>While this guide is open, tap or hover a line or axis for context. Select a parameter for its meaning, units, and equation. Use the zoom controls for a closer look, then drag to pan. On a keyboard, use + / - to zoom, arrow keys to pan, and 0 to fit the focused chart.</p><div class="chart-help-buttons"></div><div class="chart-help-panel" hidden aria-live="polite"></div>';
+    help.innerHTML = '<summary>Read the Chart</summary><p>Hover an axis, tick, or line to highlight its reference and read its value. Tap a reference for the same details. Select a parameter below for its meaning and equation. Use + / - to zoom, arrow keys to pan, and 0 to fit the focused chart.</p><div class="chart-help-buttons"></div><div class="chart-help-panel" hidden aria-live="polite"></div>';
     root.append(help);
     help.addEventListener('toggle',()=>{root.classList.toggle('chart-reading-mode',help.open);hide();});
-    zoomHint.textContent='Select a state to see its properties. Zoom in for a closer look.';
+    zoomHint.textContent='Hover axes and lines to explore. Select a state to see its properties.';
     zoomHint.classList.add('chart-interaction-hint');
     root.append(zoomHint);
     const helpKeys = ['dry_bulb','humidity_ratio','relative_humidity','saturation','wet_bulb','dew_point','enthalpy','specific_volume','density','pressure','mass_flow','total_load','sensible_load','latent_load','water_rate','process'];
@@ -298,36 +433,110 @@
         if (key) { const item = getDefinition(labels[key]); label.title = `${item.explanation} ${item.reading}`; }
       });
     }
-    // These fallbacks also teach older saved chart SVGs without changing data.
-    for (const [layer,key] of [['rh','relative_humidity'],['enthalpy','enthalpy'],['wetbulb','wet_bulb'],['volume','specific_volume'],['density','density'],['dewpoint','dew_point'],['process','process']]) {
-      const paths = stage2d.querySelectorAll(`[data-layer="${layer}"] path`);
-      paths.forEach((node,index) => {
-        if (!node.dataset.parameter) node.dataset.parameter = layer === 'rh' && index === paths.length - 1 ? 'saturation' : key;
+    const referenceTitles = {dry_bulb:'Dry-bulb temperature',humidity_ratio:'Humidity ratio',relative_humidity:'Relative humidity',saturation:'Saturation boundary',enthalpy:'Enthalpy',wet_bulb:'Wet-bulb temperature',specific_volume:'Specific volume',density:'Moist-air density',dew_point:'Dew-point temperature',process:'Process path'};
+    const referenceReadings = {
+      dry_bulb:'Read temperature along the bottom axis. Each vertical line holds dry-bulb temperature constant; moving right means warmer air.',
+      humidity_ratio:'Read moisture content on the right axis. Each horizontal line holds humidity ratio constant; moving up means more water vapor per mass of dry air.',
+      relative_humidity:'Every point on this curve has the same relative humidity. Follow the highlighted curve to compare temperature and moisture content.',
+      saturation:'This is the 100% relative-humidity boundary. Dry bulb, wet bulb, and dew point coincide here.',
+      enthalpy:'This sloping line holds energy per mass of dry air constant. Its value is labelled along the upper edge. Wet-bulb lines are separate references.',
+      wet_bulb:'This dotted line holds thermodynamic wet-bulb temperature constant. Follow it to saturation, where wet bulb equals dry bulb.',
+      specific_volume:'This dashed line holds volume per mass of dry air constant at the chart pressure.',
+      density:'This dashed line holds moist-air mass per volume constant at the chart pressure.',
+      dew_point:'Follow horizontally to the saturation boundary. The temperature there is the dew point at this moisture content.',
+      process:'Follow the arrow from the entering state to the leaving state. Right or left changes temperature; up or down changes moisture content.'
+    };
+    const familyParameters = {drybulb:'dry_bulb',humidity:'humidity_ratio',rh:'relative_humidity',wetbulb:'wet_bulb',volume:'specific_volume',dewpoint:'dew_point',enthalpy:'enthalpy',density:'density'};
+    // Older shared SVGs still have family/value metadata on reference paths.
+    stage2d.querySelectorAll('text[data-scale]').forEach(node => {
+      const line = stage2d.querySelector(`path[data-family="${node.dataset.scale}"][data-value-si="${node.dataset.valueSi}"]`);
+      if (line && !node.dataset.parameter) { node.dataset.parameter = line.dataset.parameter; node.dataset.value = line.dataset.value; }
+    });
+    const geometry = plot ? Object.fromEntries(Object.entries(plot.dataset).map(([key,value]) => [key,Number(value)])) : null;
+    const envelope = svg?.querySelector('#air-envelope path');
+    const saturationEdge = envelope ? parsePolyline(envelope.getAttribute('d')).slice(1,-2) : null;
+    const curves = Array.from(stage2d.querySelectorAll('path[data-family], path[data-parameter="process"]'), node => {
+      const points = parsePolyline(node.getAttribute('d'));
+      const airClipped = Boolean(node.closest('[clip-path="url(#air-envelope)"]'));
+      return {node, points:geometry ? clipPolyline(points,geometry,airClipped ? saturationEdge : null) : points, visible:true};
+    });
+    function matchingReferences(node) {
+      const family = node.dataset.family || node.dataset.scale || node.dataset.axis || node.dataset.familyKey;
+      if (!family) return [node];
+      const value = node.dataset.valueSi;
+      return [node,...stage2d.querySelectorAll('[data-family], [data-scale], [data-axis], [data-family-key]')].filter(candidate => {
+        const sameFamily = (candidate.dataset.family || candidate.dataset.scale || candidate.dataset.axis || candidate.dataset.familyKey) === family;
+        return sameFamily && (value === undefined || candidate.dataset.valueSi === value);
       });
     }
-    stage2d.querySelectorAll('text').forEach(node => {
-      if (node.textContent.startsWith('Dry-bulb temperature')) node.dataset.parameter = 'dry_bulb';
-      if (node.textContent.startsWith('Humidity ratio (')) node.dataset.parameter = 'humidity_ratio';
-    });
-    stage2d.querySelectorAll('[data-parameter]').forEach(node => {
-      const key = node.dataset.parameter;
-      const target = node.tagName.toLowerCase() === 'path' ? node.cloneNode(false) : node;
-      if (target !== node) {
-        // Only the line itself is a hit region. Inheriting arrow markers would
-        // scale the arrows to the expanded invisible stroke width.
-        target.removeAttribute('marker-end'); target.removeAttribute('marker-start'); target.removeAttribute('marker-mid'); target.removeAttribute('stroke-dasharray');
-        target.removeAttribute('id');
-        target.classList.add('chart-hover-hit');
-        target.setAttribute('stroke','transparent'); target.setAttribute('stroke-width','10'); target.setAttribute('fill','none');
-        target.style.pointerEvents='stroke'; target.setAttribute('aria-hidden','true');
-        // Keep hit regions in their original layer, below the state-marker
-        // groups. A marker always remains the topmost interaction target.
-        node.parentNode.insertBefore(target, node.nextSibling);
+    function dewPointGuide(node) {
+      if (!geometry || node.dataset.humidityRatioSi === undefined) return;
+      const y = geometry.top + geometry.height * (1 - Number(node.dataset.humidityRatioSi) / geometry.humidityRatioMax);
+      const group = document.createElementNS('http://www.w3.org/2000/svg','g');
+      group.classList.add('chart-reference-guide');
+      group.setAttribute('clip-path','url(#plot-clip)');
+      group.innerHTML = `<g clip-path="url(#air-envelope)"><path class="is-chart-highlighted" d="M${geometry.left},${y} H${geometry.left + geometry.width}" fill="none"/></g>`;
+      plot.append(group);
+    }
+    function showReference(node, event) {
+      if (!node) { hide(); return; }
+      if (activeReference !== node) {
+        clearHighlight();
+        activeReference = node;
+        highlighted = [...new Set(matchingReferences(node))];
+        highlighted.forEach(target => target.classList.add('is-chart-highlighted'));
+        node.setAttribute('aria-describedby',tooltip.id);
+        root.classList.toggle('chart-family-hover',node.dataset.valueSi === undefined && Boolean(node.dataset.axis || node.dataset.familyKey));
+        dewPointGuide(node);
+        const key = node.dataset.parameter || familyParameters[node.dataset.axis || node.dataset.familyKey];
+        const value = node.dataset.value;
+        const title = referenceTitles[key] || getDefinition(key)?.title || 'Chart reference';
+        const reading = node.dataset.familyKey
+          ? `Each highlighted line represents a different ${title.toLowerCase()} value. Follow one line to hold that property constant.`
+          : referenceReadings[key] || getDefinition(key)?.reading || '';
+        const kind = node.dataset.axis ? 'Axis reference' : node.dataset.familyKey ? 'Reference family' : key === 'process' ? 'Air-state connection' : 'Constant-property reference';
+        const pathNote = key === 'process' && node.dataset.illustrative === 'true' ? ' This connection illustrates the endpoints; intermediate conditions are not a solved equipment model.' : '';
+        tooltip.innerHTML = `<span class="tooltip-unit">${escape(kind)}</span><strong>${escape(title)}${value ? ` · ${escape(value)}` : ''}</strong><p class="tooltip-reading">${escape(reading + pathNote)}</p>`;
       }
-      target.addEventListener('pointerenter', event => {if(event.pointerType !== 'touch' && help.open && !panStart)showParameter(key, node.dataset.value, event, target);});
-      target.addEventListener('pointermove', event => {if(event.pointerType !== 'touch' && help.open && !panStart)positionTip(event, target);});
-      target.addEventListener('pointerleave', hide);
-      target.addEventListener('click', () => { if(help.open && !dragged){selectHelp(key);hide();} });
+      tooltip.hidden = false;
+      positionTip(event,node);
+    }
+    const explicitTarget = target => target.closest('text[data-parameter], [data-scale], [data-axis], [data-family-key]');
+    function resolveReference(event, target = event.target) {
+      const direct = explicitTarget(target);
+      if (direct) return direct;
+      const matrix = svg?.getScreenCTM();
+      if (!matrix) return null;
+      const point = new DOMPoint(event.clientX,event.clientY).matrixTransform(matrix.inverse());
+      // Uniform viewBox scaling preserves proportions. Convert a fixed screen
+      // radius to chart coordinates so zoom and letterboxing do not change hits.
+      const tolerance = 7 / Math.hypot(matrix.a,matrix.b);
+      curves.forEach(curve => { curve.visible = curve.node.getClientRects().length > 0; });
+      return nearestCurve(curves,point,tolerance,curves.find(curve => curve.node === activeReference))?.curve.node || null;
+    }
+    stage2d.addEventListener('pointermove',event => {
+      if (event.pointerType === 'touch' || panStart || !svg) return;
+      if (event.target.closest('[data-state-index]')) return;
+      showReference(resolveReference(event),event);
+    });
+    stage2d.addEventListener('pointerleave',hide);
+    stage2d.addEventListener('pointercancel',hide);
+    stage2d.addEventListener('click',event => {
+      if (dragged || event.target.closest('[data-state-index]')) return;
+      const target = event.pointerType === 'touch' && pointerDownTarget ? pointerDownTarget : event.target;
+      const node = resolveReference(event,target);
+      pointerDownTarget = null;
+      showReference(node,event);
+      if (node && help.open) selectHelp(node.dataset.parameter);
+    });
+    stage2d.querySelectorAll('text[data-parameter], [data-family-key]').forEach(node => {
+      node.setAttribute('tabindex','0');
+      node.setAttribute('aria-label',`${referenceTitles[node.dataset.parameter] || 'Chart reference'}${node.dataset.value ? `: ${node.dataset.value}` : ''}`);
+      node.addEventListener('focus',() => { if (node.matches(':focus-visible')) showReference(node); });
+      node.addEventListener('blur',hide);
+      node.addEventListener('keydown',event => {
+        if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); showReference(node); if (help.open) selectHelp(node.dataset.parameter); }
+      });
     });
     root.addEventListener('keydown', event => { if (event.key === 'Escape') hide(); });
     if (window.PsychroEducation?.ready) window.PsychroEducation.ready.then(buildHelp);
@@ -361,6 +570,7 @@
       }
     }
     function setLayer(layer, visible) {
+      hide();
       stage2d.querySelectorAll(`[data-layer="${layer}"]`).forEach(node => { node.style.display = visible ? '' : 'none'; });
     }
     function setLogo(visible) {
@@ -371,7 +581,7 @@
       zoomLevel=1;zoomTools.querySelector('span').textContent='100%';
       zoomTools.querySelectorAll('button')[0].disabled=true;
       zoomTools.querySelectorAll('button')[1].disabled=false;
-      zoomHint.textContent='Select a state to see its properties. Zoom in for a closer look.';
+      zoomHint.textContent='Hover axes and lines to explore. Select a state to see its properties.';
       panStart=null;dragged=false;
       three?.reset?.();
       hide();

@@ -8,13 +8,14 @@
   const temperatureProperties = ['dry_bulb','wet_bulb','dew_point'];
   const inputUnits = window.PsychroInputUnits;
   let conditionUnits = {}, resultUnits = {};
-  const displayNumber = value => value==='' || value==null ? '' : Number(Number(value).toPrecision(13));
-  const selectedUnit = (property, override) => inputUnits.options(property).includes(override) ? override : inputUnits.nativeUnit(property,unit);
-  const displayValue = (value,property,override) => displayNumber(inputUnits.convert(value,property,inputUnits.nativeUnit(property,unit),selectedUnit(property,override)));
+  const defaultDisplayUnit = (property,system=unit) => property==='humidity_ratio' ? (system==='IP'?'grains/lb':'g/kg') : inputUnits.nativeUnit(property,system);
+  const selectedUnit = (property, override) => inputUnits.options(property).includes(override) ? override : defaultDisplayUnit(property);
+  const displayValue = (value,property,override) => inputUnits.convert(value,property,inputUnits.nativeUnit(property,unit),selectedUnit(property,override));
+  const setInput = (selector,value) => inputUnits.setDisplayValue($(selector),value);
+  const readInput = selector => inputUnits.readDisplayValue($(selector));
   function unitSelect(property,selected,attributes,label) {
     return `<select class="field-unit-select" ${attributes} aria-label="${escape(label)} unit">${inputUnits.options(property).map(value=>`<option value="${escape(value)}" ${value===selected?'selected':''}>${escape(value)}</option>`).join('')}</select>`;
   }
-  const propertyDigits = {dry_bulb:2,wet_bulb:2,dew_point:2,relative_humidity:2,humidity_ratio:5,enthalpy:2,specific_volume:4,density:4};
   const independentPair = (a,b) => a!==b && !([a,b].includes('dew_point') && [a,b].includes('humidity_ratio'));
   let unit = 'IP';
   let selectedIndex = 0, extras = {}, activeRecipe = null, suppressHistory = false;
@@ -29,7 +30,7 @@
     process: {units:'SI',preset:'cooling',states:[{label:'Outdoor air',firstProperty:'dry_bulb',firstValue:35,property:'relative_humidity',value:50},{label:'Coil leaving',firstProperty:'dry_bulb',firstValue:13,property:'relative_humidity',value:95},{label:'Supply air',firstProperty:'dry_bulb',firstValue:22,property:'humidity_ratio',value:0.0088}]}
   };
   let lastResult = null, chart = null, requestId = 0, searchId = 0, locationRequestId = 0, selectedLocation = null, searchTimer = null, toastTimer = null, calculationTimer = null, calculationController = null;
-  const format = (value, digits = 2) => Number(value).toLocaleString('en-US',{maximumFractionDigits:digits,minimumFractionDigits:digits});
+  const format = (value, digits = 2) => Number(value).toLocaleString('en-US',{maximumFractionDigits:Math.min(digits,2)});
   const compact = value => Number(value).toLocaleString('en-US',{maximumFractionDigits:Math.abs(value)>=1000 ? 0 : Math.abs(value)>=100 ? 1 : 2});
   const temp = value => unit === 'IP' ? value * 9 / 5 + 32 : value;
   const propertyUnit = (prop,system=unit) => ({dry_bulb:system==='SI'?'°C':'°F',relative_humidity:'%',wet_bulb:system==='SI'?'°C':'°F',dew_point:system==='SI'?'°C':'°F',humidity_ratio:system==='SI'?'kg/kg':'lb/lb',enthalpy:system==='SI'?'kJ/kg':'Btu/lb',specific_volume:system==='SI'?'m³/kg':'ft³/lb',density:system==='SI'?'kg/m³':'lb/ft³'})[prop];
@@ -46,7 +47,6 @@
     return {...state,firstValue:convertProperty(state.firstValue,state.firstProperty,from,to),value:convertProperty(state.value,state.property,from,to)};
   }
   const defaultProperty = property => convertProperty(({dry_bulb:24,relative_humidity:50,wet_bulb:17,dew_point:13,humidity_ratio:0.009,enthalpy:47,specific_volume:0.85,density:1.18})[property],property,'SI',unit);
-  const roundInput = value => displayNumber(value);
   function notify(message) { clearTimeout(toastTimer); const toast=$('#toast'); ($('.chart-workspace.is-fullscreen') || document.body).append(toast); toast.textContent = message; toast.hidden = false; toastTimer = setTimeout(()=>toast.hidden=true,4000); }
   function status(text, state = 'ready') {
     $('#calculation-status').dataset.state=state; $('#calculation-status').innerHTML=`<span class="status-dot"></span>${escape(text)}`;
@@ -73,7 +73,7 @@
     const label=properties.find(([key])=>key===property)[1],id=`${first?'first':'second'}-${index}`;
     const unitField=first?'firstUnit':'secondUnit',fieldUnit=selectedUnit(property,state[unitField]),limits=inputUnits.bounds(property,fieldUnit);
     const bounds=['min','max'].filter(key=>limits[key]!=null).map(key=>`${key}="${limits[key]}"`).join(' ');
-    return `<div class="field"><label for="${id}-property" class="known-property-label">Known Property ${first?'1':'2'}</label><select id="${id}-property" aria-label="${first?'First':'Second'} known property for ${escape(state.label)}" class="state-property-select" data-state="${index}" data-field="${propertyField}">${properties.map(([key,name])=>`<option value="${key}" ${property===key?'selected':''} ${!independentPair(key,other)?'disabled':''}>${name}</option>`).join('')}</select><div class="input-with-unit"><input id="${id}-value" data-input-help="${property}" type="number" aria-label="${escape(label)} for ${escape(state.label)}" value="${escape(displayValue(state[valueField],property,fieldUnit))}" step="any" ${bounds} required data-property="${property}" data-state="${index}" data-field="${valueField}">${unitSelect(property,fieldUnit,`data-state="${index}" data-state-unit="${unitField}"`,label)}</div></div>`;
+    return `<div class="field"><label for="${id}-property" class="known-property-label">Known Property ${first?'1':'2'}</label><select id="${id}-property" aria-label="${first?'First':'Second'} known property for ${escape(state.label)}" class="state-property-select" data-state="${index}" data-field="${propertyField}">${properties.map(([key,name])=>`<option value="${key}" ${property===key?'selected':''} ${!independentPair(key,other)?'disabled':''}>${name}</option>`).join('')}</select><div class="input-with-unit"><input id="${id}-value" data-input-help="${property}" type="number" aria-label="${escape(label)} for ${escape(state.label)}" value="${escape(inputUnits.format(displayValue(state[valueField],property,fieldUnit)))}" step="any" ${bounds} required data-property="${property}" data-state="${index}" data-field="${valueField}">${unitSelect(property,fieldUnit,`data-state="${index}" data-state-unit="${unitField}"`,label)}</div></div>`;
   }
   function renderInputs() {
     $('#state-inputs').innerHTML = states.map((state,index)=>`<div class="state-card" data-card-index="${index}"><div class="state-card-head"><span class="state-number" style="color:${colors[index]}">${String(index+1).padStart(2,'0')}</span><input class="state-name" value="${escape(state.label)}" aria-label="State ${index+1} name" data-state="${index}" data-field="label" maxlength="64" required>${appMode==='process'&&states.length>1&&$('#preset').value!=='mixing'?`<button type="button" class="remove-state" data-remove="${index}" aria-label="Remove ${escape(state.label)}"><svg class="icon"><use href="#i-close"/></svg></button>`:''}</div><p class="state-input-note">Choose any two independent properties.</p><div class="state-fields">${renderPropertyInput(state,index,true)}${renderPropertyInput(state,index,false)}</div>${[state.firstProperty,state.property].some(property=>['dew_point','humidity_ratio'].includes(property))?'<p class="state-pair-note">Dew point and humidity ratio describe the same moisture content. Pair either with another property.</p>':''}</div>`).join('');
@@ -91,6 +91,12 @@
     $('#add-state').hidden=appMode!=='process'||$('#preset').value==='mixing';
     $('#state-count').textContent=`${states.length} / 12`; $('#add-state').disabled=states.length>=12;
     $('#point-results-panel').hidden=appMode!=='point';$('#state-table-panel').hidden=appMode==='point';$('#metrics').hidden=appMode==='point';
+    states.forEach((state,index)=>{
+      for(const first of [true,false]){
+        const property=state[first?'firstProperty':'property'];
+        setInput(`#${first?'first':'second'}-${index}-value`,displayValue(state[first?'firstValue':'value'],property,state[first?'firstUnit':'secondUnit']));
+      }
+    });
     emit('inputs',{snapshot:getSnapshot()});
   }
   function atmosphereUnits() {
@@ -104,7 +110,7 @@
     }
   }
   function conditionValue(property,id) {
-    return inputUnits.convert($(id).value,property,selectedUnit(property,conditionUnits[property]),inputUnits.nativeUnit(property,unit));
+    return inputUnits.convert(readInput(id),property,selectedUnit(property,conditionUnits[property]),inputUnits.nativeUnit(property,unit));
   }
   function chartOptions() {
     return {layers:['grid',...$$('[data-chart-layer]').filter(input=>input.checked).map(input=>input.dataset.chartLayer)],show_logo:$('#chart-logo').checked};
@@ -165,7 +171,7 @@
       if(preset==='mixing' && window.PsychroMixing?.prepareRequest){
         endpoint='/api/mix';body=await window.PsychroMixing.prepareRequest(getSnapshot(),signal);
       } else if (preset==='mixing') {
-        endpoint='/api/mix';body={...commonRequest(),stream_a:stateRequest(states[0]),stream_b:stateRequest(states[1]),fraction_a:Number($('#mixing-fraction').value)/100};
+        endpoint='/api/mix';body={...commonRequest(),stream_a:stateRequest(states[0]),stream_b:stateRequest(states[1]),fraction_a:Number(readInput('#mixing-fraction'))/100};
       } else if (preset && !activeRecipe) {
         const presetResponse=await fetch(`/api/presets/${encodeURIComponent(preset)}?units=${unit}`,{signal});
         if(!presetResponse.ok) throw new Error('This preset could not be loaded. Please try again.');
@@ -175,7 +181,7 @@
         // Pressure and elevation are alternative atmospheric bases.
         if($('#pressure-mode').value==='elevation')delete body.pressure;else delete body.elevation;
         if(!$('#mass-flow').value.trim())delete body.dry_air_mass_flow;
-        if(definition.mode==='mixing')body.fraction_a=Number($('#mixing-fraction').value)/100;
+        if(definition.mode==='mixing')body.fraction_a=Number(readInput('#mixing-fraction'))/100;
         if(id!==requestId)return;
       }
       if(activeRecipe){endpoint=activeRecipe.endpoint;body={...clone(activeRecipe.inputs),...commonRequest()};if($('#pressure-mode').value==='elevation')delete body.pressure;else delete body.elevation;if(!$('#mass-flow').value.trim())delete body.dry_air_mass_flow;}
@@ -184,7 +190,7 @@
       if (id!==requestId) return;
       if(endpoint==='/api/simulate')activeRecipe={endpoint,inputs:clone(result.inputs)};
       if(preset==='mixing'){
-        states=[...states.slice(0,2),{label:result.states[2].label,firstProperty:'dry_bulb',firstValue:roundInput(result.states[2].dry_bulb),property:'humidity_ratio',value:result.states[2].humidity_ratio}];
+        states=[...states.slice(0,2),{label:result.states[2].label,firstProperty:'dry_bulb',firstValue:result.states[2].dry_bulb,property:'humidity_ratio',value:result.states[2].humidity_ratio}];
         renderInputs();
       } else if (preset || activeRecipe) {
         const initial=body.initial || {};
@@ -224,7 +230,7 @@
     setMetric('#metric-total',hasFlow?sum('total_load'):null,units.load);
     setMetric('#metric-sensible',hasFlow?sum('sensible_load'):null,units.load);
     setMetric('#metric-latent',hasFlow?sum('latent_load'):null,units.load);
-    const netWaterRemoved=sum('condensate_rate')-sum('water_added_rate');
+    const netWaterRemoved=segments.reduce((total,segment)=>total+(segment.wheel?-(segment.wheel.moisture_transfer_rate || 0):(segment.condensate_rate || 0)-(segment.water_added_rate || 0)),0);
     setMetric('#metric-water',hasFlow?netWaterRemoved:null,units.water_rate);
     $('#metric-total-note').textContent=hasFlow?(sum('total_load')<0?'Net cooling across process':'Net heating across process'):'Add a mass flow for loads';
     $('#metric-water-note').textContent=hasFlow&&netWaterRemoved<0?'Negative means moisture added':'Net across the process';
@@ -248,7 +254,7 @@
       ['Stream A fraction','Stream B fraction','Mixed dry bulb','Mixed relative humidity'].forEach((label,index)=>$$('.metric-label')[index].textContent=label);
       setMetric('#metric-total',fractions.fraction_a*100,'%');setMetric('#metric-sensible',fractions.fraction_b*100,'%');setMetric('#metric-latent',mixed.dry_bulb,units.temperature);setMetric('#metric-water',mixed.relative_humidity,'%');
       ['Of dry-air mass','Of dry-air mass','Adiabatic mixing','Calculated mixed state'].forEach((note,index)=>$$('.metric-note')[index].textContent=note);
-      $('#mixing-fraction').value=fractions.fraction_a*100;
+      setInput('#mixing-fraction',fractions.fraction_a*100);
       $('#process-steps').hidden=false;
       $('#process-steps').innerHTML=`<div class="process-step"><span><strong>${escape(result.states[0].label)}</strong> + <strong>${escape(result.states[1].label)}</strong> → <strong>Mixed air</strong></span><span>${compact(fractions.fraction_a*100)} / ${compact(fractions.fraction_b*100)}%</span></div>`;
       $('#table-note').textContent='Adiabatic mixing. Fractions are based on dry-air mass; water vapor and enthalpy are conserved.';
@@ -258,9 +264,9 @@
   }
   function renderStateProperties(result) {
     const native=property=>inputUnits.nativeUnit(property,result.units.system);
-    const chosen=property=>inputUnits.options(property).includes(resultUnits[property])?resultUnits[property]:native(property);
+    const chosen=property=>inputUnits.options(property).includes(resultUnits[property])?resultUnits[property]:defaultDisplayUnit(property,result.units.system);
     const value=(state,property)=>inputUnits.convert(state[property],property,native(property),chosen(property));
-    const formatted=(state,property)=>Number(value(state,property)).toLocaleString('en-US',{maximumSignificantDigits:8});
+    const formatted=(state,property)=>format(value(state,property));
     const select=(property,label)=>unitSelect(property,chosen(property),`data-result-unit="${property}"`,label).replace('field-unit-select','result-unit-select');
     $$('#state-table thead th').slice(1).forEach((cell,index)=>{const [property,label]=properties[index];cell.innerHTML=`${escape(label)} ${select(property,label)}`;});
     $('#state-table tbody').innerHTML=result.states.map((state,index)=>`<tr tabindex="0" data-result-state="${index}" aria-label="Select ${escape(state.label)}"><td><span class="table-state"><span class="legend-dot" style="background:${colors[index]}"></span>${escape(state.label)}</span></td>${properties.map(([property])=>`<td>${formatted(state,property)}</td>`).join('')}</tr>`).join('');
@@ -330,9 +336,9 @@
     if(!selectedLocation)return;
     checkpoint('Apply design condition');
     const condition=selectedLocation.conditions.find(c=>c.id===$('#design-condition').value);
-    states[0]={...states[0],label:selectedLocation.name,firstProperty:'dry_bulb',firstValue:roundInput(temp(condition.dry_bulb_c))};
-    if(condition.wet_bulb_c!=null){states[0].property='wet_bulb';states[0].value=roundInput(temp(condition.wet_bulb_c));}else{states[0].property='relative_humidity';states[0].value='';}
-    $('#pressure-mode').value='elevation';$('#atmosphere-value').value=inputUnits.convert(selectedLocation.elevation_m,'elevation','m',selectedUnit('elevation',conditionUnits.elevation));atmosphereUnits();renderInputs();editedState(0);
+    states[0]={...states[0],label:selectedLocation.name,firstProperty:'dry_bulb',firstValue:temp(condition.dry_bulb_c)};
+    if(condition.wet_bulb_c!=null){states[0].property='wet_bulb';states[0].value=temp(condition.wet_bulb_c);}else{states[0].property='relative_humidity';states[0].value='';}
+    $('#pressure-mode').value='elevation';setInput('#atmosphere-value',inputUnits.convert(selectedLocation.elevation_m,'elevation','m',selectedUnit('elevation',conditionUnits.elevation)));atmosphereUnits();renderInputs();editedState(0);
     if(condition.wet_bulb_c==null){showError('This heating design condition has no moisture value. Enter relative humidity to calculate this state.');}
     else{appAPI.refresh();}
   }
@@ -345,8 +351,8 @@
     const toIP=next==='IP';
     states=states.map(state=>convertState(state,unit,next));
     unit=next;
-    $('#atmosphere-value').value=inputUnits.convert(atmosphere,mode,inputUnits.nativeUnit(mode,previousUnit),selectedUnit(mode,conditionUnits[mode]));
-    $('#mass-flow').value=inputUnits.convert(mass,'mass_flow',inputUnits.nativeUnit('mass_flow',previousUnit),selectedUnit('mass_flow',conditionUnits.mass_flow));
+    setInput('#atmosphere-value',inputUnits.convert(atmosphere,mode,inputUnits.nativeUnit(mode,previousUnit),selectedUnit(mode,conditionUnits[mode])));
+    setInput('#mass-flow',inputUnits.convert(mass,'mass_flow',inputUnits.nativeUnit('mass_flow',previousUnit),selectedUnit('mass_flow',conditionUnits.mass_flow)));
     $$('[data-unit]').forEach(button=>button.setAttribute('aria-pressed',String(button.dataset.unit===unit)));atmosphereUnits();renderInputs();renderSource();calculate(appMode==='process'&&$('#preset').value!=='custom'?$('#preset').value:null);
   }
   function syncPresetTabs() {
@@ -368,13 +374,17 @@
     calculate(nextMode==='process'&&$('#preset').value!=='custom'?$('#preset').value:null);
   }
   function switchTab(nextTab) {
+    if(!['point','process','equations'].includes(nextTab))return;
     if(window.PsychroWorkspace){
-      $('.studio-tools').hidden=false;
-      activeTab=nextTab;
-      $$('[data-mode]').forEach(button=>{const active=button.dataset.mode===nextTab;button.setAttribute('aria-selected',String(active));button.tabIndex=active?0:-1;});
-      if(nextTab==='equations')window.PsychroCalculators?.openLibrary?.();
-      else{window.PsychroCalculators?.close?.();switchMode(nextTab);}
-      emit('tab-change',{tab:nextTab});return;
+      const changed=nextTab!==activeTab;
+      syncTabUI(nextTab);
+      if(nextTab==='equations'){
+        if(changed)window.PsychroCalculators?.openLibrary?.({focus:false}).catch(error=>notify(error.message));
+      } else {
+        window.PsychroCalculators?.close?.({restoreFocus:false});
+        switchMode(nextTab);
+      }
+      return;
     }
     if(nextTab===activeTab)return;
     activeTab=nextTab;
@@ -386,6 +396,15 @@
       $(`#${nextTab}-panel`).append($('.workspace-grid'));
       switchMode(nextTab);
     }
+    document.dispatchEvent(new CustomEvent('psychro-tab-change',{detail:{tab:nextTab}}));
+  }
+  function syncTabUI(nextTab) {
+    activeTab=nextTab;
+    $$('[data-mode]').forEach(button=>{const active=button.dataset.mode===nextTab;button.setAttribute('aria-selected',String(active));button.tabIndex=active?0:-1;});
+    $('.studio-tools').hidden=nextTab==='equations';
+    window.PsychroWorkspace?.showTab(nextTab);
+    if(nextTab!=='equations'&&/^#(equation|calculator)-[a-z0-9-]+$/.test(location.hash))history.replaceState(null,'',location.pathname+location.search);
+    emit('tab-change',{tab:nextTab});
     document.dispatchEvent(new CustomEvent('psychro-tab-change',{detail:{tab:nextTab}}));
   }
   function choosePreset(preset) {
@@ -413,15 +432,14 @@
     if(!['property','firstProperty'].includes(field))return;
     checkpoint('Change input property');
     const index=Number(event.target.dataset.state),property=event.target.value,valueField=field==='firstProperty'?'firstValue':'value';
-    states[index][field]=property;delete states[index][field==='firstProperty'?'firstUnit':'secondUnit'];states[index][valueField]=roundInput(previousProperty(index,property) ?? defaultProperty(property),property);
+    states[index][field]=property;delete states[index][field==='firstProperty'?'firstUnit':'secondUnit'];states[index][valueField]=previousProperty(index,property) ?? defaultProperty(property);
     renderInputs();editedState(index);
     document.querySelector(`[data-state="${index}"][data-field="${field}"]`).focus();
   });
   $('#state-inputs').addEventListener('click',event=>{const remove=event.target.closest('[data-remove]');if(remove){removeState(Number(remove.dataset.remove));return;}const card=event.target.closest('[data-card-index]');if(card)selectState(Number(card.dataset.cardIndex));});
   $('#add-state').addEventListener('click',()=>{if(appMode!=='process'||states.length>=12)return;checkpoint('Add air state');activeRecipe=null;const previous=lastResult?.states[states.length-1];states.push({label:`Air state ${states.length+1}`,firstProperty:'dry_bulb',firstValue:temp(24),property:'humidity_ratio',value:previous?.humidity_ratio || 0.008});renderInputs();markStale();});
   $('#preset').addEventListener('change',event=>choosePreset(event.target.value));
-  $('#mixing-fraction').addEventListener('input',()=>markStale(true));
-  $('#reset-button').addEventListener('click',()=>{checkpoint('Reset calculation');activeRecipe=null;conditionUnits={};resultUnits={};delete extras.airflow;delete extras.mixingFlow;locationRequestId++;$('#pressure-mode').value='elevation';$('#atmosphere-value').value='0';$('#mass-flow').value=unit==='SI'?'1':'132.277357';atmosphereUnits();if(appMode==='point'){states=[{label:'Air state',firstProperty:'dry_bulb',firstValue:unit==='IP'?75:(75-32)*5/9,property:'relative_humidity',value:50}];renderInputs();calculate();}else{choosePreset('cooling');}});
+  $('#reset-button').addEventListener('click',()=>{checkpoint('Reset calculation');activeRecipe=null;conditionUnits={};resultUnits={};delete extras.airflow;delete extras.mixingFlow;locationRequestId++;$('#pressure-mode').value='elevation';setInput('#atmosphere-value',0);setInput('#mass-flow',inputUnits.convert(1,'mass_flow','kg/s',inputUnits.nativeUnit('mass_flow',unit)));atmosphereUnits();if(appMode==='point'){states=[{label:'Air state',firstProperty:'dry_bulb',firstValue:unit==='IP'?75:(75-32)*5/9,property:'relative_humidity',value:50}];renderInputs();calculate();}else{choosePreset('cooling');}});
   $$('[data-unit]').forEach(button=>button.addEventListener('click',()=>switchUnits(button.dataset.unit)));
   $('#pressure-mode').addEventListener('change',()=>{
     const mode=$('#pressure-mode').value,previous=mode==='pressure'?'elevation':'pressure';
@@ -430,18 +448,22 @@
       if(old!==''){
         const pressure=previous==='pressure'?inputUnits.convert(old,'pressure',inputUnits.nativeUnit('pressure',unit),'Pa'):101325*Math.pow(1-2.25577e-5*inputUnits.convert(old,'elevation',inputUnits.nativeUnit('elevation',unit),'m'),5.2559);
         const value=mode==='pressure'?pressure:(1-Math.pow(pressure/101325,1/5.2559))/2.25577e-5;
-        $('#atmosphere-value').value=displayNumber(inputUnits.convert(value,mode,mode==='pressure'?'Pa':'m',selectedUnit(mode,conditionUnits[mode])));
+        setInput('#atmosphere-value',inputUnits.convert(value,mode,mode==='pressure'?'Pa':'m',selectedUnit(mode,conditionUnits[mode])));
       }
-    }catch{ $('#atmosphere-value').value=''; }
+    }catch{ setInput('#atmosphere-value',''); }
     atmosphereUnits();markStale(true);
   });
   $('#process-form').addEventListener('change',event=>{
     const property=event.target.dataset.conditionUnit;if(!property)return;
     checkpoint('Change field unit');const id=property==='mass_flow'?'#mass-flow':'#atmosphere-value';
-    $(id).value=displayNumber(inputUnits.convert($(id).value,property,selectedUnit(property,conditionUnits[property]),event.target.value));
+    setInput(id,inputUnits.convert(readInput(id),property,selectedUnit(property,conditionUnits[property]),event.target.value));
     conditionUnits[property]=event.target.value;emit('change',{snapshot:getSnapshot()});
   });
-  ['#atmosphere-value','#mass-flow'].forEach(selector=>$(selector).addEventListener('input',()=>markStale(true)));
+  ['#atmosphere-value','#mass-flow','#mixing-fraction'].forEach(selector=>{
+    const input=$(selector);
+    input.addEventListener('input',()=>{inputUnits.clearDisplayValue(input);markStale(true);});
+    input.addEventListener('blur',()=>{if(input.value!==''&&input.validity.valid)setInput(selector,readInput(selector));});
+  });
   $('#download-svg').addEventListener('click',async()=>{try{const result=await exportResult();if(result)download(result.chart_svg,'image/svg+xml;charset=utf-8','svg');}catch(error){notify(error.message);}});
   $$('#download-json, #download-point-json').forEach(button=>button.addEventListener('click',async()=>{try{const result=await exportResult();if(result){const {chart_svg,...data}=result;download(JSON.stringify(data,null,2),'application/json','json');}}catch(error){notify(error.message);}}));
   $$('.export-action').forEach(button=>button.addEventListener('click',async()=>{
@@ -499,12 +521,12 @@
   function getSnapshot() {
     return clone({version:1,units:unit,mode:appMode,preset:$('#preset').value,states,selectedIndex,
       atmosphereMode:$('#pressure-mode').value,atmosphereValue:String(conditionValue($('#pressure-mode').value,'#atmosphere-value')),
-      massFlow:String(conditionValue('mass_flow','#mass-flow')),mixingFraction:$('#mixing-fraction').value,
+      massFlow:String(conditionValue('mass_flow','#mass-flow')),mixingFraction:String(readInput('#mixing-fraction')),
       chartOptions:chartOptions(),locationId:selectedLocation?.id||null,extras,activeRecipe,conditionUnits,resultUnits});
   }
-  function syncModeUI() {
-    activeTab=appMode;
-    $$('[data-mode]').forEach(button=>{const active=button.dataset.mode===appMode;button.setAttribute('aria-selected',String(active));button.tabIndex=active?0:-1;});
+  function syncModeUI({preserveTab=false}={}) {
+    syncTabUI(preserveTab?activeTab:appMode);
+    if(activeTab!=='equations')window.PsychroCalculators?.close?.({restoreFocus:false});
     $$('[data-unit]').forEach(button=>button.setAttribute('aria-pressed',String(button.dataset.unit===unit)));
     $('#process-presets').hidden=appMode!=='process';$('.flow-field').hidden=appMode!=='process';$('#mass-flow').disabled=appMode!=='process';
     $('#mixing-controls').hidden=appMode!=='process'||$('#preset').value!=='mixing';$('#mixing-fraction').disabled=$('#mixing-controls').hidden;
@@ -526,7 +548,7 @@
     $('#preset').value=[...$('#preset').options].some(option=>option.value===snapshot.preset)?snapshot.preset:'custom';
     $('#pressure-mode').value=snapshot.atmosphereMode==='pressure'?'pressure':'elevation';
     const basis=$('#pressure-mode').value;
-    $('#atmosphere-value').value=displayValue(snapshot.atmosphereValue??0,basis,conditionUnits[basis]);$('#mass-flow').value=displayValue(snapshot.massFlow??'','mass_flow',conditionUnits.mass_flow);$('#mixing-fraction').value=snapshot.mixingFraction??50;
+    setInput('#atmosphere-value',displayValue(snapshot.atmosphereValue??0,basis,conditionUnits[basis]));setInput('#mass-flow',displayValue(snapshot.massFlow??'','mass_flow',conditionUnits.mass_flow));setInput('#mixing-fraction',snapshot.mixingFraction??50);
     extras=clone(snapshot.extras||{});activeRecipe=appMode==='process'&&snapshot.preset!=='mixing'&&snapshot.activeRecipe&&['/api/simulate'].includes(snapshot.activeRecipe.endpoint)?clone(snapshot.activeRecipe):null;
     if(selectedLocation?.id!==snapshot.locationId){selectedLocation=null;locationRequestId++;$('#location-selection').hidden=true;$('#location-source').textContent='';}
     const layers=snapshot.chartOptions?.layers||['grid','rh','wetbulb'];
@@ -541,7 +563,7 @@
   function setPair(index,firstProperty,property) {
     if(!appAPI.isFresh()||!states[index]||!independentPair(firstProperty,property))return false;
     const state=lastResult.states[index];if(state?.[firstProperty]==null||state[property]==null)return false;
-    updateState(index,{firstProperty,firstValue:roundInput(state[firstProperty],firstProperty),property,value:roundInput(state[property],property)},{label:'Change property pair'});return true;
+    updateState(index,{firstProperty,firstValue:state[firstProperty],property,value:state[property]},{label:'Change property pair'});return true;
   }
   function duplicateState(index) {
     if(!states[index]||states.length>=12||$('#preset').value==='mixing')return;
@@ -571,35 +593,37 @@
         return {label:state.label,firstProperty:'dry_bulb',firstValue:state.dry_bulb,property:'humidity_ratio',value:state.humidity_ratio};
       });
       $('#preset').value=result.kind==='mixing'?'mixing':'custom';
-      selectedIndex=result.states.length-1;$('#mass-flow').value=displayValue(result.dry_air_mass_flow??'','mass_flow',conditionUnits.mass_flow);
-      if(payload.elevation!=null){$('#pressure-mode').value='elevation';$('#atmosphere-value').value=displayValue(payload.elevation,'elevation',conditionUnits.elevation);}else{$('#pressure-mode').value='pressure';$('#atmosphere-value').value=displayValue(result.pressure,'pressure',conditionUnits.pressure);}
-      if(payload.fraction_a!=null)$('#mixing-fraction').value=payload.fraction_a*100;
+      selectedIndex=result.states.length-1;setInput('#mass-flow',displayValue(result.dry_air_mass_flow??'','mass_flow',conditionUnits.mass_flow));
+      if(payload.elevation!=null){$('#pressure-mode').value='elevation';setInput('#atmosphere-value',displayValue(payload.elevation,'elevation',conditionUnits.elevation));}else{$('#pressure-mode').value='pressure';setInput('#atmosphere-value',displayValue(result.pressure,'pressure',conditionUnits.pressure));}
+      if(payload.fraction_a!=null)setInput('#mixing-fraction',payload.fraction_a*100);
       activeRecipe=endpoint==='/api/simulate'?{endpoint,inputs:clone(result.inputs)}:null;
-      syncModeUI();renderResult(result);document.body.classList.remove('results-stale');status('Calculated','ready');
+      syncModeUI({preserveTab:activeTab==='equations'});renderResult(result);document.body.classList.remove('results-stale');status('Calculated','ready');
       emit('result',{result,snapshot:getSnapshot()});emit('change',{snapshot:getSnapshot()});return result;
     } catch(error){if(id===requestId){if(airflow!==undefined){if(previousAirflow===undefined)delete extras.airflow;else extras.airflow=previousAirflow;}if(wasFresh)document.body.classList.remove('results-stale');showError(error.message);status(wasFresh?'Calculated':'Check inputs',wasFresh?'ready':'error');emit('change',{snapshot:getSnapshot()});}throw error;}
   }
-  const appAPI={getSnapshot,getResult:()=>lastResult,isFresh:()=>Boolean(lastResult)&&!document.body.classList.contains('results-stale'),getSelectedIndex:()=>selectedIndex,
+  const appAPI={getSnapshot,getActiveTab:()=>activeTab,getResult:()=>lastResult,isFresh:()=>Boolean(lastResult)&&!document.body.classList.contains('results-stale'),getSelectedIndex:()=>selectedIndex,
     selectState,updateState,setPair,duplicateState,removeState,applySnapshot,execute,checkpoint,convertProperty,notify,
     invalidate(){invalidateResults();status('Updating','stale');emit('change',{snapshot:getSnapshot()});},
     refresh:()=>calculate(appMode==='process'&&$('#preset').value!=='custom'?$('#preset').value:null),
-    setMassFlow(value){if(String(conditionValue('mass_flow','#mass-flow'))===String(value))return;$('#mass-flow').value=displayValue(value,'mass_flow',conditionUnits.mass_flow);markStale(true);},
+    setMassFlow(value){if(String(conditionValue('mass_flow','#mass-flow'))===String(value))return;setInput('#mass-flow',displayValue(value,'mass_flow',conditionUnits.mass_flow));markStale(true);},
     selectLocation:chooseLocation,getExtras:()=>clone(extras),setExtra(key,value){if(value===undefined)delete extras[key];else extras[key]=clone(value);emit('change',{snapshot:getSnapshot()});},
     on(name,callback){const handler=event=>callback(event.detail);document.addEventListener(`psychro:${name}`,handler);return()=>document.removeEventListener(`psychro:${name}`,handler);},
-    startNew(){const snapshot=getSnapshot();applySnapshot({...snapshot,mode:'point',preset:'custom',states:[{label:'Air state',firstProperty:'dry_bulb',firstValue:unit==='IP'?75:(75-32)*5/9,property:'relative_humidity',value:50}],selectedIndex:0,massFlow:unit==='IP'?'132.277357':'1',activeRecipe:null,extras:{}},{label:'New calculation'});}
+    startNew(){const snapshot=getSnapshot();applySnapshot({...snapshot,mode:'point',preset:'custom',states:[{label:'Air state',firstProperty:'dry_bulb',firstValue:unit==='IP'?75:(75-32)*5/9,property:'relative_humidity',value:50}],selectedIndex:0,massFlow:String(inputUnits.convert(1,'mass_flow','kg/s',inputUnits.nativeUnit('mass_flow',unit))),activeRecipe:null,extras:{}},{label:'New calculation'});}
   };
   document.addEventListener('psychro:layout',()=>{
     const host=$('.chart-workspace').closest('[data-workspace-panel]');if(host){host.hidden=false;host.removeAttribute('role');host.removeAttribute('aria-labelledby');}
     $('#point-tab')?.setAttribute('aria-controls','workspace-input-pane');$('#process-tab')?.setAttribute('aria-controls','workspace-input-pane');$('#equations-tab')?.setAttribute('aria-controls','workspace-drawer');
     $('.chart-workspace').append($('#toast'));
+    window.PsychroWorkspace.showTab(activeTab);
+    if(activeTab==='equations')window.PsychroCalculators?.openLibrary?.({focus:false}).catch(error=>notify(error.message));
   });
   document.addEventListener('psychro:drawer',event=>{
     if(!event.detail.open&&activeTab==='equations'){
-      activeTab=appMode;
-      $$('[data-mode]').forEach(button=>{const active=button.dataset.mode===appMode;button.setAttribute('aria-selected',String(active));button.tabIndex=active?0:-1;});
+      syncTabUI(appMode);
     }
   });
   $('#process-form').addEventListener('focusin',event=>{if(event.target.matches('input'))checkpoint('Edit inputs');});
+  setInput('#mass-flow',inputUnits.convert(1,'mass_flow','kg/s',inputUnits.nativeUnit('mass_flow',unit)));
   renderInputs();atmosphereUnits();syncPresetTabs();
   window.PsychroApp=appAPI;emit('ready',{api:appAPI});
   if(requestId===0)calculate();

@@ -72,7 +72,10 @@ def test_capabilities_resource_matches_registered_tools_and_options():
 
 def test_presets_and_chart_explanations_are_discoverable():
     presets = structured(call("list_presets"))["presets"]
-    assert len(presets) == 6
+    assert {entry["id"] for entry in presets} == {
+        "cooling", "heating", "dehumidification", "evaporative", "mixing", "humidification",
+        "dry_wheel", "enthalpy_wheel",
+    }
     for entry in presets:
         example = structured(call("get_preset", name=entry["id"], units="IP"))
         assert example["request"]["units"] == "IP"

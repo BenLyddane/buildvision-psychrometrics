@@ -7,7 +7,7 @@ import psychrolib as psy
 import pytest
 
 from psychro.charts import chart_geometry, render_svg
-from psychro.engine import calculate_process
+from psychro.engine import calculate_process, simulate_process
 
 NS = {"s": "http://www.w3.org/2000/svg"}
 
@@ -176,3 +176,91 @@ def test_hiding_logo_retains_toggle_hooks_without_changing_geometry():
     t, w = unproject(float(marker.attrib["cx"]), float(marker.attrib["cy"]), geometry)
     assert t == pytest.approx(25, abs=.00003)
     assert w == pytest.approx(result["states"][0]["humidity_ratio"], abs=3e-8)
+
+
+@pytest.mark.parametrize("units", ["SI", "IP"])
+@pytest.mark.parametrize("temperature, pressure", [(25, 101.325), (-15, 83.5), (60, 55)])
+def test_axis_ticks_and_hover_lines_share_exact_linear_coordinates(units, temperature, pressure):
+    displayed_temperature = temperature * 1.8 + 32 if units == "IP" else temperature
+    displayed_pressure = pressure * 1000 / 6894.757293168 if units == "IP" else pressure
+    result = result_for(displayed_temperature, 50, displayed_pressure, units)
+    g = chart_geometry(result)
+    svg = ET.fromstring(render_svg(result))
+    for family, parameter, coordinate in [("drybulb", "dry_bulb", "x"), ("humidity", "humidity_ratio", "y")]:
+        lines = {node.attrib["data-value-si"]: node for node in svg.findall(f'.//s:path[@data-family="{family}"]', NS)}
+        labels = svg.findall(f'.//s:text[@data-scale="{family}"]', NS)
+        assert len(labels) > 5
+        assert len(svg.findall(f'.//*[@data-axis="{family}"]', NS)) == 2
+        positions = []
+        for label in labels:
+            value = float(label.attrib["data-value-si"])
+            line = lines[label.attrib["data-value-si"]]
+            assert line.attrib["data-major"] == "true"
+            assert label.attrib["data-parameter"] == line.attrib["data-parameter"] == parameter
+            assert label.attrib["data-value"] == line.attrib["data-value"]
+            px, py = path_points(line)[0]
+            t, w = unproject(px, py, g)
+            if family == "drybulb":
+                assert t == pytest.approx(value, abs=.00006)
+                assert float(label.attrib[coordinate]) == px
+                positions.append(px)
+            else:
+                assert w == pytest.approx(value, abs=5e-7)
+                assert float(label.attrib[coordinate]) - 4 == pytest.approx(py, abs=1e-9)
+                positions.append(py)
+        # Equal numerical intervals remain equally spaced even when the
+        # state expands the temperature or humidity range, or uses IP units.
+        distances = [b - a for a, b in zip(positions, positions[1:])]
+        assert max(distances) - min(distances) <= .001001
+
+
+@pytest.mark.parametrize("units", ["SI", "IP"])
+def test_reference_labels_identify_their_own_curve_and_displayed_value(units):
+    result = result_for(77 if units == "IP" else 25, pressure=14.695948775513449 if units == "IP" else 101.325, units=units)
+    svg = ET.fromstring(render_svg(result))
+    for family in ["rh", "enthalpy", "wetbulb", "volume", "density"]:
+        curves = {node.attrib["data-value-si"]: node for node in svg.findall(f'.//s:path[@data-family="{family}"]', NS)}
+        for label in svg.findall(f'.//s:text[@data-scale="{family}"]', NS):
+            curve = curves[label.attrib["data-value-si"]]
+            assert label.attrib["data-parameter"] == curve.attrib["data-parameter"]
+            assert label.attrib["data-value"] == curve.attrib["data-value"]
+    saturation = svg.find('.//s:text[@data-scale="rh"][@data-value-si="100"]', NS)
+    assert saturation.attrib["data-parameter"] == "saturation"
+
+
+@pytest.mark.parametrize("pressure", [101.325, 83.5, 55])
+def test_dewpoint_scale_supplies_exact_pressure_specific_hover_ordinate(pressure):
+    result = result_for(25, 50, pressure)
+    g = chart_geometry(result)
+    svg = ET.fromstring(render_svg(result))
+    ticks = svg.findall('.//s:path[@data-scale="dewpoint"]', NS)
+    assert len(ticks) >= 5
+    for tick in ticks:
+        dp = float(tick.attrib["data-value-si"])
+        w = float(tick.attrib["data-humidity-ratio-si"])
+        assert w == pytest.approx(psy.GetHumRatioFromTDewPoint(dp, pressure * 1000), abs=5e-13)
+        _, py = path_points(tick)[0]
+        _, plotted_w = unproject(g["left"], py, g)
+        assert plotted_w == pytest.approx(w, abs=3e-8)
+
+
+def test_process_hover_identifies_escaped_connections_and_physical_model():
+    initial = {"label": 'Outdoor "A" & B', "dry_bulb": 35, "relative_humidity": 50}
+    specified = calculate_process({"states": [initial, {"label": "Supply", "dry_bulb": 22, "relative_humidity": 50}]})
+    modeled = simulate_process({"initial": initial, "steps": [
+        {"kind": "cooling_coil", "label": "Coil leaving", "target_dry_bulb": 13, "relative_humidity": 95},
+        {"kind": "sensible", "label": "Reheated", "target_dry_bulb": 22},
+    ]})
+    observed = []
+    for result in [specified, modeled]:
+        svg = ET.fromstring(render_svg(result))
+        paths = svg.findall('.//s:path[@data-parameter="process"]', NS)
+        assert len(paths) == len(result["chart_paths_si"])
+        for path, source in zip(paths, result["chart_paths_si"]):
+            start = result["states"][source["from"]]["label"]
+            end = result["states"][source["to"]]["label"]
+            assert path.attrib["data-value"] == f"{start} → {end}"
+            assert path.attrib["data-process-kind"] == source["kind"]
+            assert path.attrib["data-illustrative"] == str(source["illustrative"]).lower()
+            observed.append((path.attrib["data-process-kind"], path.attrib["data-illustrative"]))
+    assert observed == [("connection", "true"), ("cooling_coil", "true"), ("sensible", "false")]

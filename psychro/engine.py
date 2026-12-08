@@ -105,7 +105,7 @@ class ProcessStep(InputModel):
     exhaust: StateInput | None = None
     sensible_effectiveness: float | None = Field(default=None, ge=0, le=1)
     latent_effectiveness: float | None = Field(default=None, ge=0, le=1)
-    exhaust_flow_ratio: float | None = Field(default=None, gt=0, le=1_000_000,
+    exhaust_flow_ratio: float | None = Field(default=None, ge=0.000001, le=1_000_000,
                                              description="Exhaust inlet dry-air mass flow divided by supply inlet dry-air mass flow. Defaults to 1 for a wheel.")
 
     @model_validator(mode="after")
@@ -581,14 +581,83 @@ def calculate_process(request: CalculationRequest | dict) -> dict:
     return _result(request, [_state_si(state, request.units, pressure) for state in request.states], pressure)
 
 
+def _wheel_outlets(previous: dict, step: ProcessStep, request: ProcessRequest, pressure: float, label: str) -> tuple[dict, dict]:
+    """Effectiveness model on inlet heat-capacity and dry-air mass bases.
+
+    The exhaust state follows conserved enthalpy and vapor, including the
+    moisture-dependent heat capacity. No condensate or frost is modeled.
+    """
+    exhaust = _state_si(step.exhaust, request.units, pressure)
+    ratio = step.exhaust_flow_ratio
+    sensible_effectiveness = step.sensible_effectiveness
+    latent_effectiveness = step.latent_effectiveness or 0.0
+    cp_supply = 1.006 + 1.86 * previous["humidity_ratio"]
+    cp_exhaust = 1.006 + 1.86 * exhaust["humidity_ratio"]
+    temperature = previous["dry_bulb"] + sensible_effectiveness * min(cp_supply, ratio * cp_exhaust) / cp_supply * (exhaust["dry_bulb"] - previous["dry_bulb"])
+    humidity = previous["humidity_ratio"] + latent_effectiveness * min(1.0, ratio) * (exhaust["humidity_ratio"] - previous["humidity_ratio"])
+    try:
+        supply_outlet = _from_tw(temperature, humidity, pressure, label)
+    except ValueError as error:
+        raise ValueError(f"Wheel supply outlet: {error} This dry-air wheel model excludes condensation and frost; reduce effectiveness or change the inlet conditions.") from error
+    delta_enthalpy = supply_outlet["enthalpy"] - previous["enthalpy"]
+    delta_humidity = supply_outlet["humidity_ratio"] - previous["humidity_ratio"]
+    exhaust_humidity = exhaust["humidity_ratio"] - delta_humidity / ratio
+    exhaust_enthalpy = exhaust["enthalpy"] - delta_enthalpy / ratio
+    # At full latent effectiveness subtraction may land an ulp below the
+    # numerical dry-air floor. The source states already share that floor.
+    if abs(exhaust_humidity - MIN_HUM_RATIO) < 1e-14:
+        exhaust_humidity = MIN_HUM_RATIO
+    exhaust_temperature = (exhaust_enthalpy - 2501 * exhaust_humidity) / (1.006 + 1.86 * exhaust_humidity)
+    try:
+        exhaust_outlet = _from_tw(exhaust_temperature, exhaust_humidity, pressure, "Wheel exhaust leaving")
+    except ValueError as error:
+        raise ValueError(f"Wheel exhaust outlet: {error} This dry-air wheel model excludes condensation and frost; reduce effectiveness or change the inlet conditions.") from error
+    is_ip = request.units == "IP"
+    mass = request.dry_air_mass_flow
+    mass_si = mass / (LB_PER_KG * 60) if mass is not None and is_ip else mass
+    if mass_si is not None and mass_si * ratio > 1_000_000:
+        raise ValueError("Wheel exhaust dry-air mass flow must not exceed 1,000,000 kg/s (132,277,357.31 lb/min).")
+    load_factor = 3412.14163312794 if is_ip else 1.0
+    water_factor = LB_PER_KG if is_ip else 1.0
+    sensible = cp_supply * (supply_outlet["dry_bulb"] - previous["dry_bulb"])
+    load = delta_enthalpy * mass_si * load_factor if mass_si is not None else None
+    moisture = delta_humidity * mass_si * 3600 * water_factor if mass_si is not None else None
+    return supply_outlet, {
+        "wheel_type": step.wheel_type,
+        "exhaust_inlet": _display_state(exhaust, request.units),
+        "exhaust_outlet": _display_state(exhaust_outlet, request.units),
+        "exhaust_flow_ratio": ratio,
+        "sensible_effectiveness": sensible_effectiveness,
+        "latent_effectiveness": latent_effectiveness,
+        "supply_dry_air_mass_flow": mass,
+        "exhaust_dry_air_mass_flow": mass * ratio if mass is not None else None,
+        "delta_enthalpy": delta_enthalpy * (1000 / BTU_PER_LB_TO_J_PER_KG if is_ip else 1),
+        "delta_humidity_ratio": delta_humidity,
+        "total_load": load,
+        "sensible_load": sensible * mass_si * load_factor if mass_si is not None else None,
+        "latent_load": (delta_enthalpy - sensible) * mass_si * load_factor if mass_si is not None else None,
+        "moisture_transfer_rate": moisture,
+        "exhaust_total_load": -load if load is not None else None,
+        "exhaust_moisture_transfer_rate": -moisture if moisture is not None else None,
+        "enthalpy_balance_residual": (delta_enthalpy + ratio * (exhaust_outlet["enthalpy"] - exhaust["enthalpy"])) * (1000 / BTU_PER_LB_TO_J_PER_KG if is_ip else 1),
+        "humidity_ratio_balance_residual": delta_humidity + ratio * (exhaust_outlet["humidity_ratio"] - exhaust["humidity_ratio"]),
+        "basis": "Sensible effectiveness uses the smaller inlet heat-capacity rate; latent effectiveness uses the smaller dry-air mass flow. Exhaust enthalpy and moisture follow conservation.",
+    }
+
+
 def simulate_process(request: ProcessRequest | dict) -> dict:
     request = ProcessRequest.model_validate(request)
     pressure = resolve_pressure(request)
     states = [_state_si(request.initial, request.units, pressure)]
-    for step in request.steps:
+    wheels = {}
+    for index, step in enumerate(request.steps):
         previous = states[-1]
-        label = step.label or {"sensible": "Sensible treatment", "cooling_coil": "Coil leaving", "evaporative": "Evaporative cooling", "humidification": "Isothermal humidification"}[step.kind]
-        if step.kind == "sensible":
+        label = step.label or {"sensible": "Sensible treatment", "cooling_coil": "Coil leaving", "evaporative": "Evaporative cooling", "humidification": "Isothermal humidification", "wheel": "Wheel supply leaving"}[step.kind]
+        if step.kind == "wheel":
+            outlet, wheels[index] = _wheel_outlets(previous, step, request, pressure, label)
+            states.append(outlet)
+            continue
+        elif step.kind == "sensible":
             t = temperature_to_si(step.target_dry_bulb, request.units)
             w = previous["humidity_ratio"]
         elif step.kind == "cooling_coil":
@@ -617,10 +686,24 @@ def simulate_process(request: ProcessRequest | dict) -> dict:
             w = previous["humidity_ratio"] + step.delta_humidity_ratio
         states.append(_from_tw(t, w, pressure, label))
     result = _result(request, states, pressure, kind="simulated_process")
+    for index, wheel in wheels.items():
+        segment = result["segments"][index]
+        segment["wheel"] = wheel
+        # Vapor removed from the supply crosses to exhaust. It is not liquid
+        # condensate and must not enter condensate totals in reports.
+        segment["condensate_rate"] = 0.0 if request.dry_air_mass_flow is not None else None
+        segment["moisture_transfer_rate"] = wheel["moisture_transfer_rate"]
+        segment["moisture_removed_rate"] = max(0.0, -wheel["moisture_transfer_rate"]) if wheel["moisture_transfer_rate"] is not None else None
     result["process_steps"] = [step.model_dump(exclude_none=True) for step in request.steps]
     result["chart_paths_si"] = _chart_paths(states, [step.kind for step in request.steps])
-    result["assumptions"][-1] = "Sensible steps hold humidity ratio; coil steps use specified leaving conditions; evaporative steps hold enthalpy; humidification steps hold dry-bulb temperature. Coil paths between endpoints are illustrative."
+    result["assumptions"][-1] = "Sensible steps hold humidity ratio; coil steps use specified leaving conditions; evaporative steps hold enthalpy; humidification steps hold dry-bulb temperature. Coil and wheel paths between endpoints are illustrative."
     result["assumptions"].append("Evaporative efficiency is the fraction of the temperature approach to adiabatic saturation under the constant-enthalpy model; liquid-water sensible enthalpy is neglected.")
+    if wheels:
+        result["assumptions"].extend([
+            "Wheel sensible effectiveness uses the minimum inlet moist-air heat-capacity rate. Latent effectiveness uses the minimum dry-air mass flow. Exhaust/supply flow ratio is based on dry-air mass, not volume.",
+            "Dry wheels transfer sensible heat only. Enthalpy wheels transfer sensible heat and water vapor; moisture removed from supply enters exhaust and is not condensate.",
+            "Wheel exhaust outlet conserves total moist-air enthalpy and water vapor. Both outlet states must be unsaturated or saturated; condensation, frost, leakage, carryover, pressure loss, motor heat and speed-control performance are not modeled.",
+        ])
     return result
 
 

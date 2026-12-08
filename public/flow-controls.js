@@ -94,7 +94,7 @@
     return;
   }
   const inputNumber = value => String(value);
-  const format = (value, digits = 2) => Number(value).toLocaleString('en-US', {maximumFractionDigits: digits});
+  const format = (value, digits = 2) => Number(value).toLocaleString('en-US', {maximumFractionDigits: Math.min(digits, 2)});
   let api, host, valueInput, unitInput, referenceInput, status, loadSummary, timer;
   const active = snapshot => snapshot.mode === 'process' && snapshot.preset !== 'mixing';
   function configFor(snapshot) {
@@ -136,6 +136,7 @@
       if (valueInput.validity.badInput) {setStatus('Enter a number for airflow.', true);config.value = 'invalid';}
       save(config);
     });
+    valueInput.addEventListener('blur', () => window.PsychroInputUnits.setDisplayValue(valueInput, configFor(api.getSnapshot()).value));
     unitInput.addEventListener('change', () => {
       const snapshot = api.getSnapshot(), config = configFor(snapshot), next = unitInput.value;
       try {
@@ -171,7 +172,7 @@
     host.querySelectorAll('input,select').forEach(control => {control.disabled = !visible;});
     if (!visible) {clearTimeout(timer);return;}
     const config = configFor(snapshot);
-    if (valueInput.value !== String(config.value) && document.activeElement !== valueInput) valueInput.value = config.value;
+    if (document.activeElement !== valueInput) window.PsychroInputUnits.setDisplayValue(valueInput, config.value);
     unitInput.value = config.unit;
     const labels = snapshot.states.map((state, index) => state.label || `State ${index + 1}`);
     if (referenceInput.dataset.labels !== JSON.stringify(labels)) {

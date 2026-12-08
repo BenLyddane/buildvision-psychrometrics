@@ -1,9 +1,13 @@
 /* Treatment controls stay beside the selected air state's inputs. */
 .process-continuation{margin:0 0 12px;min-width:0}
+.process-continuation:has(>.process-step-panel[hidden]):not(:has(>.process-quick-actions)){display:none}
 .process-quick-actions{display:flex;gap:5px;flex-wrap:wrap}
 .process-quick-actions button{flex:1;min-height:35px;padding:7px 8px;border:1px solid #e2e8f0;border-radius:6px;background:#fff;color:#475569;font:inherit;font-size:11px;white-space:nowrap;cursor:pointer}
 .process-quick-actions button:hover:not(:disabled),.process-quick-actions button[aria-expanded=true]{color:#3f31de;border-color:#abbbff;background:#e9eeff}
 .process-quick-actions button:disabled,.process-step-apply:disabled{opacity:.5;cursor:default}
+.workspace-input-pane .state-options-content .process-quick-actions{display:flex;flex-direction:column;gap:2px;margin-top:7px;padding-top:9px;border-top:1px solid #e2e8f0}
+.workspace-input-pane .state-options-content .process-quick-actions button{flex:auto;width:100%;border:0;background:transparent;text-align:left;padding:8px 9px;min-height:36px;font-size:12px}
+.workspace-input-pane .state-options-content .process-quick-actions button:hover:not(:disabled){background:#f8f9ff}
 .process-continuation button:focus-visible,.process-continuation select:focus-visible,.process-continuation input:focus-visible{outline:2px solid #3f31de;outline-offset:2px}
 .process-step-panel{padding:12px;margin-top:8px;border:1px solid #cdd4fd;border-radius:8px;background:#f8f9ff}
 .process-step-panel[hidden]{display:none!important}
@@ -25,3 +29,6 @@
 .process-step-apply{display:block;width:100%;padding:9px 12px;min-height:36px;border:1px solid #3f31de;border-radius:6px;background:#3f31de;color:#fff;font:inherit;font-size:12px;font-weight:500;cursor:pointer}
 .process-step-apply:hover:not(:disabled){background:#3226bc}
 @media(max-width:800px){.process-quick-actions button,.process-step-apply,.process-step-type select,.process-step-field select,.process-step-value input{min-height:44px}.process-quick-actions button{font-size:12px}.process-step-close{padding:7px 0 7px 7px}.process-step-panel{padding:12px}}
+
+.wheel-exhaust-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;grid-column:1/-1;min-width:0}
+@media(max-width:420px){.wheel-exhaust-fields{grid-template-columns:1fr}.process-step-fields:has(.wheel-exhaust-fields){grid-template-columns:1fr}}

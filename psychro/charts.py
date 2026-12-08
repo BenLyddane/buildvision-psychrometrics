@@ -46,6 +46,11 @@ def _path(points) -> str:
     return " ".join(("M" if i == 0 else "L") + f"{x:.3f},{y:.3f}" for i, (x, y) in enumerate(points))
 
 
+def _label_number(value: float) -> str:
+    text = f"{value:.2f}".rstrip("0").rstrip(".")
+    return "0" if text == "-0" else text
+
+
 def chart_geometry(result: dict) -> dict:
     bounds = chart_bounds(result["chart_points_si"])
     top = TOP
@@ -92,7 +97,6 @@ def render_svg(result: dict) -> str:
     height = legend_top + 58 * rows + 63
     samples = [t_min + (t_max - t_min) * i / 500 for i in range(501)]
     saturation = [(t, psy.GetSatHumRatio(t, pressure)) for t in samples]
-    sat_path = _path((x(t), y(w)) for t, w in saturation)
     envelope = _path([(left, bottom), *((x(t), y(w)) for t, w in saturation), (right, bottom)]) + " Z"
     title_size = 27 if len(result["title"]) < 65 else 21
     show_logo = result.get("chart_options", {}).get("show_logo", True)
@@ -115,7 +119,7 @@ def render_svg(result: dict) -> str:
         f'<g data-chart-logo="true"{logo_visibility}><g transform="translate(46 25) scale(.145)" aria-label="BuildVision logo"><path d="{_logo_path}" fill="#4A3AFF"/></g>',
         '<text x="88" y="46" font-size="14" font-weight="700" letter-spacing="1.2" fill="#3F31DE">BUILDVISION PSYCHROMETRICS</text></g>',
         f'<text x="46" y="{86-header_offset}" font-size="{title_size}" font-weight="600"{fit}>{_escape(result["title"])}</text>',
-        f'<text x="47" y="{112-header_offset}" font-size="12" fill="#4D5968">Barometric pressure: {result["pressure"]:.3f} {_escape(result["units"]["pressure"])}  ·  {units} units  ·  {len(points)} air state{"s" if len(points) != 1 else ""}</text>',
+        f'<text x="47" y="{112-header_offset}" font-size="12" fill="#4D5968">Barometric pressure: {_label_number(result["pressure"])} {_escape(result["units"]["pressure"])}  ·  {units} units  ·  {len(points)} air state{"s" if len(points) != 1 else ""}</text>',
     ]
     process_screen_points = [(x(p["dry_bulb"]), y(p["humidity_ratio"]))
                              for segment in result.get("chart_paths_si", []) for p in segment["points"]]
@@ -131,7 +135,8 @@ def render_svg(result: dict) -> str:
     for i, (family, color, label, dash) in enumerate(keys):
         key_x = 47 + i * 342
         dash_attr = f' stroke-dasharray="{dash}"' if dash else ''
-        out.extend([f'<g data-layer="{family}"><path d="M{key_x},{142-header_offset} h25" stroke="{color}" stroke-width="1.4"{dash_attr}/>',
+        parameter = {"rh": "relative_humidity", "wetbulb": "wet_bulb", "volume": "specific_volume"}.get(family, family)
+        out.extend([f'<g data-layer="{family}" data-family-key="{family}" data-parameter="{parameter}"><path d="M{key_x},{142-header_offset} h25" stroke="{color}" stroke-width="1.4"{dash_attr}/>',
                     f'<text x="{key_x+33}" y="{146-header_offset}" font-size="11" fill="#455160">{_escape(label)}</text></g>'])
     attrs = " ".join(f'data-{name.replace("_", "-")}="{value}"' for name, value in g.items())
     out.extend([f'<g id="chart-plot" {attrs}>',
@@ -140,10 +145,10 @@ def render_svg(result: dict) -> str:
     for value in _ticks(t_display_min, t_display_max, minor_t_step):
         temperature = (value - 32) * 5 / 9 if is_ip else value
         major = abs(value / major_t_step - round(value / major_t_step)) < 1e-6
-        out.append(f'<path d="M{x(temperature):.3f},{top} V{bottom}" stroke="{"#B8C0C9" if major else "#E1E5E9"}" stroke-width="{.8 if major else .45}"/>')
+        out.append(f'<path data-family="drybulb" data-value-si="{temperature:.9f}" data-parameter="dry_bulb" data-value="{_label_number(value)} {t_unit}" data-major="{str(major).lower()}" d="M{x(temperature):.3f},{top} V{bottom}" stroke="{"#B8C0C9" if major else "#E1E5E9"}" stroke-width="{.8 if major else .45}"/>')
     for value in _ticks(0, w_max * w_factor, minor_w_step):
         major = abs(value / major_w_step - round(value / major_w_step)) < 1e-6
-        out.append(f'<path d="M{left},{y(value / w_factor):.3f} H{right}" stroke="{"#B8C0C9" if major else "#E1E5E9"}" stroke-width="{.8 if major else .45}"/>')
+        out.append(f'<path data-family="humidity" data-value-si="{value / w_factor:.12f}" data-parameter="humidity_ratio" data-value="{_label_number(value)} {_escape(w_unit)}" data-major="{str(major).lower()}" d="M{left},{y(value / w_factor):.3f} H{right}" stroke="{"#B8C0C9" if major else "#E1E5E9"}" stroke-width="{.8 if major else .45}"/>')
     out.append('</g>')
     edge_labels = []
 
@@ -162,16 +167,16 @@ def render_svg(result: dict) -> str:
                 curve.append((t, psy.GetHumRatioFromEnthalpyAndTDryBulb(h * 1000, t)))
         if len(curve) < 2:
             continue
-        out.append(f'<path data-family="enthalpy" data-value-si="{h:.9f}" data-parameter="enthalpy" data-value="{display_h:g} {_escape(h_unit)}" d="{_path((x(t), y(w)) for t, w in curve)}" fill="none" stroke="#8997A4" stroke-width=".65"/>')
+        out.append(f'<path data-family="enthalpy" data-value-si="{h:.9f}" data-parameter="enthalpy" data-value="{_label_number(display_h)} {_escape(h_unit)}" d="{_path((x(t), y(w)) for t, w in curve)}" fill="none" stroke="#8997A4" stroke-width=".65"/>')
         if h_sat_low <= h <= h_sat_high:
             ts = _bisect(lambda t: psy.GetSatAirEnthalpy(t, pressure) / 1000, h, t_min, t_max)
             ws = psy.GetSatHumRatio(ts, pressure)
             if ws <= w_max and 8 < x(ts) - left:
-                edge_labels.append(f'<g data-layer="enthalpy"><path d="M{x(ts)-5:.3f},{y(ws)-5:.3f} L{x(ts)+2:.3f},{y(ws)+2:.3f}" stroke="#657585" stroke-width=".8"/><text data-scale="enthalpy" data-value-si="{h:.9f}" x="{x(ts)-10:.3f}" y="{y(ws)-8:.3f}" text-anchor="end" font-size="10" fill="#526475">{display_h:g}</text></g>')
+                edge_labels.append(f'<g data-layer="enthalpy"><path data-scale="enthalpy" data-value-si="{h:.9f}" data-parameter="enthalpy" data-value="{_label_number(display_h)} {_escape(h_unit)}" d="M{x(ts)-5:.3f},{y(ws)-5:.3f} L{x(ts)+2:.3f},{y(ws)+2:.3f}" stroke="#657585" stroke-width=".8"/><text data-scale="enthalpy" data-value-si="{h:.9f}" data-parameter="enthalpy" data-value="{_label_number(display_h)} {_escape(h_unit)}" x="{x(ts)-10:.3f}" y="{y(ws)-8:.3f}" text-anchor="end" font-size="10" fill="#526475">{_label_number(display_h)}</text></g>')
             elif ws > w_max:
                 tt = psy.GetTDryBulbFromEnthalpyAndHumRatio(h * 1000, w_max)
                 if t_min <= tt <= t_max:
-                    edge_labels.append(f'<g data-layer="enthalpy"><text data-scale="enthalpy" data-value-si="{h:.9f}" x="{x(tt):.3f}" y="{top-9}" text-anchor="middle" font-size="10" fill="#526475">{display_h:g}</text></g>')
+                    edge_labels.append(f'<g data-layer="enthalpy"><text data-scale="enthalpy" data-value-si="{h:.9f}" data-parameter="enthalpy" data-value="{_label_number(display_h)} {_escape(h_unit)}" x="{x(tt):.3f}" y="{top-9}" text-anchor="middle" font-size="10" fill="#526475">{_label_number(display_h)}</text></g>')
     out.append('</g>')
 
     # Thermodynamic wet-bulb curves are distinct from constant-enthalpy lines.
@@ -183,11 +188,11 @@ def render_svg(result: dict) -> str:
         curve = [(t, w) for t, w in curve if w > 1.00001e-7]
         if len(curve) < 2:
             continue
-        out.append(f'<path data-family="wetbulb" data-value-si="{wb:.9f}" data-parameter="wet_bulb" data-value="{display_wb:g} {t_unit}" d="{_path((x(t), y(w)) for t, w in curve)}" fill="none" stroke="#43788B" stroke-width=".75" stroke-dasharray="2 3"/>')
+        out.append(f'<path data-family="wetbulb" data-value-si="{wb:.9f}" data-parameter="wet_bulb" data-value="{_label_number(display_wb)} {t_unit}" d="{_path((x(t), y(w)) for t, w in curve)}" fill="none" stroke="#43788B" stroke-width=".75" stroke-dasharray="2 3"/>')
         visible = [(t, w) for t, w in curve if .07 * w_max < w < .93 * w_max and t > wb + (t_max-t_min)*.055]
         if visible:
             t, w = next(((t, w) for t, w in visible if label_clear(t, w)), visible[0])
-            out.append(f'<text data-scale="wetbulb" data-value-si="{wb:.9f}" x="{x(t):.3f}" y="{y(w)-5:.3f}" font-size="9.5" fill="#275D71" stroke="#FFF" stroke-width="3" paint-order="stroke">{display_wb:g}° wb</text>')
+            out.append(f'<text data-scale="wetbulb" data-value-si="{wb:.9f}" data-parameter="wet_bulb" data-value="{_label_number(display_wb)} {t_unit}" x="{x(t):.3f}" y="{y(w)-5:.3f}" font-size="9.5" fill="#275D71" stroke="#FFF" stroke-width="3" paint-order="stroke">{_label_number(display_wb)}° wb</text>')
     out.append('</g>')
 
     # Specific volume and density are inverted through PsychroLib's ideal-gas
@@ -215,11 +220,11 @@ def render_svg(result: dict) -> str:
                     curve.append((t, w))
             if len(curve) < 2:
                 continue
-            out.append(f'<path data-family="{family}" data-value-si="{value:.9f}" data-parameter="{parameter}" data-value="{display_value:g} {_escape(label_unit)}" d="{_path((x(t), y(w)) for t, w in curve)}" fill="none" stroke="{color}" stroke-width=".8" stroke-dasharray="6 3"/>')
+            out.append(f'<path data-family="{family}" data-value-si="{value:.9f}" data-parameter="{parameter}" data-value="{_label_number(display_value)} {_escape(label_unit)}" d="{_path((x(t), y(w)) for t, w in curve)}" fill="none" stroke="{color}" stroke-width=".8" stroke-dasharray="6 3"/>')
             label_points = [(t, w) for t, w in curve if w <= psy.GetSatHumRatio(t, pressure) and w >= w_max * (.12 if family == "volume" else .20)]
             if label_points:
                 t, w = label_points[0]
-                out.append(f'<text data-scale="{family}" data-value-si="{value:.9f}" x="{x(t)+4:.3f}" y="{y(w)-4:.3f}" font-size="9.5" fill="{color}" stroke="#FFF" stroke-width="3" paint-order="stroke">{display_value:g}{" v" if family == "volume" else " ρ"}</text>')
+                out.append(f'<text data-scale="{family}" data-value-si="{value:.9f}" data-parameter="{parameter}" data-value="{_label_number(display_value)} {_escape(label_unit)}" x="{x(t)+4:.3f}" y="{y(w)-4:.3f}" font-size="9.5" fill="{color}" stroke="#FFF" stroke-width="3" paint-order="stroke">{_label_number(display_value)}{" v" if family == "volume" else " ρ"}</text>')
         out.append('</g>')
     out.append('</g><g data-layer="rh">')
     for rh in range(10, 101, 10):
@@ -235,10 +240,10 @@ def render_svg(result: dict) -> str:
         label_x = x(label_t) + (8 if rh == 100 else -4)
         label_y = y(label_w) + (10 if rh == 100 else -5)
         anchor = "start" if rh == 100 else "end"
-        out.append(f'<text data-scale="rh" data-value-si="{rh}" x="{label_x:.3f}" y="{label_y:.3f}" font-size="10" text-anchor="{anchor}" font-weight="500" fill="#344555" stroke="#FFF" stroke-width="3" paint-order="stroke">{rh}%</text>')
+        out.append(f'<text data-scale="rh" data-value-si="{rh}" data-parameter="{"saturation" if rh == 100 else "relative_humidity"}" data-value="{rh}%" x="{label_x:.3f}" y="{label_y:.3f}" font-size="10" text-anchor="{anchor}" font-weight="500" fill="#344555" stroke="#FFF" stroke-width="3" paint-order="stroke">{rh}%</text>')
     out.append('</g></g>')  # RH, rectangular plot clipping
     out.extend(edge_labels)
-    out.extend(['<g data-layer="density" style="display:none">',
+    out.extend(['<g data-layer="density" data-family-key="density" data-parameter="density" style="display:none">',
                 f'<path d="M{left+20},{top+28} h25" stroke="#9A6034" stroke-width="1.1" stroke-dasharray="6 3"/>',
                 f'<text x="{left+53}" y="{top+32}" font-size="11" fill="#865029">Moist-air density ({rho_unit})</text>', '</g>'])
     out.append('<g data-layer="process" clip-path="url(#plot-clip)">')
@@ -256,8 +261,9 @@ def render_svg(result: dict) -> str:
                 line[-1] = (bx - (bx - ax) * remaining / distance, by - (by - ay) * remaining / distance)
                 remaining = 0
         if len(line) > 1:
+            connection = f'{points[process_path["from"]]["label"]} → {points[process_path["to"]]["label"]}'
             out.extend([f'<path d="{_path(line)}" stroke="#FFF" stroke-width="4.6" fill="none"/>',
-                        f'<path data-parameter="process" d="{_path(line)}" stroke="#3F31DE" stroke-width="2.1" fill="none" marker-end="url(#flow-arrow)"/>'])
+                        f'<path data-parameter="process" data-value="{_escape(connection)}" data-process-kind="{_escape(process_path["kind"])}" data-illustrative="{str(process_path["illustrative"]).lower()}" d="{_path(line)}" stroke="#3F31DE" stroke-width="2.1" fill="none" marker-end="url(#flow-arrow)"/>'])
     out.append('</g>')
     for i, point in enumerate(points):
         px, py = x(point["dry_bulb"]), y(point["humidity_ratio"])
@@ -268,19 +274,23 @@ def render_svg(result: dict) -> str:
             f'<circle data-state-marker="true" cx="{px:.3f}" cy="{py:.3f}" r="9" fill="{color}" stroke="#FFF" stroke-width="2"/>',
             f'<text x="{px:.3f}" y="{py+3.5:.3f}" font-size="9" text-anchor="middle" font-weight="700" fill="#FFF">{i+1}</text>', '</g>'])
     out.append('</g>')  # chart-plot
-    out.append(f'<path d="M{left},{bottom} H{right} V{top}" fill="none" stroke="#455565" stroke-width="1.2"/>')
+    out.extend([
+        f'<path data-axis="drybulb" data-parameter="dry_bulb" d="M{left},{bottom} H{right}" fill="none" stroke="#455565" stroke-width="1.2"/>',
+        f'<path data-axis="humidity" data-parameter="humidity_ratio" d="M{right},{bottom} V{top}" fill="none" stroke="#455565" stroke-width="1.2"/>'])
     for value in _ticks(t_display_min, t_display_max, major_t_step):
         t = (value - 32) * 5 / 9 if is_ip else value
-        out.extend([f'<path d="M{x(t):.3f},{bottom} v6" stroke="#455565"/>',
-                    f'<text x="{x(t):.3f}" y="{bottom+25}" text-anchor="middle" font-size="12" fill="#334456">{value:g}</text>'])
+        attrs = f'data-scale="drybulb" data-value-si="{t:.9f}" data-parameter="dry_bulb" data-value="{_label_number(value)} {t_unit}"'
+        out.extend([f'<path {attrs} d="M{x(t):.3f},{bottom} v6" stroke="#455565"/>',
+                    f'<text {attrs} x="{x(t):.3f}" y="{bottom+25}" text-anchor="middle" font-size="12" fill="#334456">{_label_number(value)}</text>'])
     for value in _ticks(0, w_max * w_factor, major_w_step):
-        out.extend([f'<path d="M{right},{y(value / w_factor):.3f} h6" stroke="#455565"/>',
-                    f'<text x="{right+13}" y="{y(value / w_factor)+4:.3f}" font-size="12" fill="#334456">{value:g}</text>'])
+        attrs = f'data-scale="humidity" data-value-si="{value / w_factor:.12f}" data-parameter="humidity_ratio" data-value="{_label_number(value)} {_escape(w_unit)}"'
+        out.extend([f'<path {attrs} d="M{right},{y(value / w_factor):.3f} h6" stroke="#455565"/>',
+                    f'<text {attrs} x="{right+13}" y="{y(value / w_factor)+4:.3f}" font-size="12" fill="#334456">{_label_number(value)}</text>'])
     out.extend([
-        f'<text data-parameter="dry_bulb" x="{left+plot_w/2}" y="{bottom+52}" text-anchor="middle" font-size="14" font-weight="600" fill="#24384A">Dry-bulb temperature ({t_unit})</text>',
-        f'<text data-parameter="humidity_ratio" x="{right+66}" y="{top+plot_h/2}" transform="rotate(-90 {right+66} {top+plot_h/2})" text-anchor="middle" font-size="13" font-weight="600" fill="#24384A">Humidity ratio ({w_unit})</text>',
+        f'<text data-axis="drybulb" data-parameter="dry_bulb" x="{left+plot_w/2}" y="{bottom+52}" text-anchor="middle" font-size="14" font-weight="600" fill="#24384A">Dry-bulb temperature ({t_unit})</text>',
+        f'<text data-axis="humidity" data-parameter="humidity_ratio" x="{right+66}" y="{top+plot_h/2}" transform="rotate(-90 {right+66} {top+plot_h/2})" text-anchor="middle" font-size="13" font-weight="600" fill="#24384A">Humidity ratio ({w_unit})</text>',
         '<g data-layer="dewpoint" style="display:none">',
-        f'<path d="M{right+109},{top} V{bottom}" stroke="#2E7A80" stroke-width=".9"/>'])
+        f'<path data-axis="dewpoint" data-parameter="dew_point" d="M{right+109},{top} V{bottom}" stroke="#2E7A80" stroke-width=".9"/>'])
     dp_low = max(-80, psy.GetTDewPointFromHumRatio(t_max, 1e-7, pressure))
     dp_high = min(t_max, psy.GetTDewPointFromHumRatio(t_max, w_max, pressure))
     dp_step = _nice_step(temperature_from_si(dp_high, units) - temperature_from_si(dp_low, units), 18)
@@ -288,9 +298,10 @@ def render_svg(result: dict) -> str:
         dp = (display_dp - 32) * 5 / 9 if is_ip else display_dp
         w = psy.GetHumRatioFromTDewPoint(dp, pressure)
         if w >= w_max * .02:
-            out.extend([f'<path d="M{right+109},{y(w):.3f} h5" stroke="#2E7A80"/>',
-                        f'<text data-scale="dewpoint" data-value-si="{dp:.9f}" x="{right+120}" y="{y(w)+3:.3f}" font-size="10" fill="#2E7A80">{display_dp:g}</text>'])
-    out.extend([f'<text x="{right+170}" y="{top+plot_h/2}" transform="rotate(-90 {right+170} {top+plot_h/2})" text-anchor="middle" font-size="12" fill="#2E7A80">Dew-point temperature ({t_unit})</text>', '</g>'])
+            attrs = f'data-scale="dewpoint" data-value-si="{dp:.9f}" data-humidity-ratio-si="{w:.12f}" data-parameter="dew_point" data-value="{_label_number(display_dp)} {t_unit}"'
+            out.extend([f'<path {attrs} d="M{right+109},{y(w):.3f} h5" stroke="#2E7A80"/>',
+                        f'<text {attrs} x="{right+120}" y="{y(w)+3:.3f}" font-size="10" fill="#2E7A80">{_label_number(display_dp)}</text>'])
+    out.extend([f'<text data-axis="dewpoint" data-parameter="dew_point" x="{right+170}" y="{top+plot_h/2}" transform="rotate(-90 {right+170} {top+plot_h/2})" text-anchor="middle" font-size="12" fill="#2E7A80">Dew-point temperature ({t_unit})</text>', '</g>'])
     # Keep the state legend outside the plotting rectangle, even for 12 states.
     out.append(f'<path d="M47,{legend_top-21} H1393" stroke="#DDE2E8"/>')
     for i, (point, state) in enumerate(zip(points, states)):

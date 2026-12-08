@@ -187,3 +187,42 @@
 .workspace-input-pane .process-editor-step{padding:8px}
 .workspace-input-pane .state-card[data-calculated=true] .state-fields{display:none}
 .workspace-input-pane .state-card[data-calculated=true] .state-input-note{display:block;margin:8px 0;font-size:11px;line-height:1.6}
+
+/* Each primary tab owns the complete workspace surface. */
+.workspace-unified>#process-presets{display:none!important}
+.workspace-preset-control{display:block;margin:0 0 16px}
+.workspace-preset-control>span{display:block;margin-bottom:8px;font-size:12px;font-weight:500;color:#64748b}
+.workspace-preset-control select{width:100%;min-height:40px;font-size:13px}
+@media(min-width:801px){
+  .workspace-unified .workspace-context-actions{flex:1}
+  .workspace-unified .process-airflow{flex:0 1 auto}
+  .workspace-unified .context-tools-menu{order:10}
+}
+.workspace-equations>.chart-heading,
+.workspace-equations>.chart-toolbar,
+.workspace-equations .workspace-context-bar,
+.workspace-equations>.mobile-state-summary,
+.workspace-equations>.mobile-workspace-tabs,
+.workspace-equations .workspace-actions,
+.workspace-equations .studio-tools,
+.workspace-equations .workspace-body>.workspace-pane{display:none!important}
+.workspace-unified.workspace-equations>.workspace-body{display:flex;flex-direction:column;min-height:0;overflow:hidden}
+.workspace-equations #workspace-drawer:not([hidden]){position:static;inset:auto;flex:1;width:100%;height:100%;max-height:none;min-height:0;border:0;box-shadow:none;overflow:hidden}
+.workspace-equations .context-drawer-header{padding:20px 24px;background:#fff}
+.workspace-equations .context-drawer-header h3{font-size:20px}
+.workspace-equations .context-drawer-tools{display:none}
+.workspace-equations .context-drawer-content .equations-panel>#equations{padding:20px 24px}
+.workspace-equations .context-drawer-content .equation-explorer-grid{grid-template-columns:260px minmax(0,1fr);gap:24px}
+.workspace-equations .context-drawer-content .equation-navigation{position:sticky;top:0;max-height:calc(100dvh - 260px)}
+.workspace-equations .context-drawer-content .equation-list{max-height:none}
+.workspace-equations .context-drawer-content .equation-detail-header{margin-top:0}
+.workspace-equations .context-drawer-content .equation-detail-header h3{font-size:21px}
+.workspace-equations .context-drawer-content .equation-result-values{grid-template-columns:repeat(3,minmax(0,1fr))}
+.workspace-equations #workspace-drawer .equation-reference-detail{display:block}
+@media(max-width:800px){
+  .workspace-equations .context-drawer-header{padding:16px}
+  .workspace-equations .context-drawer-content .equations-panel>#equations{padding:16px}
+  .workspace-equations .context-drawer-content .equation-explorer-grid{grid-template-columns:minmax(0,1fr);gap:16px}
+  .workspace-equations .context-drawer-content .equation-navigation{position:static;max-height:180px}
+  .workspace-equations .context-drawer-content .equation-result-values{grid-template-columns:1fr}
+}

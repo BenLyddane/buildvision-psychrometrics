@@ -25,4 +25,13 @@
 .process-editor-status{font-size:11px;line-height:1.5;color:#64748b;margin-top:9px;overflow-wrap:anywhere}
 .process-editor-status.is-error{color:#a33d2c;background:#fff4f0;border:1px solid #f1d8d0;border-radius:6px;padding:9px}
 .process-parameter-editor.has-draft .process-editor-heading>span{color:#3f31de}
+.process-wheel-type select,.process-wheel-property-name select{width:100%;max-width:100%;min-width:0;background:#fff;font-size:11px;min-height:35px;padding:7px 26px 7px 8px}
+.process-wheel-exhaust{min-width:0;margin:12px 0 0;padding:9px;border:1px solid #dce2ec;border-radius:6px;background:#fff}
+.process-wheel-exhaust legend{font-size:11px;font-weight:500;color:#334155}
+.process-wheel-exhaust>p{font-size:10px;line-height:1.5;color:#64748b;margin:0 0 9px}
+.process-wheel-property+.process-wheel-property{margin-top:12px}
+.process-wheel-property-name{display:block;min-width:0;margin-bottom:6px}
+.process-wheel-property-name>span{display:block;font-size:10px;color:#64748b;margin-bottom:4px}
+.process-wheel-property .process-parameter-value{grid-template-columns:minmax(0,1fr) minmax(75px,100px)}
 @media(max-width:740px){.process-step-heading select,.process-parameter-value input,.process-parameter-value select,.process-step-name input{min-height:44px;font-size:16px}.process-editor-actions button,.process-step-heading button{min-height:44px;font-size:12px}.process-parameter-value{grid-template-columns:minmax(0,1fr) 105px}}
+@media(max-width:740px){.process-wheel-type select,.process-wheel-property-name select{min-height:44px;font-size:16px}.process-wheel-exhaust{padding:9px}.process-wheel-property .process-parameter-value{grid-template-columns:minmax(0,1fr) 105px}.process-wheel-property-name>span,.process-wheel-exhaust>p{font-size:11px}}

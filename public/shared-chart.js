@@ -13,7 +13,7 @@
     result = await response.json();
     document.getElementById('shared-title').textContent = result.title;
     document.title = `${result.title} | BuildVision Psychrometrics`;
-    document.getElementById('shared-pressure').textContent = `${result.pressure.toFixed(3)} ${result.units.pressure} · ${result.units.system} units`;
+    document.getElementById('shared-pressure').textContent = `${result.pressure.toFixed(2)} ${result.units.pressure} · ${result.units.system} units`;
     controller = window.initChart(container, result);
     const defaults=['grid','rh','enthalpy','wetbulb','volume'];
     const layerInputs = [...panel.querySelectorAll('input[data-layer]')];
@@ -63,8 +63,11 @@
       catch{exportStatus.textContent='Unable to copy the link. Check clipboard permissions and try again.';}
       finally{button.disabled=false;}
     });
+    const wheelResults = document.createElement('div');
+    wheelResults.innerHTML = window.PsychroWheelResults?.render(result) || '';
+    document.getElementById('shared-meta').before(wheelResults);
     const meta = document.getElementById('shared-meta');
-    for (const text of [`${result.states.length} air states`, `${result.pressure.toFixed(3)} ${result.units.pressure}`, `${result.engine.name} ${result.engine.version}`, `Calculation ${result.calculation_id.slice(0, 12)}`]) {
+    for (const text of [`${result.states.length} air states`, `${result.pressure.toFixed(2)} ${result.units.pressure}`, `${result.engine.name} ${result.engine.version}`, `Calculation ${result.calculation_id.slice(0, 12)}`]) {
       const item = document.createElement('span'); item.textContent = text; meta.append(item);
     }
     for (const text of result.assumptions || []) { const item = document.createElement('li'); item.textContent = text; document.getElementById('shared-assumptions').append(item); }

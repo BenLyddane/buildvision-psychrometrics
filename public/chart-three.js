@@ -103,7 +103,7 @@ function cleanupGroup(group) {
 }
 
 function format(value, digits = 1) {
-  return Number(value).toLocaleString('en-US', {maximumFractionDigits:digits,minimumFractionDigits:digits});
+  return Number(value).toLocaleString('en-US', {maximumFractionDigits:Math.min(digits,2)});
 }
 
 /** Mount one isolated 3D chart. All result coordinates must come from the server. */

@@ -51,7 +51,16 @@ def _plain(value):
 
 
 def _num(value, places=2):
+    places = min(places, 2)
     return "Not supplied" if value is None else f"{value:,.{places}f}"
+
+
+def _humidity_unit(units):
+    return "grains/lb dry air" if units["system"] == "IP" else "g/kg dry air"
+
+
+def _humidity_num(value, units):
+    return _num(value * (7000 if units["system"] == "IP" else 1000))
 
 
 @lru_cache(maxsize=1)
@@ -106,12 +115,45 @@ def _basis(result):
 
 def _source_lines(result):
     lines = ["PsychroLib documentation: https://psychrometrics.github.io/psychrolib/api_docs.html"]
+    if any(segment.get("wheel") for segment in result.get("segments", [])):
+        lines.append("Effectiveness model reference: https://bigladdersoftware.com/epx/docs/22-1/engineering-reference/heat-exchangers.html")
     # Cite weather data only when an actual source is attached to this result.
     location = result.get("location") or result.get("location_context")
     if isinstance(location, dict) and isinstance(location.get("source"), dict):
         source = location["source"]
         lines.extend([f'Location: {location.get("name", "")}. {source.get("dataset", "")}.', source.get("url", "")])
     return [line for line in lines if line]
+
+
+def _wheel_state_rows(result, segment):
+    units = result["units"]
+    wheel = segment["wheel"]
+    states = [result["states"][segment["from"]], result["states"][segment["to"]],
+              wheel["exhaust_inlet"], wheel["exhaust_outlet"]]
+    rows = [["Air property", "Supply inlet", "Supply leaving", "Exhaust inlet", "Exhaust leaving"]]
+    for key, label, unit, places in [
+        ("dry_bulb", "Dry bulb", "temperature", 2),
+        ("wet_bulb", "Wet bulb", "temperature", 2),
+        ("dew_point", "Dew point", "temperature", 2),
+        ("relative_humidity", "Relative humidity", "relative_humidity", 1),
+        ("humidity_ratio", "Humidity ratio", "humidity_ratio", 6),
+        ("enthalpy", "Enthalpy", "enthalpy", 2),
+        ("specific_volume", "Specific volume", "specific_volume", 4),
+        ("density", "Moist-air density", "density", 4),
+    ]:
+        display_unit = _humidity_unit(units) if key == "humidity_ratio" else units[unit]
+        values = [_humidity_num(state[key], units) if key == "humidity_ratio" else _num(state[key], places) for state in states]
+        rows.append([f'{label} ({display_unit})', *values])
+    rows.append([f'Dry-air flow ({units["mass_flow"]})',
+                 *[_num(wheel["supply_dry_air_mass_flow"], 4)] * 2,
+                 *[_num(wheel["exhaust_dry_air_mass_flow"], 4)] * 2])
+    return rows
+
+
+def _wheel_settings(wheel):
+    return (f'Sensible effectiveness: {_num(wheel["sensible_effectiveness"] * 100, 1)}%. '
+            f'Latent effectiveness: {_num(wheel["latent_effectiveness"] * 100, 1)}%. '
+            f'Exhaust/supply dry-air mass ratio: {_num(wheel["exhaust_flow_ratio"], 4)}.')
 
 
 def render_report(result: dict) -> bytes:
@@ -182,10 +224,25 @@ def render_report(result: dict) -> bytes:
     summaries = [[p(label, small), p(value, ParagraphStyle("stat", parent=heading, fontSize=20, leading=25)), p(unit, small)] for label, value, unit in _summary(result)]
     cards = Table([summaries], colWidths=[content_w / 3] * 3)
     cards.setStyle(TableStyle([("BACKGROUND", (0,0),(-1,-1),colors.HexColor("#"+PALE)),("BOX",(0,0),(-1,-1),0.5,colors.HexColor("#"+BORDER)),("VALIGN",(0,0),(-1,-1),"TOP"),("LEFTPADDING",(0,0),(-1,-1),14),("TOPPADDING",(0,0),(-1,-1),8),("BOTTOMPADDING",(0,0),(-1,-1),8)]))
-    rows = [["Air state", f'Dry bulb\n{units["temperature"]}', f'Wet bulb\n{units["temperature"]}', f'Dew point\n{units["temperature"]}', "RH\n%", f'Humidity ratio\n{units["humidity_ratio"]}', f'Enthalpy\n{units["enthalpy"]}']]
+    rows = [["Air state", f'Dry bulb\n{units["temperature"]}', f'Wet bulb\n{units["temperature"]}', f'Dew point\n{units["temperature"]}', "RH\n%", f'Humidity ratio\n{_humidity_unit(units)}', f'Enthalpy\n{units["enthalpy"]}']]
     for index, state in enumerate(result["states"]):
-        rows.append([f'{index + 1}. {_plain(state["label"])}', _num(state["dry_bulb"]), _num(state["wet_bulb"]), _num(state["dew_point"]), _num(state["relative_humidity"], 1), _num(state["humidity_ratio"], 6), _num(state["enthalpy"])])
+        rows.append([f'{index + 1}. {_plain(state["label"])}', _num(state["dry_bulb"]), _num(state["wet_bulb"]), _num(state["dew_point"]), _num(state["relative_humidity"], 1), _humidity_num(state["humidity_ratio"], units), _num(state["enthalpy"])])
     story.extend([table(rows, [content_w * value for value in [.28,.10,.10,.10,.08,.17,.17]]), Spacer(1, 12), p("Humidity ratio and enthalpy are per unit mass of dry air. Enthalpy uses the PsychroLib SI reference in both unit systems.", small)])
+    for segment in result.get("segments", []):
+        if not segment.get("wheel"):
+            continue
+        wheel = segment["wheel"]
+        name = "Dry sensible wheel" if wheel["wheel_type"] == "dry" else "Enthalpy recovery wheel"
+        story.extend([PageBreak(), p(f'{name}: step {segment["to"]}', heading),
+                      p(_wheel_settings(wheel), small),
+                      table(_wheel_state_rows(result, segment), [content_w * value for value in [.32, .17, .17, .17, .17]]),
+                      Spacer(1, 12)])
+        rows = [[f'Total heat ({units["load"]})', f'Sensible heat ({units["load"]})',
+                 f'Latent heat ({units["load"]})', f'Vapor transfer ({units["water_rate"]})'],
+                [_num(wheel[key]) for key in ("total_load", "sensible_load", "latent_load", "moisture_transfer_rate")]]
+        story.extend([table(rows, [content_w / 4] * 4), Spacer(1, 10),
+                      p("Signed transfers refer to the supply stream. Exhaust total heat and vapor transfer are equal and opposite. Transferred vapor is not condensate.", small),
+                      p(wheel["basis"], small)])
     story.extend([PageBreak(), p("Process loads and calculation basis", heading), cards, Spacer(1, 14)])
     segments = result.get("segments", [])
     if segments:
@@ -287,13 +344,30 @@ def render_slides(result: dict) -> bytes:
     for offset in range(0, len(result["states"]), 6):
         states = result["states"][offset:offset + 6]
         slide = new_slide("State properties" if len(result["states"]) <= 6 else f'Air states {offset + 1} to {offset + len(states)}', "STATE PROPERTIES")
-        rows = [["Air state", f'Dry bulb\n{units["temperature"]}', f'Wet bulb\n{units["temperature"]}', "RH\n%", f'Humidity ratio\n{units["humidity_ratio"]}', f'Enthalpy\n{units["enthalpy"]}']]
+        rows = [["Air state", f'Dry bulb\n{units["temperature"]}', f'Wet bulb\n{units["temperature"]}', "RH\n%", f'Humidity ratio\n{_humidity_unit(units)}', f'Enthalpy\n{units["enthalpy"]}']]
         for index, state in enumerate(states):
-            rows.append([f'{offset + index + 1}. {_plain(state["label"])}', _num(state["dry_bulb"]), _num(state["wet_bulb"]), _num(state["relative_humidity"], 1), _num(state["humidity_ratio"], 6), _num(state["enthalpy"])])
+            rows.append([f'{offset + index + 1}. {_plain(state["label"])}', _num(state["dry_bulb"]), _num(state["wet_bulb"]), _num(state["relative_humidity"], 1), _humidity_num(state["humidity_ratio"], units), _num(state["enthalpy"])])
         add_table(slide, rows, [3.42, 1.35, 1.35, .9, 2.6, 2.6], height=min(3.9, .72 * len(rows)))
         text(slide, f'Pressure: {_num(result["pressure"], 3)} {units["pressure"]}  |  Enthalpy: PsychroLib SI reference in both unit systems', .55, 6.35, 12.2, .45, 12, MUTED)
         slide.notes_slide.notes_text_frame.text = "\n".join(_basis(result) + _source_lines(result))
     segments = result.get("segments", [])
+    for segment in segments:
+        if not segment.get("wheel"):
+            continue
+        wheel = segment["wheel"]
+        name = "Dry sensible wheel" if wheel["wheel_type"] == "dry" else "Enthalpy recovery wheel"
+        slide = new_slide(f'{name}: step {segment["to"]}', "WHEEL AIR STATES AND TRANSFERS")
+        add_table(slide, _wheel_state_rows(result, segment), [4.1, 2.03, 2.03, 2.03, 2.03], y=2.05, height=3.9)
+        text(slide, _wheel_settings(wheel), .55, 6.08, 12.22, .35, 12, MUTED)
+        text(slide, f'Supply heat: {_num(wheel["total_load"])} {units["load"]} total; '
+                    f'{_num(wheel["sensible_load"])} sensible; {_num(wheel["latent_load"])} latent. '
+                    f'Vapor transfer: {_num(wheel["moisture_transfer_rate"])} {units["water_rate"]}.',
+             .55, 6.48, 12.22, .4, 12, NAVY)
+        slide.notes_slide.notes_text_frame.text = "\n".join([
+            wheel["basis"],
+            "Signed transfers refer to supply. Exhaust total heat and vapor transfer are equal and opposite. Transferred vapor is not condensate.",
+            *_basis(result), *_source_lines(result),
+        ])
     for offset in range(0, len(segments), 6):
         chunk = segments[offset:offset + 6]
         slide = new_slide("Process loads", "PROCESS LOADS")

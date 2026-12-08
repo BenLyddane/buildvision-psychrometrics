@@ -41,7 +41,7 @@
     const {property,system,displayUnit}=inputContext(input);
     if(!input.value.trim()) {input.setCustomValidity('');input.removeAttribute('aria-invalid');return '';}
     try {
-      const parsed=parse(input.value,property,system,displayUnit);
+      const parsed=parse(helper().readDisplayValue(input),property,system,displayUnit);
       input.setCustomValidity('');input.removeAttribute('aria-invalid');return parsed.value;
     } catch(error) {
       input.setCustomValidity(error.message);input.setAttribute('aria-invalid','true');return '';
@@ -65,10 +65,9 @@
       if(!input?.matches?.(selector)||input.disabled)return;
       const value=read(input);
       if(value===''||!input.validity.valid)return;
-      const normalized=String(value);
-      if(input.value!==normalized){input.value=normalized;input.dispatchEvent(new Event('input',{bubbles:true}));}
+      helper().setDisplayValue(input,value);
     }
-    document.addEventListener('input',event=>{if(event.target.matches(selector))read(event.target);},true);
+    document.addEventListener('input',event=>{if(event.target.matches(selector)){helper().clearDisplayValue(event.target);read(event.target);}},true);
     document.addEventListener('change',event=>commit(event.target),true);
     document.addEventListener('focusout',event=>commit(event.target),true);
     document.addEventListener('keydown',event=>{if(event.key==='Enter')commit(event.target);},true);

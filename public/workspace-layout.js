@@ -37,6 +37,15 @@
     if (modeBar) panel.prepend(modeBar);
     const presets = document.getElementById('process-presets');
     if (presets) (modeBar || panel.querySelector('.chart-heading')).after(presets);
+    // One selector replaces the second row of nine process tabs.
+    const preset = document.getElementById('preset');
+    const presetControl = make('label', 'workspace-preset-control', 'workspace-preset-control');
+    const presetLabel = make('span'); presetLabel.textContent = 'Process';
+    presetControl.append(presetLabel, preset);
+    preset.hidden = false; preset.removeAttribute('aria-hidden'); preset.removeAttribute('tabindex');
+    document.querySelector('label[for="preset"]')?.remove();
+    preset.setAttribute('aria-label', 'Process preset');
+    inputPanel.querySelector('.panel-heading').after(presetControl);
     const workspaceActions = make('div', 'workspace-actions', 'workspace-actions', 'Workspace actions');
     const studioTools = panel.querySelector('.studio-tools');
     if (studioTools) studioTools.before(workspaceActions);
@@ -70,13 +79,15 @@
       const details = make('details', 'workspace-atmosphere', 'workspace-atmosphere');
       const summary = make('summary');
       details.append(summary); environment.before(details); details.append(environment);
+      const locationPicker = inputPanel.querySelector('.location-picker');
+      if (locationPicker) details.before(locationPicker);
       const updateAtmosphere = () => {
         const mode=environment.querySelector('#pressure-mode').value;
         const raw=environment.querySelector('#atmosphere-value').value;
         const value=raw.trim()===''?NaN:Number(raw);
         const unitControl=environment.querySelector('#atmosphere-unit');
         const unit=unitControl.value || unitControl.textContent;
-        summary.textContent=`${mode==='elevation'?'Elevation':'Pressure'} · ${Number.isFinite(value)?Number(value.toPrecision(6)):'Enter value'} ${unit}`;
+        summary.textContent=`${mode==='elevation'?'Elevation':'Pressure'} · ${Number.isFinite(value)?value.toLocaleString('en-US',{maximumFractionDigits:2}):'Enter value'} ${unit}`;
       };
       api.on('change',updateAtmosphere); api.on('result',updateAtmosphere); updateAtmosphere();
       environment.addEventListener('invalid',()=>{details.open=true;},true);
@@ -92,7 +103,20 @@
     if (toolbar && chartHeading) chartHeading.insertBefore(toolbar, chartHeading.querySelector('.chart-actions'));
     panel.append(contextBar, body);
     const heading = inputPanel.querySelector('.panel-heading .eyebrow');
-    if (heading) heading.textContent = 'EDIT STATE';
+    if (heading) heading.textContent = 'AIR INPUTS';
+
+    function showTab(tab) {
+      const equations = tab === 'equations';
+      panel.dataset.activeTab = tab;
+      panel.classList.toggle('workspace-equations', equations);
+      panel.setAttribute('aria-label', equations ? 'Equation calculators' : 'Psychrometric chart workspace');
+      for (const pane of [inputPane, chartPane, resultsPane]) pane.hidden = equations;
+      workspaceActions.hidden = equations;
+      presetControl.hidden = tab !== 'process';
+      drawer.setAttribute('role', equations ? 'tabpanel' : 'region');
+      drawer.setAttribute('aria-labelledby', equations ? 'equations-tab' : 'context-drawer-title');
+      panel.dispatchEvent(new Event('chart-resize'));
+    }
 
     let visiblePane = 'chart';
     function showPane(name, {focus = false} = {}) {
@@ -144,6 +168,7 @@
     });
 
     window.PsychroWorkspace = {
+      showTab,
       showPane,
       showEditor,
       get visiblePane() { return visiblePane; },

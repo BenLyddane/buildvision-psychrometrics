@@ -73,7 +73,7 @@
     return;
   }
   const escape = value => String(value ?? '').replace(/[&<>"']/g, character => ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'}[character]));
-  const format = (value, digits = 2) => Number(value).toLocaleString('en-US', {maximumFractionDigits: digits});
+  const format = (value, digits = 2) => Number(value).toLocaleString('en-US', {maximumFractionDigits: Math.min(digits, 2)});
   const inputNumber = value => String(value);
   let api = null, host = null, summary = null, refreshTimer = null;
   function isActive(snapshot) { return snapshot?.mode === 'process' && snapshot?.preset === 'mixing'; }
@@ -155,6 +155,10 @@
       catch(error) {event.target.setCustomValidity(error.message);}
       saveFlow(`value${letter}`,value);
     });
+    host.addEventListener('focusout', event => {
+      const letter = event.target.dataset.mixingValue;
+      if (letter) window.PsychroInputUnits.setDisplayValue(event.target, flowConfig(api.getSnapshot())[`value${letter}`]);
+    });
     host.addEventListener('change', event => {
       const letter = event.target.dataset.mixingUnit;
       if (!letter) return;
@@ -195,8 +199,8 @@
     if(Object.entries(config).some(([key,value])=>snapshot.extras?.mixingFlow?.[key]!==value))api.setExtra('mixingFlow',config);
     ['A','B'].forEach((letter,index)=>{
       const value=host.querySelector(`[data-mixing-value="${letter}"]`),unit=host.querySelector(`[data-mixing-unit="${letter}"]`);
-      if(document.activeElement!==value)value.value=config[`value${letter}`];
-      try {nonnegative(value.value, `Stream ${letter} airflow`);value.setCustomValidity('');}
+      if(document.activeElement!==value)window.PsychroInputUnits.setDisplayValue(value,config[`value${letter}`]);
+      try {nonnegative(config[`value${letter}`], `Stream ${letter} airflow`);value.setCustomValidity('');}
       catch(error) {value.setCustomValidity(error.message);}
       unit.value=config[`unit${letter}`];
       host.querySelector(`[data-mixing-label="${letter}"]`).textContent=snapshot.states[index]?.label||`Stream ${letter}`;

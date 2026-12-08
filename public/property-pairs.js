@@ -10,13 +10,17 @@
   let mounted = false;
   function mount() {
     const api = window.PsychroApp;
-    const target = document.getElementById('workspace-state-tools');
+    const target = document.getElementById('workspace-state-options-content');
     if (mounted || !api || !target) return;
     mounted = true;
     const group = document.createElement('div');
     group.className = 'property-pair-shortcuts';
     group.setAttribute('role', 'group');
     group.setAttribute('aria-label', 'Quick known-property pairs');
+    const label = document.createElement('span');
+    label.className = 'state-options-label';
+    label.textContent = 'Known property pairs';
+    group.append(label);
     const buttons = pairs.map(pair => {
       const button = document.createElement('button');
       button.type = 'button';
@@ -28,6 +32,7 @@
         const state = snapshot.states[index];
         if (state.firstProperty === pair.first && state.property === pair.second) return;
         if (!api.setPair(index, pair.first, pair.second)) api.notify('Calculate valid air conditions before changing the known-property pair.');
+        else { const menu = target.closest('details'); menu.open = false; menu.querySelector('summary')?.focus({preventScroll: true}); }
       });
       group.append(button);
       return button;

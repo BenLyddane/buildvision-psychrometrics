@@ -46,3 +46,5 @@ convert_equation_inputs preserves physical values and returns converted limits.
 Absolute temperatures and temperature differences use different offset rules.
 Equation results expose native_value, native_unit, allowed units and unit_conversions.
 Use optional output_units keyed by result name to independently choose result units.
+
+Heat recovery: simulate_process supports kind="wheel", wheel_type="dry" or "enthalpy", exhaust (two independent state properties), sensible_effectiveness (0–1), latent_effectiveness (required for enthalpy; omit or zero for dry), and exhaust_flow_ratio (exhaust/supply dry-air mass, default 1, range 0.000001–1000000). Both outlets must avoid supersaturation. segments[].wheel includes the exhaust inlet/outlet and signed supply heat/vapor transfer. Wheel moisture removal is not condensate. Presets: dry_wheel, enthalpy_wheel. Equation calculators: dry-wheel, enthalpy-wheel, with actual supply/exhaust inlet airflow and selectable state pairs and units.

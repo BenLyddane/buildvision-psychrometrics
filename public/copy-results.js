@@ -4,7 +4,7 @@
   const fields = [['dry_bulb','Dry bulb'],['wet_bulb','Wet bulb'],['dew_point','Dew point'],['relative_humidity','Relative humidity'],['humidity_ratio','Humidity ratio'],['enthalpy','Enthalpy'],['specific_volume','Specific volume'],['density','Moist-air density']];
   const clean = value => String(value ?? '').replace(/[\t\r\n]+/g, ' ').trim();
   const labelCell = value => /^[=+\-@]/.test(clean(value)) ? `'${clean(value)}` : clean(value);
-  const number = value => Number.isFinite(Number(value)) ? String(Number(Number(value).toPrecision(11))) : '';
+  const number = value => Number.isFinite(Number(value)) ? Number(value).toLocaleString('en-US', {maximumFractionDigits:2, useGrouping:false}) : '';
   let api, workspace, fallback, lastFocus;
   function button(text, action, className = 'copy-result-button') {
     const element = document.createElement('button');
@@ -34,8 +34,8 @@
     const result = api.getResult(), state = result?.states?.[api.getSelectedIndex()];
     if (!state) return '';
     const ip = result.units.system === 'IP';
-    const units = {dry_bulb:ip?'°F':'°C',wet_bulb:ip?'°F':'°C',dew_point:ip?'°F':'°C',relative_humidity:'%',humidity_ratio:ip?'lb/lb dry air':'kg/kg dry air',enthalpy:ip?'Btu/lb dry air':'kJ/kg dry air',specific_volume:ip?'ft³/lb dry air':'m³/kg dry air',density:ip?'lb/ft³':'kg/m³'};
-    const rows = [['Air state',labelCell(state.label)],['Property','Value','Unit'],...fields.map(([key,label]) => [label,number(state[key]),units[key]]),['Pressure',number(result.pressure),ip?'psi':'kPa']];
+    const units = {dry_bulb:ip?'°F':'°C',wet_bulb:ip?'°F':'°C',dew_point:ip?'°F':'°C',relative_humidity:'%',humidity_ratio:ip?'grains/lb dry air':'g/kg dry air',enthalpy:ip?'Btu/lb dry air':'kJ/kg dry air',specific_volume:ip?'ft³/lb dry air':'m³/kg dry air',density:ip?'lb/ft³':'kg/m³'};
+    const rows = [['Air state',labelCell(state.label)],['Property','Value','Unit'],...fields.map(([key,label]) => [label,number(state[key]*(key==='humidity_ratio'?(ip?7000:1000):1)),units[key]]),['Pressure',number(result.pressure),ip?'psi':'kPa']];
     return rows.map(row => row.map(clean).join('\t')).join('\n');
   }
   function closeFallback() {

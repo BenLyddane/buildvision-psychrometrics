@@ -13,9 +13,14 @@
     heating: {name: 'Sensible heating', label: 'Heated air', note: 'Raise temperature while keeping humidity ratio constant.', fields: ['temperature']},
     sensible: {name: 'Sensible temperature change', label: 'Sensible leaving', note: 'Change temperature while keeping humidity ratio constant.', fields: ['temperature']},
     evaporative: {name: 'Evaporative cooling', label: 'Evaporative leaving', note: 'Cool and add moisture at constant enthalpy.', fields: ['efficiency']},
+    dry_wheel: {name: 'Dry sensible wheel', label: 'Dry wheel supply outlet', note: 'Recover sensible heat without transferring moisture. Exhaust/supply ratio uses dry-air mass, not CFM. Both outlets must remain at or below saturation.', fields: ['sensible_effectiveness', 'exhaust_flow_ratio']},
+    enthalpy_wheel: {name: 'Enthalpy wheel', label: 'Enthalpy wheel supply outlet', note: 'Recover sensible heat and transfer water vapor between separate air streams. Exhaust/supply ratio uses dry-air mass, not CFM.', fields: ['sensible_effectiveness', 'latent_effectiveness', 'exhaust_flow_ratio']},
     humidification: {name: 'Isothermal humidification', label: 'Humidified air', note: 'Add moisture while keeping dry-bulb temperature constant.', fields: ['moisture']}
   };
-  let api, host, panel, kindSelect, fields, contextText, note, errorText, submit, closeButton, mixSelect;
+  let api, host, panel, quickActions, kindSelect, fields, contextText, note, errorText, submit, closeButton, mixSelect;
+  const airProperties = [['dry_bulb','Dry bulb'],['wet_bulb','Wet bulb'],['dew_point','Dew point'],['relative_humidity','Relative humidity'],['humidity_ratio','Humidity ratio'],['enthalpy','Enthalpy'],['specific_volume','Specific volume'],['density','Moist-air density']];
+  const isWheel = kind => ['dry_wheel', 'enthalpy_wheel'].includes(kind);
+  let exhaustState = null;
   let busy = false, openKind = null, contextKey = '', returnFocus = null;
 
   function sourceContext(snapshot, result, index) {
@@ -67,7 +72,8 @@
   }
 
   function fieldProperty(name) {
-    const properties = {temperature: 'dry_bulb', rh: 'relative_humidity', efficiency: 'relative_humidity', moisture: 'humidity_ratio'};
+    if (name.startsWith('exhaust_') && airProperties.some(([key]) => key === name.slice(8))) return name.slice(8);
+    const properties = {sensible_effectiveness: 'sensible_effectiveness', latent_effectiveness: 'latent_effectiveness', exhaust_flow_ratio: 'exhaust_flow_ratio', temperature: 'dry_bulb', rh: 'relative_humidity', efficiency: 'relative_humidity', moisture: 'humidity_ratio'};
     if (!Object.hasOwn(properties, name)) throw new Error('Choose a supported process input.');
     return properties[name];
   }
@@ -82,10 +88,18 @@
 
   function normalizeValues(kind, values, selectedUnits, system) {
     if (!Object.hasOwn(definitions, kind)) throw new Error('Choose a treatment step.');
-    return Object.fromEntries(definitions[kind].fields.map(name => {
+    const normalized = Object.fromEntries(definitions[kind].fields.map(name => {
       const target = fieldBasis(name, system);
       return [name, convertField(values[name], name, selectedUnits[name] || target, target)];
     }));
+    if (isWheel(kind)) {
+      normalized.exhaust = {};
+      for (const [key] of airProperties) {
+        const name = `exhaust_${key}`;
+        if (Object.hasOwn(values, name)) normalized.exhaust[key] = convertField(values[name], name, selectedUnits[name] || fieldBasis(name, system), fieldBasis(name, system));
+      }
+    }
+    return normalized;
   }
 
   function buildRequest(kind, values, {snapshot, result, index}) {
@@ -110,6 +124,17 @@
     if (kind === 'humidification') {
       step.delta_humidity_ratio = numeric(values.moisture, 'moisture increase') / (snapshot.units === 'IP' ? 7000 : 1000);
       if (step.delta_humidity_ratio <= 0) throw new Error('Moisture increase must be greater than zero.');
+    }
+    if (isWheel(kind)) {
+      step.kind = 'wheel'; step.wheel_type = kind === 'dry_wheel' ? 'dry' : 'enthalpy';
+      step.sensible_effectiveness = numeric(values.sensible_effectiveness, 'sensible effectiveness');
+      step.exhaust_flow_ratio = numeric(values.exhaust_flow_ratio, 'exhaust/supply dry-air mass ratio');
+      if (step.exhaust_flow_ratio < .000001 || step.exhaust_flow_ratio > 1000000) throw new Error('Exhaust/supply dry-air mass ratio must be between 0.000001 and 1,000,000.');
+      if (step.wheel_type === 'enthalpy') step.latent_effectiveness = numeric(values.latent_effectiveness, 'latent effectiveness');
+      for (const name of ['sensible_effectiveness', 'latent_effectiveness']) if (step[name] != null && (step[name] < 0 || step[name] > 1)) throw new Error('Wheel effectiveness must be between 0 and 100%.');
+      const keys = Object.keys(values.exhaust || {});
+      if (keys.length !== 2 || keys.some(key => !airProperties.some(([property]) => property === key)) || (keys.includes('dew_point') && keys.includes('humidity_ratio'))) throw new Error('Choose two independent exhaust air properties.');
+      step.exhaust = {label: 'Wheel exhaust inlet', ...Object.fromEntries(keys.map(key => [key, numeric(values.exhaust[key], `exhaust ${key.replaceAll('_', ' ')}`)]))};
     }
     const initial = append ? copy(result.inputs.initial) : {label: state.label || 'Entering air', dry_bulb: state.dry_bulb, humidity_ratio: state.humidity_ratio};
     const payload = {units: snapshot.units, title: 'Air treatment process', initial, steps: [...copy(steps), step]};
@@ -156,7 +181,10 @@
     input.inputMode = 'decimal';
     input.autocomplete = 'off';
     input.dataset.processValue = name;
-    input.value = String(value);
+    unitTools.setDisplayValue(input, value);
+    input.addEventListener('input', () => unitTools.clearDisplayValue(input));
+    input.addEventListener('blur', () => unitTools.setDisplayValue(input, unitTools.readDisplayValue(input)));
+    input.setAttribute('aria-label', title);
     input.setAttribute('aria-describedby', 'process-step-note');
     const suffix = document.createElement('select');
     suffix.className = 'field-unit-select';
@@ -169,13 +197,51 @@
     let previousUnit = unit;
     suffix.addEventListener('change', () => {
       try {
-        input.value = String(convertField(input.value, name, previousUnit, suffix.value));
+        unitTools.setDisplayValue(input, convertField(unitTools.readDisplayValue(input), name, previousUnit, suffix.value));
         previousUnit = suffix.value;setError();
       } catch (error) {suffix.value = previousUnit;setError(error.message);}
     });
     wrapper.append(input, suffix);
     label.append(caption, wrapper);
     fields.append(label);
+    return label;
+  }
+
+  function renderExhaust(context, state) {
+    exhaustState = state || {dry_bulb: context.snapshot.units === 'IP' ? 75.2 : 24, relative_humidity: 50};
+    const label = document.createElement('label'); label.className = 'process-step-field process-step-field-wide';
+    const caption = document.createElement('span'); caption.textContent = 'Exhaust inlet conditions';
+    const source = document.createElement('select'); source.setAttribute('aria-label', 'Wheel exhaust source');
+    source.add(new Option('Enter exhaust conditions', 'new'));
+    context.result.states.forEach((point, index) => { if (index !== context.index) source.add(new Option(point.label || `Air state ${index + 1}`, String(index))); });
+    label.append(caption, source); fields.append(label);
+    const group = document.createElement('div'); group.className = 'wheel-exhaust-fields'; fields.append(group);
+    function drawPair() {
+      group.replaceChildren();
+      const keys = Object.keys(exhaustState);
+      keys.forEach((property, index) => {
+        const native = unitTools.nativeUnit(property, context.snapshot.units);
+        const unit = property === 'humidity_ratio' ? context.snapshot.units === 'IP' ? 'grains/lb' : 'g/kg' : native;
+        const row = addField(`exhaust_${property}`, `Exhaust property ${index + 1}`, unitTools.convert(exhaustState[property], property, native, unit), unit);
+        row.querySelector('input').setAttribute('aria-label', `Exhaust ${airProperties.find(([key]) => key === property)[1].toLowerCase()}`);
+        const select = document.createElement('select'); select.setAttribute('aria-label', `Exhaust known property ${index + 1}`);
+        airProperties.forEach(([key, text]) => { const option = new Option(text, key); option.disabled = key === keys[1-index] || ([key, keys[1-index]].includes('dew_point') && [key, keys[1-index]].includes('humidity_ratio')); select.add(option); });
+        select.value = property; row.insertBefore(select, row.querySelector('.process-step-value')); group.append(row);
+        select.addEventListener('change', () => {
+          try {
+            const nextState = {};
+            for (const input of group.querySelectorAll('[data-process-value]')) { const key = input.dataset.processValue.slice(8), unit = input.parentElement.querySelector('select').value; nextState[key] = convertField(unitTools.readDisplayValue(input), input.dataset.processValue, unit, unitTools.nativeUnit(key, context.snapshot.units)); }
+            delete nextState[property];
+            const selected = source.value === 'new' ? null : context.result.states[Number(source.value)];
+            const defaults = {dry_bulb:24, wet_bulb:17, dew_point:13, relative_humidity:50, humidity_ratio:.009, enthalpy:47, specific_volume:.85, density:1.18};
+            nextState[select.value] = selected?.[select.value] ?? unitTools.convert(defaults[select.value], select.value, unitTools.nativeUnit(select.value, 'SI'), unitTools.nativeUnit(select.value, context.snapshot.units));
+            exhaustState = nextState; setError(); drawPair();
+          } catch (error) { select.value = property; setError(error.message); }
+        });
+      });
+    }
+    source.addEventListener('change', () => { const selected = context.result.states[Number(source.value)]; if (source.value !== 'new' && selected) { exhaustState = Object.fromEntries(Object.keys(exhaustState).map(key => [key, selected[key]])); drawPair(); } });
+    drawPair();
   }
 
   function renderFields() {
@@ -220,6 +286,12 @@
       if (definition.fields.includes('rh')) addField('rh', 'Leaving RH', 95, '%');
       if (definition.fields.includes('efficiency')) addField('efficiency', 'Saturation efficiency', 80, '%');
       if (definition.fields.includes('moisture')) addField('moisture', 'Moisture increase', ip ? 7 : 1, ip ? 'grains/lb' : 'g/kg');
+      if (isWheel(openKind)) {
+        renderExhaust(context);
+        addField('sensible_effectiveness', 'Sensible effectiveness', 75, '%');
+        if (openKind === 'enthalpy_wheel') addField('latent_effectiveness', 'Latent effectiveness', 65, '%');
+        addField('exhaust_flow_ratio', 'Exhaust / supply dry-air mass', 1, 'ratio');
+      }
       note.textContent = definition.note;
     }
     update();
@@ -228,7 +300,7 @@
   function update() {
     if (!host) return;
     const fresh = api.isFresh();
-    host.querySelectorAll('[data-process-action]').forEach(button => { button.disabled = busy || !fresh; });
+    quickActions.querySelectorAll('[data-process-action]').forEach(button => { button.disabled = busy || !fresh; });
     if (panel.hidden) return;
     submit.disabled = busy || !fresh;
     kindSelect.disabled = busy;
@@ -251,18 +323,19 @@
       submit.disabled = true;
       setError('This process has 11 steps. Select an earlier state to start a new chain.');
     }
-    host.querySelectorAll('[data-process-action]').forEach(button => {
+    quickActions.querySelectorAll('[data-process-action]').forEach(button => {
       button.setAttribute('aria-expanded', String(!panel.hidden && button.dataset.processAction === openKind));
       button.title = `Continue ${snapshot.states[index]?.label || 'the selected air state'}`;
     });
   }
 
-  function close() {
-    if (!panel || busy) return;
+  function close({restoreFocus = true, force = false} = {}) {
+    if (!panel || (busy && !force)) return;
     panel.hidden = true;
-    openKind = null;
-    host.querySelectorAll('[data-process-action]').forEach(button => button.setAttribute('aria-expanded', 'false'));
-    returnFocus?.focus({preventScroll: true});
+    if (!busy) openKind = null;
+    quickActions.querySelectorAll('[data-process-action]').forEach(button => button.setAttribute('aria-expanded', 'false'));
+    if (restoreFocus) returnFocus?.focus({preventScroll: true});
+    else returnFocus = null;
   }
 
   function open(kind = 'cooling') {
@@ -271,10 +344,13 @@
     if (!api.isFresh()) { api.notify('Complete the current air conditions before adding a step.'); return false; }
     openKind = kind === 'mixing' || definitions[kind] ? kind : 'cooling';
     returnFocus = document.activeElement;
+    const options = returnFocus?.closest('.state-options-menu');
+    if (options) { returnFocus = options.querySelector('summary'); options.open = false; }
     panel.hidden = false;
     renderFields();
     window.PsychroWorkspace?.showEditor({focus: false});
     fields.querySelector('input,select')?.focus({preventScroll: true});
+    panel.scrollIntoView({block: 'nearest', behavior: 'instant'});
     return true;
   }
 
@@ -296,7 +372,7 @@
         if (target === 'new') api.notify('Edit Stream B conditions and airflow.');
         return;
       }
-      const values = Object.fromEntries(Array.from(fields.querySelectorAll('[data-process-value]'), input => [input.dataset.processValue, input.value.trim()]));
+      const values = Object.fromEntries(Array.from(fields.querySelectorAll('[data-process-value]'), input => [input.dataset.processValue, String(unitTools.readDisplayValue(input)).trim()]));
       const selectedUnits = Object.fromEntries(Array.from(fields.querySelectorAll('[data-step-input-unit]'), select => [select.dataset.stepInputUnit, select.value]));
       const payload = buildRequest(openKind, normalizeValues(openKind, values, selectedUnits, context.snapshot.units), context);
       const airflow = continuationAirflow(context);
@@ -325,8 +401,17 @@
     host = document.createElement('section');
     host.className = 'process-continuation';
     host.setAttribute('aria-label', 'Continue this air state');
-    host.innerHTML = '<div class="process-quick-actions"><button type="button" data-process-action="cooling" aria-controls="process-step-panel" aria-expanded="false">Cool This Air</button><button type="button" data-process-action="heating" aria-controls="process-step-panel" aria-expanded="false">Heat This Air</button><button type="button" data-process-action="mixing" aria-controls="process-step-panel" aria-expanded="false">Mix With…</button></div><div id="process-step-panel" class="process-step-panel" role="group" aria-label="Add a process step" hidden><div class="process-step-heading"><p class="process-step-context"></p><button type="button" class="process-step-close" aria-label="Close process step">Close</button></div><label class="process-step-type">Treatment<select aria-label="Treatment step"></select></label><div class="process-step-fields"></div><p id="process-step-note" class="process-step-note"></p><p class="process-step-error" role="alert" hidden></p><button type="button" class="process-step-apply">Add Step</button></div>';
+    host.innerHTML = '<div class="process-quick-actions"><button type="button" data-process-action="cooling" aria-controls="process-step-panel" aria-expanded="false">Cool This Air</button><button type="button" data-process-action="heating" aria-controls="process-step-panel" aria-expanded="false">Heat This Air</button><button type="button" data-process-action="enthalpy_wheel" aria-controls="process-step-panel" aria-expanded="false">Wheel</button><button type="button" data-process-action="mixing" aria-controls="process-step-panel" aria-expanded="false">Mix With…</button></div><div id="process-step-panel" class="process-step-panel" role="group" aria-label="Add a process step" hidden><div class="process-step-heading"><p class="process-step-context"></p><button type="button" class="process-step-close" aria-label="Close process step">Close</button></div><label class="process-step-type">Treatment<select aria-label="Treatment step"></select></label><div class="process-step-fields"></div><p id="process-step-note" class="process-step-note"></p><p class="process-step-error" role="alert" hidden></p><button type="button" class="process-step-apply">Add Step</button></div>';
     container.append(host);
+    quickActions = host.querySelector('.process-quick-actions');
+    quickActions.setAttribute('role', 'group');
+    quickActions.setAttribute('aria-label', 'Continue this air state');
+    const actionsTitle = document.createElement('span');
+    actionsTitle.className = 'state-options-label';
+    actionsTitle.textContent = 'Continue this air';
+    quickActions.prepend(actionsTitle);
+    const optionsContent = document.getElementById('workspace-state-options-content');
+    if (optionsContent) optionsContent.append(quickActions);
     panel = host.querySelector('#process-step-panel');
     kindSelect = host.querySelector('.process-step-type select');
     Object.entries(definitions).forEach(([value, definition]) => {
@@ -341,7 +426,7 @@
     errorText = host.querySelector('.process-step-error');
     submit = host.querySelector('.process-step-apply');
     closeButton = host.querySelector('.process-step-close');
-    host.querySelectorAll('[data-process-action]').forEach(button => button.addEventListener('click', () => open(button.dataset.processAction)));
+    quickActions.querySelectorAll('[data-process-action]').forEach(button => button.addEventListener('click', () => open(button.dataset.processAction)));
     kindSelect.addEventListener('change', () => { openKind = kindSelect.value; renderFields(); });
     closeButton.addEventListener('click', close);
     submit.addEventListener('click', apply);
@@ -350,6 +435,11 @@
       if (event.key === 'Enter' && event.target.matches('input')) { event.preventDefault(); event.stopPropagation(); apply(); }
     });
     fields.addEventListener('input', () => setError());
+    let activeTab = api.getActiveTab?.() || api.getSnapshot().mode;
+    api.on('tab-change', ({tab}) => {
+      if (tab !== activeTab) close({restoreFocus: false, force: true});
+      activeTab = tab;
+    });
     ['inputs', 'result', 'selection', 'change'].forEach(name => api.on(name, update));
     update();
   }
