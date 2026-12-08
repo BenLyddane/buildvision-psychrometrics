@@ -54,6 +54,9 @@
     const index = Number(config.referenceIndex);
     return Math.max(0, Math.min(Math.max(0, count - 1), Number.isInteger(index) ? index : 0));
   }
+  function firstWheelIndex(steps, {absoluteOnly = false} = {}) {
+    return (Array.isArray(steps) ? steps : []).findIndex(step => step.kind === 'wheel' && (!absoluteOnly || step.exhaust_volume_flow != null));
+  }
   async function requestJson(endpoint, payload, signal) {
     const response = await fetch(endpoint, {method: 'POST', headers: {'Content-Type': 'application/json'}, signal, body: JSON.stringify(payload)});
     let result;
@@ -69,8 +72,12 @@
     if (endpoint === '/api/mix') return payload;
     validateUnit(config.unit);
     if (!['SI', 'IP'].includes(payload.units)) throw new Error('Choose SI or IP units.');
+    const absoluteWheel = endpoint === '/api/simulate' ? firstWheelIndex(payload.steps, {absoluteOnly: true}) : -1;
     delete payload.dry_air_mass_flow;
-    if (String(config.value ?? '').trim() === '') return payload;
+    if (String(config.value ?? '').trim() === '') {
+      if (absoluteWheel >= 0) throw new Error('Enter supply airflow before calculating a wheel with actual exhaust airflow.');
+      return payload;
+    }
     positive(config.value);
     let state, system = payload.units;
     if (isVolume(config.unit)) {
@@ -80,11 +87,12 @@
       let solved;
       if (endpoint === '/api/simulate' && payload.initial) {
         const index = referenceIndex(config, (payload.steps?.length || 0) + 1);
+        if (absoluteWheel >= 0 && index > absoluteWheel) throw new Error('Choose the entering air or a state before the wheel as the supply airflow reference. A state after a wheel with actual exhaust airflow depends on the supply flow.');
         if (index === 0) {
           solved = await request('/api/calculate', {...conditions, states: [payload.initial]}, signal);
           state = solved.states?.[0];
         } else {
-          solved = await request('/api/simulate', payload, signal);
+          solved = await request('/api/simulate', {...payload, steps: payload.steps.slice(0, index)}, signal);
           state = solved.states?.[index];
         }
       } else if (endpoint === '/api/calculate' && payload.states?.length) {
@@ -100,7 +108,7 @@
     return payload;
   }
   if (typeof document === 'undefined') {
-    if (typeof module !== 'undefined') module.exports = {defaultConfig, configFor, massKgS, flowFromMass, convertFlow, prepareFlowRequest, KG_S_TO_LB_MIN, M3_S_TO_CFM, M3_KG_TO_FT3_LB};
+    if (typeof module !== 'undefined') module.exports = {defaultConfig, configFor, isVolume, firstWheelIndex, massKgS, flowFromMass, convertFlow, prepareFlowRequest, KG_S_TO_LB_MIN, M3_S_TO_CFM, M3_KG_TO_FT3_LB};
     return;
   }
   const inputNumber = value => String(value);
@@ -177,6 +185,15 @@
     host.querySelectorAll('input,select').forEach(control => {control.disabled = !visible;});
     if (!visible) {clearTimeout(timer);return;}
     const config = configFor(snapshot);
+    const steps = snapshot.activeRecipe?.endpoint === '/api/simulate' ? snapshot.activeRecipe.inputs?.steps : [];
+    const wheelIndex = firstWheelIndex(steps), absoluteWheel = firstWheelIndex(steps, {absoluteOnly: true});
+    const flowLabel = wheelIndex >= 0 ? 'Supply airflow' : 'Airflow';
+    host.querySelector('label[for="process-airflow-value"]').textContent = flowLabel;
+    host.setAttribute('aria-label', `${flowLabel} and heat load`);
+    unitInput.setAttribute('aria-label', `${flowLabel} unit`);
+    referenceInput.setAttribute('aria-label', `${flowLabel} reference state`);
+    valueInput.required = absoluteWheel >= 0;
+    valueInput.placeholder = absoluteWheel >= 0 ? 'Required' : 'Optional';
     if (document.activeElement !== valueInput) window.PsychroInputUnits.setDisplayValue(valueInput, config.value);
     unitInput.value = config.unit;
     const labels = snapshot.states.map((state, index) => state.label || `State ${index + 1}`);
@@ -184,9 +201,13 @@
       referenceInput.replaceChildren(...labels.map((label, index) => {const option = document.createElement('option');option.value = index;option.textContent = label;return option;}));
       referenceInput.dataset.labels = JSON.stringify(labels);
     }
+    for (const option of referenceInput.options) {
+      option.disabled = wheelIndex >= 0 && Number(option.value) > wheelIndex;
+      option.title = option.disabled ? 'Use a state at or before the first wheel inlet for supply airflow.' : '';
+    }
     referenceInput.value = referenceIndex(config, labels.length);
     referenceInput.closest('label').hidden = !isVolume(config.unit);
-    valueInput.setAttribute('aria-label', isVolume(config.unit) ? `Airflow in ${config.unit} at ${labels[Number(referenceInput.value)] || 'reference state'}` : `Dry-air mass flow in ${config.unit}`);
+    valueInput.setAttribute('aria-label', isVolume(config.unit) ? `${flowLabel} in ${config.unit} at ${labels[Number(referenceInput.value)] || 'reference state'}` : `${wheelIndex >= 0 ? 'Supply dry-air' : 'Dry-air'} mass flow in ${config.unit}`);
     if (api.isFresh()) renderSummary(api.getResult(), snapshot);
     else if (!status.classList.contains('is-error')) loadSummary.textContent = 'Loads pending';
   }
@@ -215,7 +236,7 @@
     try {return await prepareFlowRequest(configFor(api.getSnapshot()), body, endpoint, signal);}
     catch (error) {if (error.name !== 'AbortError') setStatus(error.message, true);throw error;}
   }
-  window.PsychroFlow = {defaultConfig, prepareRequest, getSummary};
+  window.PsychroFlow = {defaultConfig, configFor, isVolume, firstWheelIndex, massKgS, flowFromMass, convertFlow, prepareRequest, getSummary, KG_S_TO_LB_MIN, M3_S_TO_CFM, M3_KG_TO_FT3_LB};
   document.addEventListener('psychro:ready', setup);
   document.addEventListener('psychro:layout', setup);
   if (window.PsychroApp) setup();

@@ -30,6 +30,7 @@ STATE_PROPERTIES = (
     "humidity_ratio", "enthalpy", "specific_volume", "density",
 )
 VOLUME_IP_FACTOR = 16.01846337396014
+CFM_PER_M3_S = 2118.880003289315
 
 
 class InputModel(BaseModel):
@@ -106,22 +107,26 @@ class ProcessStep(InputModel):
     sensible_effectiveness: float | None = Field(default=None, ge=0, le=1)
     latent_effectiveness: float | None = Field(default=None, ge=0, le=1)
     exhaust_flow_ratio: float | None = Field(default=None, ge=0.000001, le=1_000_000,
-                                             description="Exhaust inlet dry-air mass flow divided by supply inlet dry-air mass flow. Defaults to 1 for a wheel.")
+                                             description="Exhaust inlet dry-air mass flow divided by supply inlet dry-air mass flow. Defaults to 1 when exhaust_volume_flow is omitted.")
+    exhaust_volume_flow: float | None = Field(default=None, gt=0,
+                                              description="Actual volume flow at the exhaust inlet, in m³/s for SI or CFM for IP. Requires supply dry_air_mass_flow and cannot be combined with exhaust_flow_ratio.")
 
     @model_validator(mode="after")
     def required_parameters(self):
         ordinary = {"target_dry_bulb", "relative_humidity", "efficiency", "delta_humidity_ratio"}
-        wheel = {"wheel_type", "exhaust", "sensible_effectiveness", "latent_effectiveness", "exhaust_flow_ratio"}
+        wheel = {"wheel_type", "exhaust", "sensible_effectiveness", "latent_effectiveness", "exhaust_flow_ratio", "exhaust_volume_flow"}
         parameters = {name for name in ordinary | wheel if getattr(self, name) is not None}
         if self.kind == "wheel":
             required = {"wheel_type", "exhaust", "sensible_effectiveness"}
             if not required <= parameters or parameters & ordinary:
-                raise ValueError("wheel requires wheel_type, exhaust, and sensible_effectiveness; only latent_effectiveness and exhaust_flow_ratio are optional wheel parameters.")
+                raise ValueError("wheel requires wheel_type, exhaust, and sensible_effectiveness; optional wheel parameters are latent_effectiveness and either exhaust_flow_ratio or exhaust_volume_flow.")
             if self.wheel_type == "enthalpy" and self.latent_effectiveness is None:
                 raise ValueError("An enthalpy wheel requires latent_effectiveness between zero and one.")
             if self.wheel_type == "dry" and self.latent_effectiveness not in (None, 0):
                 raise ValueError("A dry wheel transfers sensible heat only; latent_effectiveness must be zero or omitted.")
-            if self.exhaust_flow_ratio is None:
+            if self.exhaust_flow_ratio is not None and self.exhaust_volume_flow is not None:
+                raise ValueError("Provide exhaust_flow_ratio or exhaust_volume_flow, not both.")
+            if self.exhaust_flow_ratio is None and self.exhaust_volume_flow is None:
                 self.exhaust_flow_ratio = 1.0
             return self
         expected = {
@@ -138,6 +143,12 @@ class ProcessStep(InputModel):
 class ProcessRequest(Conditions):
     initial: StateInput
     steps: list[ProcessStep] = Field(min_length=1, max_length=11)
+
+    @model_validator(mode="after")
+    def wheel_volume_requires_supply_flow(self):
+        if self.dry_air_mass_flow is None and any(step.exhaust_volume_flow is not None for step in self.steps):
+            raise ValueError("Wheel exhaust_volume_flow requires supply dry_air_mass_flow.")
+        return self
 
 
 class MixingRequest(Conditions):
@@ -588,7 +599,20 @@ def _wheel_outlets(previous: dict, step: ProcessStep, request: ProcessRequest, p
     moisture-dependent heat capacity. No condensate or frost is modeled.
     """
     exhaust = _state_si(step.exhaust, request.units, pressure)
+    is_ip = request.units == "IP"
+    mass = request.dry_air_mass_flow
+    mass_si = mass / (LB_PER_KG * 60) if mass is not None and is_ip else mass
     ratio = step.exhaust_flow_ratio
+    if step.exhaust_volume_flow is not None:
+        if mass_si is None or mass_si <= 0:
+            raise ValueError("Wheel exhaust_volume_flow requires a positive supply dry_air_mass_flow in kg/s.")
+        volume_si = step.exhaust_volume_flow / CFM_PER_M3_S if is_ip else step.exhaust_volume_flow
+        exhaust_mass_si = volume_si / exhaust["specific_volume"]
+        ratio = exhaust_mass_si / mass_si
+        if not math.isfinite(ratio) or not 0.000001 <= ratio <= 1_000_000:
+            raise ValueError("Wheel exhaust / supply dry-air mass-flow ratio must be between 0.000001 and 1,000,000.")
+    if mass_si is not None and mass_si * ratio > 1_000_000:
+        raise ValueError("Wheel exhaust dry-air mass flow must not exceed 1,000,000 kg/s (132,277,357.31 lb/min).")
     sensible_effectiveness = step.sensible_effectiveness
     latent_effectiveness = step.latent_effectiveness or 0.0
     cp_supply = 1.006 + 1.86 * previous["humidity_ratio"]
@@ -612,11 +636,6 @@ def _wheel_outlets(previous: dict, step: ProcessStep, request: ProcessRequest, p
         exhaust_outlet = _from_tw(exhaust_temperature, exhaust_humidity, pressure, "Wheel exhaust leaving")
     except ValueError as error:
         raise ValueError(f"Wheel exhaust outlet: {error} This dry-air wheel model excludes condensation and frost; reduce effectiveness or change the inlet conditions.") from error
-    is_ip = request.units == "IP"
-    mass = request.dry_air_mass_flow
-    mass_si = mass / (LB_PER_KG * 60) if mass is not None and is_ip else mass
-    if mass_si is not None and mass_si * ratio > 1_000_000:
-        raise ValueError("Wheel exhaust dry-air mass flow must not exceed 1,000,000 kg/s (132,277,357.31 lb/min).")
     load_factor = 3412.14163312794 if is_ip else 1.0
     water_factor = LB_PER_KG if is_ip else 1.0
     sensible = cp_supply * (supply_outlet["dry_bulb"] - previous["dry_bulb"])

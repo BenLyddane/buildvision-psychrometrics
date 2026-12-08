@@ -109,3 +109,100 @@ test('exhaust property changes reuse the computed state only when supplied, and 
   assert.throws(() => replaceExhaustProperty(original, 'dry_bulb', 'relative_humidity'), /two different/);
   assert.throws(() => replaceExhaustProperty(original, 'dry_bulb', '__proto__'), /supported exhaust property/);
 });
+
+function actualFlowStep(value = .75, system = 'SI') {
+  const step = defaultStep('wheel', units.convert(35, 'dry_bulb', '°C', units.nativeUnit('dry_bulb', system)), system);
+  delete step.exhaust_flow_ratio;
+  step.exhaust_volume_flow = value;
+  return step;
+}
+
+test('actual exhaust volume is accepted and emitted as the sole wheel flow input', () => {
+  for (const system of ['SI', 'IP']) for (const wheelType of ['dry', 'enthalpy']) {
+    const value = system === 'IP' ? 1500.123456789 : .708123456789;
+    const step = {...actualFlowStep(value, system), wheel_type: wheelType};
+    if (wheelType === 'dry') delete step.latent_effectiveness;
+    const before = structuredClone(step);
+    const validated = validateWheelStep(step, system);
+    assert.equal(validated.exhaust_volume_flow, value);
+    assert.ok(!Object.hasOwn(validated, 'exhaust_flow_ratio'));
+    const payload = buildPayload({...snapshot, units: system}, {...recipe(step), units: system});
+    assert.equal(payload.steps[0].exhaust_volume_flow, value);
+    assert.ok(!Object.hasOwn(payload.steps[0], 'exhaust_flow_ratio'));
+    assert.equal(payload.steps[0].sensible_effectiveness, .75);
+    assert.deepEqual(step, before);
+  }
+});
+
+test('actual exhaust volume converts between native SI and IP without changing the input basis', () => {
+  const original = recipe(actualFlowStep(.75));
+  const before = structuredClone(original);
+  const ip = units.convertRecipe(original, 'SI', 'IP');
+  near(ip.steps[0].exhaust_volume_flow, .75 * 2118.880003289315);
+  assert.equal(units.nativeUnit('exhaust_volume_flow', 'SI'), 'm³/s');
+  assert.equal(units.nativeUnit('exhaust_volume_flow', 'IP'), 'CFM');
+  assert.ok(!Object.hasOwn(ip.steps[0], 'exhaust_flow_ratio'));
+  const ipPayload = buildPayload({...snapshot, units: 'IP'}, original);
+  near(ipPayload.steps[0].exhaust_volume_flow, ip.steps[0].exhaust_volume_flow);
+  const siPayload = buildPayload(snapshot, ip);
+  near(siPayload.steps[0].exhaust_volume_flow, .75);
+  assert.ok(!Object.hasOwn(siPayload.steps[0], 'exhaust_flow_ratio'));
+  const restored = units.convertRecipe(ip, 'IP', 'SI');
+  near(restored.steps[0].exhaust_volume_flow, .75);
+  assert.deepEqual(original, before);
+});
+
+test('all actual exhaust display units preserve a fixed physical airflow in payloads', () => {
+  for (const system of ['SI', 'IP']) for (const unit of units.options('exhaust_volume_flow')) {
+    const native = units.nativeUnit('exhaust_volume_flow', system);
+    const display = units.convert(1500, 'exhaust_volume_flow', 'CFM', unit);
+    const value = units.convert(display, 'exhaust_volume_flow', unit, native);
+    const step = actualFlowStep(value, system);
+    const payload = buildPayload({...snapshot, units: system}, {...recipe(step), units: system});
+    near(units.convert(payload.steps[0].exhaust_volume_flow, 'exhaust_volume_flow', native, 'CFM'), 1500);
+    assert.deepEqual(units.bounds('exhaust_volume_flow', unit), {unit, min: 0, exclusiveMin: true});
+  }
+  assert.throws(() => units.convert(1500, 'exhaust_volume_flow', 'CFM', 'lb/min'), /compatible units/);
+});
+
+test('blank, missing, nonfinite and nonpositive actual exhaust volumes fail validation', () => {
+  for (const value of ['', ' ', null, undefined, true, NaN, Infinity, -Infinity, 0, -1]) {
+    const step = {...actualFlowStep(), exhaust_volume_flow: value};
+    assert.throws(() => validateWheelStep(step), /finite value|outside the supported range/);
+    assert.throws(() => buildPayload(snapshot, recipe(step)), /finite|outside the supported range/);
+  }
+  // Native volume can be small; its mass and ratio limits depend on resolved air states.
+  assert.equal(validateWheelStep(actualFlowStep(1e-8)).exhaust_volume_flow, 1e-8);
+});
+
+test('actual exhaust volume and mass ratio cannot be silently combined', () => {
+  for (const ratio of [1, .7, 0, '', true]) {
+    const step = {...actualFlowStep(), exhaust_flow_ratio: ratio};
+    assert.throws(() => validateWheelStep(step), /not both/);
+    assert.throws(() => buildPayload(snapshot, recipe(step)), /not both/);
+  }
+  for (const ratio of [null, undefined]) {
+    const result = validateWheelStep({...actualFlowStep(), exhaust_flow_ratio: ratio});
+    assert.equal(result.exhaust_volume_flow, .75);
+    assert.ok(!Object.hasOwn(result, 'exhaust_flow_ratio'));
+  }
+  const legacy = validateWheelStep({...defaultStep('wheel', 35, 'SI'), exhaust_volume_flow: null});
+  assert.equal(legacy.exhaust_flow_ratio, 1);
+  assert.ok(!Object.hasOwn(legacy, 'exhaust_volume_flow'));
+});
+
+test('pressure, supply and exhaust air edits retain actual exhaust volume in rebuilt payloads', () => {
+  const original = recipe(actualFlowStep(.75));
+  for (const atmosphereValue of [80, 101.325, 110]) for (const massFlow of [.5, 2]) {
+    const changed = structuredClone(original);
+    changed.initial.dry_bulb = 38;
+    changed.steps[0].exhaust = {dry_bulb: 28, relative_humidity: 40};
+    const payload = buildPayload({...snapshot, atmosphereValue, massFlow}, changed);
+    assert.equal(payload.steps[0].exhaust_volume_flow, .75);
+    assert.ok(!Object.hasOwn(payload.steps[0], 'exhaust_flow_ratio'));
+    assert.equal(payload.pressure, atmosphereValue);
+    assert.equal(payload.dry_air_mass_flow, massFlow);
+    assert.equal(payload.initial.dry_bulb, 38);
+    assert.deepEqual(payload.steps[0].exhaust, {label: 'Exhaust entering', dry_bulb: 28, relative_humidity: 40});
+  }
+});

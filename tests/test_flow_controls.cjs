@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const {defaultConfig, configFor, massKgS, flowFromMass, convertFlow, prepareFlowRequest, KG_S_TO_LB_MIN, M3_S_TO_CFM, M3_KG_TO_FT3_LB} = require('../public/flow-controls.js');
+const {defaultConfig, configFor, isVolume, firstWheelIndex, massKgS, flowFromMass, convertFlow, prepareFlowRequest, KG_S_TO_LB_MIN, M3_S_TO_CFM, M3_KG_TO_FT3_LB} = require('../public/flow-controls.js');
 const close = (actual, expected, tolerance = 1e-9) => assert.ok(Math.abs(actual - expected) <= tolerance, `${actual} != ${expected}`);
 
 test('new process defaults use round volume flow and solve the mass used for loads', async () => {
@@ -109,6 +109,79 @@ test('entering-state simulation reference only preflights the initial state', as
   };
   const output = await prepareFlowRequest({value: 400, unit: 'L/s', referenceIndex: 0}, body, '/api/simulate', undefined, request);
   close(output.dry_air_mass_flow, .5);
+});
+
+test('actual wheel exhaust requires supply flow and never preflights without it', async () => {
+  const body = {units: 'SI', initial: {dry_bulb: 35, relative_humidity: 50},
+    steps: [{kind: 'wheel', exhaust_volume_flow: .9}]};
+  let calls = 0;
+  const request = () => { calls++; throw new Error('Unexpected preflight'); };
+  for (const value of ['', ' ', null, undefined]) {
+    for (const unit of ['CFM', 'kg/s']) {
+      await assert.rejects(prepareFlowRequest({value, unit}, body, '/api/simulate', undefined, request), /Enter supply airflow/);
+    }
+  }
+  assert.equal(calls, 0);
+  const mass = await prepareFlowRequest({value: 1.2, unit: 'kg/s', referenceIndex: 1}, body, '/api/simulate', undefined, request);
+  close(mass.dry_air_mass_flow, 1.2);
+  assert.deepEqual(mass.steps, body.steps);
+  const ratioOnly = {...body, steps: [{kind: 'wheel', exhaust_flow_ratio: .8}]};
+  assert.equal((await prepareFlowRequest({value: '', unit: 'CFM'}, ratioOnly, '/api/simulate', undefined, request)).dry_air_mass_flow, undefined);
+});
+
+test('a volume reference after an absolute-flow wheel is rejected before preflight', async () => {
+  const body = {units: 'IP', initial: {dry_bulb: 95, relative_humidity: 50},
+    steps: [{kind: 'sensible', target_dry_bulb: 90}, {kind: 'wheel', exhaust_volume_flow: 1800}, {kind: 'sensible', target_dry_bulb: 80}]};
+  const request = () => { throw new Error('Unexpected preflight'); };
+  for (const referenceIndex of [2, 3, 99]) {
+    await assert.rejects(prepareFlowRequest({value: 2000, unit: 'CFM', referenceIndex}, body, '/api/simulate', undefined, request), /supply airflow reference/);
+  }
+});
+
+test('upstream reference solves only the prefix before the first absolute-flow wheel', async () => {
+  const body = {units: 'SI', elevation: 1500, dry_air_mass_flow: 99,
+    initial: {dry_bulb: 30, relative_humidity: 45},
+    steps: [{kind: 'sensible', target_dry_bulb: 25}, {kind: 'wheel', exhaust_volume_flow: .9}, {kind: 'sensible', target_dry_bulb: 20}]};
+  const before = JSON.stringify(body), signal = new AbortController().signal;
+  const request = async (endpoint, payload, actualSignal) => {
+    assert.equal(endpoint, '/api/simulate');
+    assert.equal(actualSignal, signal);
+    assert.equal(payload.dry_air_mass_flow, undefined);
+    assert.deepEqual(payload.steps, [body.steps[0]]);
+    assert.deepEqual(payload.initial, body.initial);
+    assert.equal(payload.elevation, 1500);
+    return {units: {system: 'SI'}, states: [{specific_volume: 1.05}, {specific_volume: 1}]};
+  };
+  const prepared = await prepareFlowRequest({value: 1000, unit: 'L/s', referenceIndex: 1}, body, '/api/simulate', signal, request);
+  close(prepared.dry_air_mass_flow, 1);
+  assert.deepEqual(prepared.steps, body.steps);
+  assert.equal(JSON.stringify(body), before);
+});
+
+test('a wheel at the inlet uses only its entering state for the supply volume reference', async () => {
+  const body = {units: 'IP', pressure: 14.696, initial: {dry_bulb: 95, relative_humidity: 50},
+    steps: [{kind: 'wheel', exhaust_volume_flow: 1800}]};
+  const request = async (endpoint, payload) => {
+    assert.equal(endpoint, '/api/calculate');
+    assert.deepEqual(payload, {units: 'IP', pressure: 14.696, states: [body.initial]});
+    return {units: {system: 'IP'}, states: [{specific_volume: 15}]};
+  };
+  const prepared = await prepareFlowRequest({value: 2000, unit: 'CFM', referenceIndex: 0}, body, '/api/simulate', undefined, request);
+  close(prepared.dry_air_mass_flow, 2000 / 15);
+  assert.equal(prepared.steps[0].exhaust_volume_flow, 1800);
+});
+
+test('reference limits distinguish first wheel inlet from first absolute-flow wheel', () => {
+  const steps = [{kind: 'sensible'}, {kind: 'wheel', exhaust_flow_ratio: .8}, {kind: 'wheel', exhaust_volume_flow: .9}];
+  assert.equal(firstWheelIndex(steps), 1);
+  assert.equal(firstWheelIndex(steps, {absoluteOnly: true}), 2);
+  assert.equal(firstWheelIndex([{kind: 'sensible'}]), -1);
+  assert.equal(firstWheelIndex(undefined), -1);
+  const units = require('../public/input-units.js');
+  for (const unit of units.options('exhaust_volume_flow')) {
+    assert.equal(isVolume(unit), true);
+    close(convertFlow(1234.567891, 'CFM', unit), units.convert(1234.567891, 'exhaust_volume_flow', 'CFM', unit));
+  }
 });
 
 test('invalid numbers, units, physical properties and excess flow are rejected', async () => {

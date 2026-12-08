@@ -17,17 +17,20 @@
     pressure: {kPa: [1, 0], Pa: [.001, 0], hPa: [.1, 0], bar: [100, 0], psi: [6.894757293168, 0], inHg: [3.386389, 0], atm: [101.325, 0]},
     elevation: {m: [1, 0], ft: [.3048, 0]},
     mass_flow: {'kg/s': [1, 0], 'kg/h': [1 / 3600, 0], 'lb/s': [1 / KG_TO_LB, 0], 'lb/min': [1 / (KG_TO_LB * 60), 0], 'lb/h': [1 / (KG_TO_LB * 3600), 0]},
+    volume_flow: {'m³/s': [1, 0], 'L/s': [.001, 0], CFM: [1 / 2118.880003289315, 0]},
   };
   const quantityNames = {
     dry_bulb: 'temperature', wet_bulb: 'temperature', dew_point: 'temperature',
     target_dry_bulb: 'temperature', dry_air_mass_flow: 'mass_flow', delta_humidity_ratio: 'humidity_ratio',
     sensible_effectiveness: 'effectiveness', latent_effectiveness: 'effectiveness', exhaust_flow_ratio: 'ratio',
+    exhaust_volume_flow: 'volume_flow',
   };
   const native = {
     temperature: ['°C', '°F'], relative_humidity: ['%', '%'], humidity_ratio: ['kg/kg', 'lb/lb'],
     enthalpy: ['kJ/kg', 'Btu/lb'], specific_volume: ['m³/kg', 'ft³/lb'], density: ['kg/m³', 'lb/ft³'],
     pressure: ['kPa', 'psi'], elevation: ['m', 'ft'], mass_flow: ['kg/s', 'lb/min'],
     effectiveness: ['fraction', 'fraction'], ratio: ['ratio', 'ratio'],
+    volume_flow: ['m³/s', 'CFM'],
   };
   const limits = {
     temperature: {min: -80, max: 80}, relative_humidity: {min: 0, max: 100},
@@ -35,6 +38,7 @@
     density: {min: 0, exclusiveMin: true}, pressure: {min: 50, max: 120},
     elevation: {min: -500, max: 5500}, mass_flow: {min: 0, exclusiveMin: true},
     effectiveness: {min: 0, max: 1}, ratio: {min: .000001, max: 1000000},
+    volume_flow: {min: 0, exclusiveMin: true},
   };
   function quantity(property) {
     const name = quantityNames[property] || property;
@@ -111,7 +115,7 @@
     for (const key of ['initial', 'stream_a', 'stream_b']) convertKeys(result[key], stateKeys);
     if (Array.isArray(result.states)) result.states.forEach(state => convertKeys(state, stateKeys));
     if (Array.isArray(result.steps)) result.steps.forEach(step => {
-      convertKeys(step, ['target_dry_bulb', 'relative_humidity', 'delta_humidity_ratio']);
+      convertKeys(step, ['target_dry_bulb', 'relative_humidity', 'delta_humidity_ratio', 'exhaust_volume_flow']);
       convertKeys(step.exhaust, stateKeys);
     });
     result.units = toSystem;

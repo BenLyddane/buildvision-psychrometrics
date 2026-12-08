@@ -31,6 +31,19 @@ test('atmosphere and flow inputs accept independently selected units', () => {
   near(convert(3600, 'mass_flow', 'kg/h', 'lb/h'), 7936.641438655592);
 });
 
+test('actual exhaust airflow has independent volume units and positive bounds', () => {
+  for (const property of ['volume_flow', 'exhaust_volume_flow']) {
+    assert.equal(nativeUnit(property, 'SI'), 'm³/s');
+    assert.equal(nativeUnit(property, 'IP'), 'CFM');
+    assert.deepEqual(options(property), ['m³/s', 'L/s', 'CFM']);
+    near(convert(1, property, 'm³/s', 'CFM'), 2118.880003289315);
+    near(convert(500, property, 'L/s', 'm³/s'), .5);
+    near(convert(2118.880003289315, property, 'CFM', 'L/s'), 1000);
+    assert.deepEqual(bounds(property, 'CFM'), {unit: 'CFM', min: 0, exclusiveMin: true});
+    assert.throws(() => convert(1, property, 'CFM', 'kg/s'), /compatible/);
+  }
+});
+
 test('conversion round trips avoid display-rounding drift', () => {
   const samples = {dry_bulb: 24.123456789123, wet_bulb: -12.23456789123, dew_point: 13.12345678912,
     relative_humidity: 12.3456789123, humidity_ratio: .000123456789123, enthalpy: 52.123456789,
@@ -87,4 +100,25 @@ test('whole process conversion preserves editable recipes and does not mutate in
   const mixing = convertRecipe({units: 'IP', stream_a: {wet_bulb: 68, density: .075}, stream_b: {dew_point: 50, specific_volume: 13}, fraction_a: .3}, 'IP', 'SI');
   near(mixing.stream_a.wet_bulb, 20); near(mixing.stream_b.dew_point, 10); near(mixing.stream_b.specific_volume, 13 / 16.01846337396014);
   assert.equal(mixing.fraction_a, .3);
+});
+
+test('wheel recipe conversion retains actual volume flow, ratio mode and field unit preferences', () => {
+  const original = {units: 'SI', dry_air_mass_flow: 1.2,
+    initial: {dry_bulb: 35, relative_humidity: 50},
+    steps: [
+      {kind: 'wheel', exhaust: {dry_bulb: 24, relative_humidity: 45}, sensible_effectiveness: .75, exhaust_volume_flow: .654321987654},
+      {kind: 'wheel', exhaust: {enthalpy: 50, humidity_ratio: .01}, sensible_effectiveness: .65, exhaust_flow_ratio: .8},
+    ],
+    field_units: [{exhaust_volume_flow: 'L/s', exhaust_dry_bulb: '°F'}]};
+  const before = JSON.stringify(original), ip = convertRecipe(original, 'SI', 'IP');
+  assert.equal(JSON.stringify(original), before);
+  near(ip.steps[0].exhaust_volume_flow, original.steps[0].exhaust_volume_flow * 2118.880003289315);
+  near(ip.steps[0].exhaust.dry_bulb, 75.2);
+  assert.equal(ip.steps[0].exhaust_flow_ratio, undefined);
+  assert.equal(ip.steps[1].exhaust_flow_ratio, .8);
+  assert.equal(ip.steps[1].exhaust_volume_flow, undefined);
+  assert.deepEqual(ip.field_units, original.field_units);
+  const restored = convertRecipe(ip, 'IP', 'SI');
+  near(restored.steps[0].exhaust_volume_flow, original.steps[0].exhaust_volume_flow);
+  near(restored.steps[1].exhaust.enthalpy, 50);
 });
