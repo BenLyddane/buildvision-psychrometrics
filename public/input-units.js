@@ -48,12 +48,27 @@
   function options(property) { return Object.keys(quantities[quantity(property)]); }
   const displayValues = new WeakMap();
   const displayFormat = new Intl.NumberFormat('en-US', {maximumFractionDigits: 2, useGrouping: false});
+  function isDecimal(value) {
+    if (typeof value === 'number') return Number.isFinite(value);
+    if (typeof value !== 'string') return false;
+    // Number() also accepts hexadecimal and silently turns underflow into zero.
+    const match = value.trim().match(/^[+-]?(\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i);
+    if (!match) return false;
+    const number = Number(value);
+    return Number.isFinite(number) && (number !== 0 || !/[1-9]/.test(match[1]));
+  }
   function format(value) {
     if (value == null || typeof value === 'string' && !value.trim()) return '';
+    if (!isDecimal(value)) return String(value);
     const numeric = Number(value);
-    if (!Number.isFinite(numeric)) return String(value);
     if (numeric !== 0 && Math.abs(numeric) < .005) return Number(numeric.toPrecision(3)).toExponential();
+    // Keep 8.5 g/kg recognizable as 0.0085 kg/kg after a unit change.
+    if (Math.abs(numeric) < 1) return String(Number(numeric.toPrecision(4)));
     return displayFormat.format(numeric === 0 ? 0 : numeric);
+  }
+  function formatResult(value, digits = 2) {
+    return Math.abs(value) < 1 ? format(value)
+      : Number(value).toLocaleString('en-US', {maximumFractionDigits: digits});
   }
   function setDisplayValue(input, value) {
     input.value = format(value);
@@ -74,14 +89,14 @@
       throw new Error(`Choose compatible units for ${property.replaceAll('_', ' ')}.`);
     }
     if (value == null || (typeof value === 'string' && !value.trim())) return value;
-    if (!['number', 'string'].includes(typeof value) || !Number.isFinite(Number(value))) {
-      throw new Error('Enter a finite numeric value.');
-    }
+    if (!isDecimal(value)) throw new Error('Enter a finite numeric value.');
     const number = Number(value);
     if (fromUnit === toUnit) return number;
     const [fromScale, fromOffset] = units[fromUnit], [toScale, toOffset] = units[toUnit];
     const converted = (number * fromScale + fromOffset - toOffset) / toScale;
-    if (!Number.isFinite(converted)) throw new Error('The converted value is outside the supported numeric range.');
+    if (!Number.isFinite(converted) || (converted === 0 && number !== 0 && fromOffset === toOffset)) {
+      throw new Error('The converted value is outside the supported numeric range.');
+    }
     return Object.is(converted, -0) ? 0 : converted;
   }
   function bounds(property, unit) {
@@ -125,7 +140,7 @@
     result.units = toSystem;
     return result;
   }
-  const api = Object.freeze({options, nativeUnit, convert, bounds, convertRecipe, format, setDisplayValue, readDisplayValue, clearDisplayValue});
+  const api = Object.freeze({options, nativeUnit, convert, bounds, convertRecipe, isDecimal, format, formatResult, setDisplayValue, readDisplayValue, clearDisplayValue});
   if (typeof window !== 'undefined') window.PsychroInputUnits = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })();

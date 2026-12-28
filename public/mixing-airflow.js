@@ -73,7 +73,7 @@
     return;
   }
   const escape = value => String(value ?? '').replace(/[&<>"']/g, character => ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'}[character]));
-  const format = (value, digits = 2) => Number(value).toLocaleString('en-US', {maximumFractionDigits: Math.min(digits, 2)});
+  const format = window.PsychroInputUnits.formatResult;
   const inputNumber = value => String(value);
   let api = null, host = null, summary = null, refreshTimer = null;
   function isActive(snapshot) { return snapshot?.mode === 'process' && snapshot?.preset === 'mixing'; }

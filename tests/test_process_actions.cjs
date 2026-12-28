@@ -65,6 +65,8 @@ test('quick-action errors identify local fields for both validation and unit con
     [() => buildRequest('humidification', {moisture: 0}, context('IP')), ['moisture']],
     [() => buildRequest('evaporative', {efficiency: 101}, context('SI')), ['efficiency']],
     [() => normalizeValues('cooling', {temperature: 'invalid', rh: 95}, {}, 'SI'), ['temperature']],
+    [() => normalizeValues('cooling', {temperature: '0x10', rh: 95}, {}, 'SI'), ['temperature']],
+    [() => normalizeValues('cooling', {temperature: 12, rh: '1e-999'}, {}, 'SI'), ['rh']],
   ];
   for (const [run, expected] of cases) assert.throws(run, error => {
     assert.deepEqual(actionFields(error.issues), expected);

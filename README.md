@@ -85,7 +85,9 @@ Pressure is kPa in SI and psi in IP. Elevation is m or ft. Dry-air mass flow is 
 
 **Enthalpy uses PsychroLib's SI reference in both unit systems.** IP enthalpy is the SI enthalpy converted to Btu/lb, not the customary IP enthalpy reference. Keeping one physical reference preserves exact SI/IP conversion and consistent mixing balances. Every result reports this assumption.
 
-PsychroLib is fixed to SI once at startup. Requests never change its global unit system. Impossible/supersaturated states, nonfinite values, ambiguous moisture inputs, and unsupported pressure/elevation ranges are rejected. The minimum humidity ratio follows PsychroLib's `1e-7` numerical floor.
+Put units and calculation inputs in the JSON body. The state, mixing and process APIs default to SI. Calculation POST routes reject repeated JSON keys and unexpected query parameters. Equation exports allow one `format` and one `scale` in the query.
+
+PsychroLib is fixed to SI once at startup. Requests never change its global unit system. Impossible or supersaturated states, nonfinite values, ambiguous moisture inputs, and unsupported pressure or elevation ranges are rejected. Positive moisture below PsychroLib's minimum humidity ratio of `1e-7` kg/kg is rejected. An explicit zero uses that numerical floor only if the corresponding RH is within 0.01 percentage points of zero. At freezing, a supplied wet-bulb measurement selects the ice or liquid-water equation. Without a wet-bulb measurement the solver uses PsychroLib's inverse branch.
 
 Coils use specified leaving temperature/RH, not an apparatus-dew-point or bypass-factor performance model. Evaporative cooling assumes constant moist-air enthalpy and effectiveness relative to adiabatic saturation. Humidification is isothermal and needs external heat to hold temperature. Mixing is based on dry-air mass, not volume, and rejects fog-producing mixtures. Loads are air-stream enthalpy changes and exclude condensate liquid enthalpy. Sensible/latent separation uses entering humidity ratio. Equipment sizing, steam injection, pressure losses and transient processes are not modeled.
 

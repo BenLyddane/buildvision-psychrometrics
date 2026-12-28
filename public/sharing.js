@@ -6,7 +6,8 @@
   const properties = ['dry_bulb','wet_bulb','dew_point','relative_humidity','humidity_ratio','enthalpy','specific_volume','density'];
   const layers = ['grid','rh','enthalpy','wetbulb','volume','density','dewpoint'];
   const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
-  const numeric = value => value === '' || (['number','string'].includes(typeof value) && String(value).trim() !== '' && Number.isFinite(Number(value)));
+  const inputUnits = typeof window === 'undefined' ? require('./input-units.js') : window.PsychroInputUnits;
+  const numeric = value => value === '' || inputUnits.isDecimal(value);
   const check = (condition, message = 'This calculation link is incomplete or invalid.') => { if (!condition) throw new Error(message); };
   const pair = (a, b) => properties.includes(a) && properties.includes(b) && a !== b && !([a,b].includes('dew_point') && [a,b].includes('humidity_ratio'));
   const pick = (source, keys) => Object.fromEntries(keys.filter(key => source[key] !== undefined).map(key => [key, source[key]]));
@@ -33,8 +34,8 @@
     for (const key of keys) check(numeric(state[key]));
     if (state.label != null) check(typeof state.label === 'string' && state.label.length <= 64);
   }
-  function recipe(value) {
-    check(object(value) && ['SI','IP'].includes(value.units));
+  function recipe(value, units) {
+    check(object(value) && value.units === units);
     requestState(value.initial);
     check(Array.isArray(value.steps) && value.steps.length >= 1 && value.steps.length <= 11);
     const numbers = ['target_dry_bulb','relative_humidity','efficiency','delta_humidity_ratio','sensible_effectiveness','latent_effectiveness','total_effectiveness','exhaust_flow_ratio','exhaust_volume_flow','purge_fraction','purge_volume_flow'];
@@ -68,9 +69,9 @@
     check(value.chartOptions.layers.every(layer => layers.includes(layer)) && typeof value.chartOptions.show_logo === 'boolean');
     if (value.activeRecipe != null) {
       check(value.mode === 'process' && object(value.activeRecipe) && value.activeRecipe.endpoint === '/api/simulate');
-      recipe(value.activeRecipe.inputs);
+      recipe(value.activeRecipe.inputs, value.units);
     }
-    if (value.processDraft != null) { check(value.mode === 'process'); recipe(value.processDraft); }
+    if (value.processDraft != null) { check(value.mode === 'process'); recipe(value.processDraft, value.units); }
     if (value.extras != null) {
       check(object(value.extras));
       const {airflow, mixingFlow, processFieldUnits} = value.extras;

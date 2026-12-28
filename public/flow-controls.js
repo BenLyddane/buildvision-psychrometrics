@@ -116,7 +116,7 @@
     return;
   }
   const inputNumber = value => String(value);
-  const format = (value, digits = 2) => Number(value).toLocaleString('en-US', {maximumFractionDigits: Math.min(digits, 2)});
+  const format = window.PsychroInputUnits.formatResult;
   let api, host, valueInput, unitInput, referenceInput, status, loadSummary, timer;
   const active = snapshot => snapshot.mode === 'process' && snapshot.preset !== 'mixing';
   function setStatus(message, error = false) {

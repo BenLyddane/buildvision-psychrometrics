@@ -14,6 +14,7 @@ import resvg_py
 from pydantic import BaseModel, ConfigDict
 
 from psychro.charts import chart_display_data, render_svg
+from psychro.json_inputs import load_inputs
 from psychro.process_visuals import build_process_diagrams, render_process_svg
 from psychro.engine import (
     CalculationRequest,
@@ -71,9 +72,9 @@ def decode_chart(token: str) -> tuple[Mode, BaseModel]:
             if (len(payload) > MAX_CHART_PAYLOAD_BYTES or not decoder.eof
                     or decoder.unused_data or decoder.unconsumed_tail):
                 raise ValueError("Invalid compressed chart payload.")
-        envelope = ChartEnvelope.model_validate_json(payload)
+        envelope = ChartEnvelope.model_validate(load_inputs(payload.decode("utf-8")))
         return envelope.mode, MODELS[envelope.mode].model_validate(envelope.inputs)
-    except (ValueError, binascii.Error, zlib.error) as exc:
+    except (ValueError, binascii.Error, zlib.error, RecursionError) as exc:
         raise ValueError("Invalid chart URL. Generate a new chart from the calculation tools.") from exc
 
 

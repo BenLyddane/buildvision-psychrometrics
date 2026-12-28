@@ -20,12 +20,13 @@
     if(!raw)throw new Error('Enter a value.');
     const match=raw.match(/^([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?)\s*(.*?)$/i);
     if(!match)throw new Error('Enter a number, optionally followed by a unit.');
-    const numeric=Number(match[1]);
-    if(!Number.isFinite(numeric))throw new Error('Enter a finite number.');
     const explicit=Boolean(match[2]);
     const source=explicit?aliases[key(match[2])]:target;
     if(!source || !units.options(property).includes(source))throw new Error(`Use ${units.options(property).join(', ')} for this property.`);
-    const value=units.convert(numeric,property,source,target),bounds=units.bounds(property,target);
+    const value=units.convert(match[1],property,source,target),bounds=units.bounds(property,target);
+    // An entry can fit the chosen display unit and still be out of range in the calculation unit.
+    const native=units.nativeUnit(property,system);
+    if(native!==target)units.convert(value,property,target,native);
     const tolerance=bound=>Math.max(1e-12,Math.abs(bound)*1e-12);
     if(bounds.min!=null && (bounds.exclusiveMin?value<=bounds.min:value<bounds.min-tolerance(bounds.min)))throw new Error(`Enter ${bounds.exclusiveMin?'more than':'at least'} ${bounds.min} ${target}.`);
     if(bounds.max!=null && value>bounds.max+tolerance(bounds.max))throw new Error(`Enter no more than ${bounds.max} ${target}.`);

@@ -136,7 +136,8 @@
   if (typeof module !== 'undefined' && module.exports) module.exports = {parsePolyline, clipPolyline, nearestOnPolyline, nearestCurve, chartZoomSlot, scopeChartSvg};
   if (typeof window === 'undefined') return;
   const escape = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-  const number = (value, decimals = 2) => Number(value).toLocaleString('en-US', {maximumFractionDigits: Math.min(decimals, 2)});
+  const number = (value, decimals = 2) => Number(value).toLocaleString('en-US',
+    Math.abs(value) < 1 ? {maximumSignificantDigits: 4} : {maximumFractionDigits: decimals});
   let chartInstance = 0;
   window.initChart = function initChart(container, result, previousView = null) {
     if (!container || !result) throw new Error('A container and calculation result are required.');

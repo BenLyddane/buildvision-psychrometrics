@@ -5,9 +5,26 @@ const vm = require('node:vm');
 const units = require('../public/input-units.js');
 
 test('display formatting limits decimals without grouping, trailing zeroes or negative zero', () => {
-  for (const [value, expected] of [[1234.56789, '1234.57'], [24, '24'], [1.2, '1.2'], [-0, '0'], [-.001, '-1e-3'], [.00987, '0.01'], [1e-9, '1e-9'], ['', ''], [' ', ''], [null, '']]) {
+  for (const [value, expected] of [[1234.56789, '1234.57'], [24, '24'], [1.2, '1.2'], [-0, '0'], [-.001, '-1e-3'], [.00987, '0.00987'], [1e-9, '1e-9'], ['', ''], [' ', ''], [null, '']]) {
     assert.equal(units.format(value), expected);
   }
+});
+
+test('small humidity ratios, densities and process loads remain meaningful in every display unit', () => {
+  for (const [from, to, factor] of [['g/kg', 'kg/kg', 1000], ['grains/lb', 'lb/lb', 7000]]) {
+    for (const ratio of [.0051, .009, .0149]) {
+      const converted = units.convert(ratio * factor, 'humidity_ratio', from, to);
+      const input = {value: ''};
+      units.setDisplayValue(input, converted);
+      assert.equal(Number(input.value), ratio);
+      assert.equal(units.readDisplayValue(input), converted);
+      assert.equal(Number(units.formatResult(converted)), ratio);
+    }
+  }
+  assert.equal(units.formatResult(.07451), '0.07451');
+  assert.equal(Number(units.formatResult(-.00023)), -.00023);
+  assert.equal(units.formatResult(101.325, 3), '101.325');
+  assert.equal(units.formatResult(1234.567, 1), '1,234.6');
 });
 
 test('small nonzero inputs remain distinguishable from zero without losing their exact values', () => {
@@ -31,6 +48,17 @@ test('formatted inputs retain raw precision until the user edits them', () => {
   assert.equal(units.readDisplayValue(input), '101.33');
 });
 
+test('committing invalid text leaves it visible instead of displaying a different decimal value', () => {
+  for (const raw of ['0x10', '0b10', '0o10', '1e-999', '12.1.2']) {
+    const input = {value: ''};
+    units.setDisplayValue(input, raw);
+    assert.equal(input.value, raw);
+    assert.throws(() => units.convert(units.readDisplayValue(input), 'dry_bulb', '°C', '°C'));
+  }
+  assert.equal(units.convert(' +.25e+2 ', 'dry_bulb', '°C', '°C'), 25);
+  assert.equal(units.convert('10.', 'dry_bulb', '°C', '°C'), 10);
+});
+
 test('repeated unit changes use raw values instead of the rounded display', () => {
   const input = {value: ''}, original = .0123456789123;
   units.setDisplayValue(input, original);
@@ -38,7 +66,7 @@ test('repeated unit changes use raw values instead of the rounded display', () =
     units.setDisplayValue(input, units.convert(units.readDisplayValue(input), 'humidity_ratio', 'kg/kg', 'grains/lb'));
     units.setDisplayValue(input, units.convert(units.readDisplayValue(input), 'humidity_ratio', 'grains/lb', 'kg/kg'));
   }
-  assert.equal(input.value, '0.01');
+  assert.equal(input.value, '0.01235');
   assert.ok(Math.abs(units.readDisplayValue(input) - original) < 1e-14);
 });
 

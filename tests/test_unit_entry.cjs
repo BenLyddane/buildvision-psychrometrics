@@ -24,7 +24,10 @@ test('enthalpy, volume and density use shared unit conversion',()=>{
 });
 test('numeric scientific notation is accepted without ambiguous loose parsing',()=>{
   near(parse(' 9e-3 kg/kg ','humidity_ratio','SI').value,.009);
-  for(const raw of ['NaN','Infinity','1e999','1e','1.2.3','1,2','hello',''])assert.throws(()=>parse(raw,'dry_bulb','SI'));
+  near(parse('0e-999 °C','dry_bulb','SI').value,0);
+  for(const raw of ['NaN','Infinity','1e999','1e-999','1e','1.2.3','1,2','hello',''])assert.throws(()=>parse(raw,'dry_bulb','SI'));
+  assert.throws(()=>parse('5e-324 g/kg','humidity_ratio','SI'));
+  assert.throws(()=>parse('5e-324','humidity_ratio','SI','g/kg'));
 });
 test('incompatible or unknown suffixes are rejected',()=>{
   assert.throws(()=>parse('75 psi','dry_bulb','IP'),/Use/);

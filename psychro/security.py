@@ -1,12 +1,50 @@
 """Small ASGI guards for the public HTTP service."""
 
-import json
+import logging
 
 import anyio
 from mcp.server.transport_security import RequestBodyLimitMiddleware
-from starlette.datastructures import Headers, MutableHeaders
+from starlette.datastructures import Headers, MutableHeaders, QueryParams
 from starlette.responses import JSONResponse, Response
 from starlette.types import ASGIApp, Receive, Scope, Send
+
+from psychro.engine import STATE_PROPERTIES
+from psychro.json_inputs import DuplicateField, load_inputs
+from psychro.mcp_arguments import REQUEST_MODELS, STATE_ALIASES, STATE_OPTIONS
+
+
+logger = logging.getLogger("buildvision.psychrometrics.transport")
+_CALCULATION_PATHS = {
+    "/api/calculate", "/api/simulate", "/api/mix", "/api/chart",
+    "/api/equations/calculate", "/api/equations/convert-inputs", "/api/equations/export",
+}
+_MCP_INPUT_KEYS = {
+    "request", "state", *STATE_PROPERTIES, *STATE_ALIASES, *STATE_OPTIONS,
+    *(key for model in REQUEST_MODELS.values() for key in model.model_fields),
+}
+
+
+def _misplaced_inputs(scope: Scope) -> bool:
+    if scope["method"] != "POST" or not scope.get("query_string"):
+        return False
+    path = scope["path"].rstrip("/")
+    params = QueryParams(scope["query_string"])
+    if path == "/mcp":
+        # MCP clients may attach transport parameters to the endpoint.
+        return any(key.lower() in _MCP_INPUT_KEYS for key in params)
+    if path not in _CALCULATION_PATHS:
+        return False
+    allowed = {"format", "scale"} if path == "/api/equations/export" else set()
+    return any(key not in allowed or len(params.getlist(key)) != 1 for key in params)
+
+
+def _misplaced_mcp_fields(body):
+    # The SDK otherwise discards these before the tool can validate them.
+    if not isinstance(body, dict) or body.get("method") != "tools/call":
+        return []
+    params = body.get("params")
+    return sorted({key.lower() for layer in (body, params) if isinstance(layer, dict)
+                   for key in layer if key.lower() in _MCP_INPUT_KEYS})
 
 
 def _accepts_json(values: list[str]) -> bool:
@@ -112,6 +150,17 @@ class JSONShapeGuard:
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
+        is_mcp = scope["path"].rstrip("/") == "/mcp"
+        status = 400 if is_mcp else 422
+        if _misplaced_inputs(scope):
+            if is_mcp:
+                logger.warning("mcp_request_rejected code=misplaced_query")
+            response = JSONResponse(
+                {"detail": "Unexpected or repeated query parameter. Put calculation inputs and units in the JSON body."},
+                status_code=status,
+            )
+            await response(scope, receive, send)
+            return
         content_type = Headers(scope=scope).get("content-type", "").split(";", 1)[0].strip().lower()
         if scope["method"] not in {"POST", "PUT", "PATCH"} or (
                 content_type and content_type != "application/json" and not content_type.endswith("+json")):
@@ -144,12 +193,24 @@ class JSONShapeGuard:
                             raise ValueError("JSON nesting exceeds the allowed depth")
                     elif character in "]}":
                         depth -= 1
-                json.loads(document)
-            except (UnicodeError, ValueError, RecursionError):
-                response = JSONResponse(
-                    {"detail": f"Invalid JSON or JSON nesting exceeds {self.max_depth} levels."},
-                    status_code=400 if scope["path"].rstrip("/") == "/mcp" else 422,
-                )
+                parsed = load_inputs(document)
+            except (UnicodeError, ValueError, RecursionError) as exc:
+                if is_mcp:
+                    logger.warning("mcp_request_rejected code=%s", "duplicate_field" if isinstance(exc, DuplicateField) else "invalid_json")
+                detail = (str(exc) if isinstance(exc, DuplicateField)
+                          else f"Invalid JSON or JSON nesting exceeds {self.max_depth} levels.")
+                response = JSONResponse({"detail": detail}, status_code=status)
+                await response(scope, receive, send)
+                return
+            if is_mcp and (fields := _misplaced_mcp_fields(parsed)):
+                logger.warning("mcp_request_rejected code=misplaced_arguments fields=%s", ",".join(fields))
+                request_id = parsed.get("id")
+                if isinstance(request_id, str) and not request_id.isprintable():
+                    request_id = None
+                response = JSONResponse({
+                    "jsonrpc": "2.0", "id": request_id if type(request_id) in (int, str) else None,
+                    "error": {"code": -32602, "message": "Put calculation fields inside params.arguments: " + ", ".join(fields)},
+                })
                 await response(scope, receive, send)
                 return
 

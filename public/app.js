@@ -30,8 +30,8 @@
     process: {units:'SI',preset:'cooling',states:[{label:'Outdoor air',firstProperty:'dry_bulb',firstValue:35,property:'relative_humidity',value:50},{label:'Cooling coil outlet',firstProperty:'dry_bulb',firstValue:13,property:'relative_humidity',value:95},{label:'Supply air',firstProperty:'dry_bulb',firstValue:22,property:'humidity_ratio',value:0.0088}]}
   };
   let lastResult = null, chart = null, requestId = 0, searchId = 0, locationRequestId = 0, selectedLocation = null, searchTimer = null, toastTimer = null, calculationTimer = null, calculationController = null;
-  const format = (value, digits = 2) => Number(value).toLocaleString('en-US',{maximumFractionDigits:Math.min(digits,2)});
-  const compact = value => Number(value).toLocaleString('en-US',{maximumFractionDigits:Math.abs(value)>=1000 ? 0 : Math.abs(value)>=100 ? 1 : 2});
+  const format = inputUnits.formatResult;
+  const compact = value => format(value,Math.abs(value)>=1000 ? 0 : Math.abs(value)>=100 ? 1 : 2);
   const temp = value => unit === 'IP' ? value * 9 / 5 + 32 : value;
   const propertyUnit = (prop,system=unit) => ({dry_bulb:system==='SI'?'°C':'°F',relative_humidity:'%',wet_bulb:system==='SI'?'°C':'°F',dew_point:system==='SI'?'°C':'°F',humidity_ratio:system==='SI'?'kg/kg':'lb/lb',enthalpy:system==='SI'?'kJ/kg':'Btu/lb',specific_volume:system==='SI'?'m³/kg':'ft³/lb',density:system==='SI'?'kg/m³':'lb/ft³'})[prop];
   function convertProperty(value,property,from,to) {
@@ -46,7 +46,6 @@
   function convertState(state,from,to) {
     return {...state,firstValue:convertProperty(state.firstValue,state.firstProperty,from,to),value:convertProperty(state.value,state.property,from,to)};
   }
-  const defaultProperty = property => convertProperty(({dry_bulb:24,relative_humidity:50,wet_bulb:17,dew_point:13,humidity_ratio:0.009,enthalpy:47,specific_volume:0.85,density:1.18})[property],property,'SI',unit);
   function notify(message) { clearTimeout(toastTimer); const toast=$('#toast'); ($('.chart-workspace.is-fullscreen') || document.body).append(toast); toast.textContent = message; toast.hidden = false; toastTimer = setTimeout(()=>toast.hidden=true,4000); }
   function status(text, state = 'ready') {
     $('#calculation-status').dataset.state=state; $('#calculation-status').innerHTML=`<span class="status-dot"></span>${escape(text)}`;
@@ -152,7 +151,11 @@
     const value=lastResult?.states[index]?.[property];
     return value==null?undefined:convertProperty(value,property,lastResult.units.system,unit);
   }
-  function stateRequest(state) { return {label:state.label,[state.firstProperty]:Number(state.firstValue),[state.property]:Number(state.value)}; }
+  function stateRequest(state) {
+    // The process draft is synced on every keystroke, including unfinished edits.
+    const number = value => value == null || String(value).trim() === '' ? '' : Number(value);
+    return {label:state.label,[state.firstProperty]:number(state.firstValue),[state.property]:number(state.value)};
+  }
   function editedState(index) {
     if(activeRecipe && index===0){activeRecipe.inputs.initial=stateRequest(states[0]);markStale(true);}
     else markStale();
@@ -510,7 +513,7 @@
     if(!['property','firstProperty'].includes(field))return;
     checkpoint('Change input property');
     const index=Number(event.target.dataset.state),property=event.target.value,valueField=field==='firstProperty'?'firstValue':'value';
-    states[index][field]=property;delete states[index][field==='firstProperty'?'firstUnit':'secondUnit'];states[index][valueField]=previousProperty(index,property) ?? defaultProperty(property);
+    states[index][field]=property;delete states[index][field==='firstProperty'?'firstUnit':'secondUnit'];states[index][valueField]=previousProperty(index,property) ?? '';
     renderInputs();editedState(index);
     document.querySelector(`[data-state="${index}"][data-field="${field}"]`).focus();
   });
@@ -615,7 +618,7 @@
     if(!snapshot || !['SI','IP'].includes(snapshot.units) || !['point','process'].includes(snapshot.mode) || !Array.isArray(snapshot.states) || !snapshot.states.length || snapshot.states.length>12)throw new Error('Cannot restore calculation: invalid state.');
     const keys=properties.map(([key])=>key);
     const object=value=>Boolean(value)&&typeof value==='object'&&!Array.isArray(value);
-    const numeric=value=>value===''||(['number','string'].includes(typeof value)&&String(value).trim()!==''&&Number.isFinite(Number(value)));
+    const numeric=value=>value===''||inputUnits.isDecimal(value);
     const restored=snapshot.states.map(state=>{
       if(!object(state)||!keys.includes(state.firstProperty)||!keys.includes(state.property)||!independentPair(state.firstProperty,state.property))throw new Error('Cannot restore calculation: invalid property pair.');
       for(const key of ['firstValue','value'])if(!numeric(state[key]))throw new Error('Cannot restore calculation: invalid input.');
@@ -629,7 +632,7 @@
     if(snapshot.selectedIndex!=null&&!Number.isInteger(Number(snapshot.selectedIndex)))throw new Error('Cannot restore calculation: invalid state selection.');
     if(snapshot.chartOptions!=null&&(!object(snapshot.chartOptions)||(snapshot.chartOptions.layers!=null&&(!Array.isArray(snapshot.chartOptions.layers)||!snapshot.chartOptions.layers.every(layer=>typeof layer==='string')))))throw new Error('Cannot restore calculation: invalid chart layers.');
     const validateRecipe=recipe=>{
-      if(!object(recipe)||!['SI','IP'].includes(recipe.units)||!object(recipe.initial)||!Array.isArray(recipe.steps)||recipe.steps.length<1||recipe.steps.length>11)throw new Error('Cannot restore calculation: invalid process.');
+      if(!object(recipe)||recipe.units!==snapshot.units||!object(recipe.initial)||!Array.isArray(recipe.steps)||recipe.steps.length<1||recipe.steps.length>11)throw new Error('Cannot restore calculation: invalid process or mismatched units.');
       for(const step of recipe.steps)if(!object(step)||!['sensible','cooling_coil','evaporative','humidification','wheel'].includes(step.kind)||(step.kind==='wheel'&&!object(step.exhaust)))throw new Error('Cannot restore calculation: invalid process step.');
     };
     if(snapshot.activeRecipe!=null){

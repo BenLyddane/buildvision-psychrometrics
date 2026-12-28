@@ -48,6 +48,9 @@ def _rule(error, default):
         ("Elevation must be between", "elevation_out_of_range"),
         ("Wet-bulb temperature cannot exceed", "wet_bulb_above_dry_bulb"),
         ("Dew-point temperature cannot exceed", "dew_point_above_dry_bulb"),
+        ("These conditions are below PsychroLib's minimum", "below_minimum_humidity_ratio"),
+        ("The calculated air properties are inconsistent", "inconsistent_air_properties"),
+        ("The calculated air streams do not conserve", "inconsistent_stream_balance"),
         ("A cooling coil cannot add moisture", "cooling_coil_adds_moisture"),
         ("A cooling coil cannot increase", "cooling_coil_increases_temperature"),
     ):
@@ -84,7 +87,7 @@ def failure_details(error, *, known, output_error=False):
         issue = {"code": _rule(error, "physical_input"), **_source(error)}
         return "calculation_rejected", [{**issue, "path": _path(path)} for path in error.paths[:6]]
     if isinstance(error, ValueError):
-        return "invalid_arguments", [{"code": "invalid_value", **_source(error)}]
+        return "invalid_arguments", [{"code": _rule(error, "invalid_value"), **_source(error)}]
     if error is not None:
         return "internal_error", [{"code": type(error).__name__, **_source(error)}]
     return "tool_error", []

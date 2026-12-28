@@ -12,13 +12,14 @@ import psychrolib as psy
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from psychro.input_errors import InputError
+from psychro.json_inputs import decimal_measurement
 
 psy.SetUnitSystem(psy.SI)
 
 ENGINE = {
     "name": "PsychroLib",
     "version": "2.5.0",
-    "calculation_version": "1.0.0",
+    "calculation_version": "1.0.1",
     "reference": "ASHRAE Handbook Fundamentals (2017), chapter 1",
     "url": "https://psychrometrics.github.io/psychrolib/api_docs.html",
     "enthalpy_reference": "PsychroLib SI reference, including when displayed in IP units",
@@ -40,9 +41,12 @@ class InputModel(BaseModel):
 
     @field_validator("*", mode="before")
     @classmethod
-    def reject_boolean_measurements(cls, value, info):
-        if isinstance(value, bool) and cls.model_fields[info.field_name].annotation in (float, float | None):
-            raise ValueError("Provide a numeric measurement, not a boolean.")
+    def validate_measurements(cls, value, info):
+        if cls.model_fields[info.field_name].annotation in (float, float | None):
+            if isinstance(value, bool):
+                raise ValueError("Provide a numeric measurement, not a boolean.")
+            if isinstance(value, str):
+                return decimal_measurement(value)
         return value
 
 
@@ -251,6 +255,32 @@ def _validate_temperature(value: float, label: str = "Dry-bulb temperature", *, 
         raise ValueError(f"{label} must be between {minimum} and 80 °C ({minimum * 9 // 5 + 32} and 176 °F).")
 
 
+_MOISTURE_LIMIT = ("These conditions are below PsychroLib's minimum humidity ratio of 0.0000001 kg/kg "
+                   "(lb/lb). Check the moisture units or use a model for drier air.")
+# Reconstructing W from density rounded to 15 places in lb/ft³ can lose
+# several 1e-14 kg/kg at 50 kPa. Allow one millionth of the numerical floor.
+_MOISTURE_ROUNDOFF = 1e-13
+_ZERO_RH_TOLERANCE = .01  # percentage points
+
+
+def _humidity_ratio_from_vapor_pressure(vapor_pressure: float, pressure: float) -> float:
+    # Check before PsychroLib replaces an unrepresentable reading with its floor.
+    minimum = psy.GetVapPresFromHumRatio(MIN_HUM_RATIO, pressure)
+    if vapor_pressure < minimum * (1 - _MOISTURE_ROUNDOFF / MIN_HUM_RATIO):
+        raise ValueError(_MOISTURE_LIMIT)
+    return psy.GetHumRatioFromVapPres(vapor_pressure, pressure)
+
+
+def _humidity_ratio_from_rh(t: float, relative_humidity: float, pressure: float) -> float:
+    """Convert percent RH at the SI dry bulb and pressure, checking the dry-air limit."""
+    if relative_humidity == 0:
+        # Preserve the documented zero convention only when its RH error is small.
+        if psy.GetRelHumFromHumRatio(t, MIN_HUM_RATIO, pressure) * 100 > _ZERO_RH_TOLERANCE:
+            raise ValueError(_MOISTURE_LIMIT)
+        return MIN_HUM_RATIO
+    return _humidity_ratio_from_vapor_pressure(psy.GetVapPresFromRelHum(t, relative_humidity / 100), pressure)
+
+
 def _property_curve(name: str, value: float, pressure: float) -> tuple[float, float, float, float]:
     """Unclamped PsychroLib SI equations as W = (a + bT) / (c + dT).
 
@@ -259,7 +289,7 @@ def _property_curve(name: str, value: float, pressure: float) -> tuple[float, fl
     Relative humidity is the sole nonlinear curve and is handled separately.
     """
     if name == "dew_point":
-        coefficients = (psy.GetHumRatioFromTDewPoint(value, pressure), 0., 1., 0.)
+        coefficients = (_humidity_ratio_from_vapor_pressure(psy.GetSatVapPres(value), pressure), 0., 1., 0.)
     elif name == "humidity_ratio":
         coefficients = (max(value, MIN_HUM_RATIO), 0., 1., 0.)
     elif name == "enthalpy":
@@ -338,11 +368,9 @@ def _relative_humidity_intersections(curve: tuple, relative_humidity: float, pre
         if abs(c + d*right) < 1e-14:
             right -= 1e-8
         low, high = residual(left), residual(right)
-        if abs(low) <= 1e-10:
-            roots.append(left)
-        elif abs(high) <= 1e-10:
-            roots.append(right)
-        elif low * high < 0:
+        # A small moisture residual can span several millikelvin in dry air.
+        # Always solve a bracketed root before considering rounded endpoints.
+        if low * high < 0:
             for _ in range(70):
                 middle = (left + right) / 2
                 value = residual(middle)
@@ -351,12 +379,18 @@ def _relative_humidity_intersections(curve: tuple, relative_humidity: float, pre
                 else:
                     right = middle
             roots.append((left + right) / 2)
+        elif abs(low) <= _MOISTURE_ROUNDOFF:
+            roots.append(left)
+        elif abs(high) <= _MOISTURE_ROUNDOFF:
+            roots.append(right)
     return roots
 
 
 def _state_from_pair(state: StateInput, units: Units, pressure: float) -> dict:
     values = {name: getattr(state, name) for name in STATE_PROPERTIES if getattr(state, name) is not None}
     if "humidity_ratio" in values:
+        if 0 < values["humidity_ratio"] < MIN_HUM_RATIO - _MOISTURE_ROUNDOFF:
+            raise ValueError(_MOISTURE_LIMIT)
         values["humidity_ratio"] = max(values["humidity_ratio"], MIN_HUM_RATIO)
     for name in ("dry_bulb", "wet_bulb", "dew_point"):
         if name in values:
@@ -379,14 +413,19 @@ def _state_from_pair(state: StateInput, units: Units, pressure: float) -> dict:
         other = next(key for key in values if key != name)
         temperatures = _curve_intersections(curve, _property_curve(other, values[other], pressure))
     candidates = []
+    below_floor = False
     tolerances = {"wet_bulb": .002, "dew_point": .002, "relative_humidity": .002,
-                  "humidity_ratio": 1e-8, "enthalpy": 1e-5, "specific_volume": 1e-8, "density": 1e-7}
+                  "humidity_ratio": min(1e-8, values.get("humidity_ratio", 1.) * 1e-6),
+                  "enthalpy": 1e-5, "specific_volume": 1e-8, "density": 1e-7}
     for t in temperatures:
         if not math.isfinite(t) or not -80 - 1e-5 <= t <= 80 + 1e-5:
             continue
         t = min(80., max(-80., t))
         w = _curve_value(curve, t)
         if not math.isfinite(w) or w < -1e-10:
+            continue
+        if w < MIN_HUM_RATIO - _MOISTURE_ROUNDOFF:
+            below_floor = True
             continue
         # Rounded supplied values may put an intersection just outside
         # saturation. Try preserving T, then preserving W. The latter avoids
@@ -398,8 +437,11 @@ def _state_from_pair(state: StateInput, units: Units, pressure: float) -> dict:
             projections.append((psy.GetTDewPointFromHumRatio(80., w, pressure), w))
         for candidate_t, candidate_w in projections:
             try:
-                candidate = _from_tw(candidate_t, candidate_w, pressure, state.label)
+                candidate = _from_tw(candidate_t, candidate_w, pressure, state.label, wet_bulb=values.get("wet_bulb"))
             except ValueError:
+                continue
+            if (state.relative_humidity == 0 or state.humidity_ratio == 0) and candidate["relative_humidity"] > _ZERO_RH_TOLERANCE:
+                below_floor = True
                 continue
             if any(abs(candidate[key] - value) > tolerances.get(key, 1e-7)
                    for key, value in values.items() if not (key == "relative_humidity" and value == 0 and w <= MIN_HUM_RATIO + 1e-9)):
@@ -410,6 +452,8 @@ def _state_from_pair(state: StateInput, units: Units, pressure: float) -> dict:
     if len(candidates) > 1:
         raise ValueError("These properties match more than one air state. Choose a different pair of independent properties.")
     if not candidates:
+        if below_floor:
+            raise ValueError(_MOISTURE_LIMIT)
         raise ValueError("These properties do not describe a valid air state at this pressure within -80 to 80 °C (-112 to 176 °F). Check the values or choose a different pair.")
     return candidates[0]
 
@@ -419,33 +463,41 @@ def _state_si(state: StateInput, units: Units, pressure: float) -> dict:
         return _state_from_pair(state, units, pressure)
     t = temperature_to_si(state.dry_bulb, units)
     _validate_temperature(t)
+    wet_bulb = None
     if state.relative_humidity is not None:
-        w = psy.GetHumRatioFromRelHum(t, state.relative_humidity / 100, pressure)
+        w = _humidity_ratio_from_rh(t, state.relative_humidity, pressure)
     elif state.wet_bulb is not None:
         wet_bulb = temperature_to_si(state.wet_bulb, units)
         _validate_temperature(wet_bulb, "Wet-bulb temperature", secondary=True)
         if wet_bulb > t:
             raise ValueError("Wet-bulb temperature cannot exceed dry-bulb temperature.")
-        # PsychroLib clamps negative humidity to its minimum. Reject an impossible
-        # wet-bulb input before that clamp can silently turn it into dry air.
-        dry_wet_bulb = psy.GetTWetBulbFromHumRatio(t, MIN_HUM_RATIO, pressure)
-        if wet_bulb < dry_wet_bulb - 0.002:
+        # Near freezing the ice and liquid equations overlap. Test the actual
+        # supplied branch, not the inverse solver's choice of dry-air wet bulb.
+        w = _curve_value(_property_curve("wet_bulb", wet_bulb, pressure), t)
+        if w < -_MOISTURE_ROUNDOFF:
             raise ValueError("Wet-bulb temperature is below the physically possible value for dry air at this pressure.")
-        w = psy.GetHumRatioFromTWetBulb(t, wet_bulb, pressure)
+        if abs(w) <= _MOISTURE_ROUNDOFF:
+            w = 0.
     elif state.dew_point is not None:
         dew_point = temperature_to_si(state.dew_point, units)
         _validate_temperature(dew_point, "Dew-point temperature", secondary=True)
         if dew_point > t:
             raise ValueError("Dew-point temperature cannot exceed dry-bulb temperature.")
-        w = psy.GetHumRatioFromTDewPoint(dew_point, pressure)
+        w = _humidity_ratio_from_vapor_pressure(psy.GetSatVapPres(dew_point), pressure)
     elif state.humidity_ratio is not None:
         w = state.humidity_ratio
     else:
-        h = state.enthalpy * (BTU_PER_LB_TO_J_PER_KG if units == "IP" else 1000)
-        if h < psy.GetMoistAirEnthalpy(t, 0) - 0.001:
+        h = state.enthalpy * (BTU_PER_LB_TO_J_PER_KG / 1000 if units == "IP" else 1)
+        w = _curve_value(_property_curve("enthalpy", h, pressure), t)
+        if w < -_MOISTURE_ROUNDOFF:
             raise ValueError("Enthalpy is below the dry-air enthalpy at this dry-bulb temperature.")
-        w = psy.GetHumRatioFromEnthalpyAndTDryBulb(h, t)
-    return _from_tw(t, w, pressure, state.label)
+        if abs(w) <= _MOISTURE_ROUNDOFF:
+            w = 0.
+    if w == 0:
+        w = _humidity_ratio_from_rh(t, 0, pressure)
+    elif w < MIN_HUM_RATIO - _MOISTURE_ROUNDOFF:
+        raise ValueError(_MOISTURE_LIMIT)
+    return _from_tw(t, w, pressure, state.label, wet_bulb=wet_bulb)
 
 
 def _state_at_path(state: StateInput, units: Units, pressure: float, *path) -> dict:
@@ -457,7 +509,7 @@ def _state_at_path(state: StateInput, units: Units, pressure: float, *path) -> d
         raise InputError(str(error), *(path + (field,) for field in fields)) from error
 
 
-def _from_tw(t: float, w: float, pressure: float, label: str) -> dict:
+def _from_tw(t: float, w: float, pressure: float, label: str, *, wet_bulb: float | None = None) -> dict:
     # A conserved-enthalpy solve can land a few ULPs outside the supported
     # endpoints, just like a boundary unit conversion. Preserve valid mixtures
     # and wheel outlets at those endpoints without widening the physical range.
@@ -467,13 +519,14 @@ def _from_tw(t: float, w: float, pressure: float, label: str) -> dict:
         raise ValueError("Humidity ratio must be a finite, nonnegative number.")
     w = max(w, MIN_HUM_RATIO)
     saturation = psy.GetSatHumRatio(t, pressure)
-    if w > saturation + 1e-9:
+    # A fixed 1e-9 allowance alone can hide 0.3% supersaturation at -80 °C.
+    if w > saturation + min(1e-9, saturation * 1e-6):
         raise ValueError(f"{label}: the state is supersaturated. Humidity ratio exceeds saturation at this temperature and pressure.")
     w = min(w, saturation)
     return {
         "label": label,
         "dry_bulb": t,
-        "wet_bulb": _precise_wet_bulb(t, w, pressure),
+        "wet_bulb": _precise_wet_bulb(t, w, pressure, wet_bulb),
         "dew_point": psy.GetTDewPointFromHumRatio(t, w, pressure),
         # W has already been clamped to saturation. Roundoff in the inverse
         # equation must not produce an RH that cannot be reused as an input.
@@ -485,13 +538,17 @@ def _from_tw(t: float, w: float, pressure: float, label: str) -> dict:
     }
 
 
-def _precise_wet_bulb(t: float, w: float, pressure: float) -> float:
+def _precise_wet_bulb(t: float, w: float, pressure: float, supplied: float | None = None) -> float:
     """Refine PsychroLib locally so reported WB can safely be reused as input.
 
     Its default 0.001 C tolerance is amplified by nearly parallel WB/enthalpy
     lines. Refine the same phase branch without changing its global settings.
-    Preserve the library result at the ice/water equation discontinuity.
+    Prefer a supplied phase branch only when its forward equation agrees.
     """
+    if supplied is not None and supplied <= t:
+        expected = _curve_value(_property_curve("wet_bulb", supplied, pressure), t)
+        if math.isclose(expected, w, rel_tol=1e-10, abs_tol=_MOISTURE_ROUNDOFF):
+            return supplied
     wet_bulb = psy.GetTWetBulbFromHumRatio(t, w, pressure)
     low = max(psy.GetTDewPointFromHumRatio(t, w, pressure), wet_bulb - .002)
     high = min(t, wet_bulb + .002)
@@ -518,6 +575,16 @@ def _precise_wet_bulb(t: float, w: float, pressure: float) -> float:
 
 
 def _display_state(si: dict, units: Units) -> dict:
+    # Fail before serializing any state, including wheel outlets. Volume is
+    # per kg of dry air while density includes both dry air and water vapor.
+    t, w = si["dry_bulb"], si["humidity_ratio"]
+    if not (all(math.isfinite(si[key]) for key in STATE_PROPERTIES)
+            and si["dew_point"] <= si["wet_bulb"] + 1e-6 and si["wet_bulb"] <= t + 1e-6
+            and 0 <= si["relative_humidity"] <= 100 and w >= MIN_HUM_RATIO
+            and si["specific_volume"] > 0 and si["density"] > 0
+            and math.isclose(si["density"] * si["specific_volume"], 1 + w, rel_tol=1e-10)
+            and math.isclose(si["enthalpy"], 1.006 * t + w * (2501 + 1.86 * t), abs_tol=1e-10)):
+        raise ValueError("The calculated air properties are inconsistent. Check the input pair and pressure.")
     state = dict(si)
     if units == "IP":
         for name in ("dry_bulb", "wet_bulb", "dew_point"):
@@ -643,7 +710,7 @@ def _result(request: Conditions, si_states: list[dict], pressure: float, *, kind
             "Loads use dry-air mass flow. Total load is the air-stream enthalpy change; condensate liquid enthalpy is excluded.",
             "Sensible load uses entering humidity ratio; latent load is total minus sensible.",
             "Enthalpy uses PsychroLib's SI reference for both unit systems, not the customary IP reference.",
-            "PsychroLib's minimum humidity ratio is 0.0000001; zero-moisture inputs use that numerical floor.",
+            "PsychroLib's minimum humidity ratio is 0.0000001. Zero moisture uses this floor only within 0.01 percentage points of zero RH.",
             "Lines between user-specified states illustrate connections, not a solved equipment path.",
         ],
     }
@@ -655,6 +722,13 @@ def calculate_process(request: CalculationRequest | dict) -> dict:
     states = [_state_at_path(state, request.units, pressure, "states", index)
               for index, state in enumerate(request.states)]
     return _result(request, states, pressure)
+
+
+def _check_stream_balance(delta_h: float, delta_w: float, total_flow: float = 1.) -> None:
+    # SI residuals per kg dry air. Allow the saturation projection in _from_tw
+    # (at most 1e-9 kg/kg and its associated moisture enthalpy) plus roundoff.
+    if not (abs(delta_w) <= 1.01e-9 * total_flow and abs(delta_h) <= 3e-6 * total_flow):
+        raise ValueError("The calculated air streams do not conserve heat and moisture. Check the inlet conditions and flows.")
 
 
 def _wheel_outlets(previous: dict, step: ProcessStep, request: ProcessRequest, pressure: float, label: str, mass: float | None) -> tuple[dict, dict]:
@@ -701,7 +775,7 @@ def _wheel_outlets(previous: dict, step: ProcessStep, request: ProcessRequest, p
         temperature = previous["dry_bulb"] + sensible_effectiveness * min(cp_supply, ratio * cp_exhaust) / cp_supply * (exhaust["dry_bulb"] - previous["dry_bulb"])
         humidity = previous["humidity_ratio"] + latent_effectiveness * min(1.0, ratio) * (exhaust["humidity_ratio"] - previous["humidity_ratio"])
     try:
-        supply_outlet = _from_tw(temperature, humidity, pressure, label)
+        supply_outlet = _from_tw(temperature, humidity, pressure, label, wet_bulb=previous["wet_bulb"])
     except ValueError as error:
         raise ValueError(f"Wheel supply outlet: {error} This dry-air wheel model excludes condensation and frost; reduce effectiveness or change the inlet conditions.") from error
     delta_enthalpy = supply_outlet["enthalpy"] - previous["enthalpy"]
@@ -714,7 +788,8 @@ def _wheel_outlets(previous: dict, step: ProcessStep, request: ProcessRequest, p
         exhaust_humidity = MIN_HUM_RATIO
     exhaust_temperature = (exhaust_enthalpy - 2501 * exhaust_humidity) / (1.006 + 1.86 * exhaust_humidity)
     try:
-        exhaust_outlet = _from_tw(exhaust_temperature, exhaust_humidity, pressure, "Exhaust outlet")
+        exhaust_outlet = _from_tw(exhaust_temperature, exhaust_humidity, pressure, "Exhaust outlet",
+                                  wet_bulb=exhaust["wet_bulb"])
     except ValueError as error:
         raise ValueError(f"Wheel exhaust outlet: {error} This dry-air wheel model excludes condensation and frost; reduce effectiveness or change the inlet conditions.") from error
     exhaust_core_outlet = exhaust_outlet
@@ -751,6 +826,7 @@ def _wheel_outlets(previous: dict, step: ProcessStep, request: ProcessRequest, p
     mass_factor = LB_PER_KG * 60 if is_ip else 1.0
     volume_factor = CFM_PER_M3_S if is_ip else 1.0
     sensible = cp_supply * (supply_outlet["dry_bulb"] - previous["dry_bulb"])
+    latent = (2501 + 1.86 * supply_outlet["dry_bulb"]) * delta_humidity
     load = delta_enthalpy * mass_si * load_factor if mass_si is not None else None
     moisture = delta_humidity * mass_si * 3600 * water_factor if mass_si is not None else None
     delivered_mass = delivered_mass_si * mass_factor if purge_mass_si > 0 else mass
@@ -763,6 +839,7 @@ def _wheel_outlets(previous: dict, step: ProcessStep, request: ProcessRequest, p
                              - previous["enthalpy"] - ratio * exhaust["enthalpy"])
         humidity_residual = ((1 - purge_fraction) * supply_outlet["humidity_ratio"] + (ratio + purge_fraction) * exhaust_outlet["humidity_ratio"]
                              - previous["humidity_ratio"] - ratio * exhaust["humidity_ratio"])
+    _check_stream_balance(enthalpy_residual, humidity_residual, 1 + ratio)
     return supply_outlet, {
         "wheel_type": step.wheel_type,
         "effectiveness_mode": "total" if step.total_effectiveness is not None else "separate",
@@ -786,13 +863,13 @@ def _wheel_outlets(previous: dict, step: ProcessStep, request: ProcessRequest, p
         "delta_humidity_ratio": delta_humidity,
         "total_load": load,
         "sensible_load": sensible * mass_si * load_factor if mass_si is not None else None,
-        "latent_load": (delta_enthalpy - sensible) * mass_si * load_factor if mass_si is not None else None,
+        "latent_load": latent * mass_si * load_factor if mass_si is not None else None,
         "moisture_transfer_rate": moisture,
         "exhaust_total_load": -load if load is not None else None,
         "exhaust_moisture_transfer_rate": -moisture if moisture is not None else None,
         "delivered_total_load": load * (1 - purge_fraction) if load is not None else None,
         "delivered_sensible_load": sensible * delivered_mass_si * load_factor if delivered_mass_si is not None else None,
-        "delivered_latent_load": (delta_enthalpy - sensible) * delivered_mass_si * load_factor if delivered_mass_si is not None else None,
+        "delivered_latent_load": latent * delivered_mass_si * load_factor if delivered_mass_si is not None else None,
         "delivered_moisture_transfer_rate": moisture * (1 - purge_fraction) if moisture is not None else None,
         "purge_total_load": load * purge_fraction if load is not None else None,
         "enthalpy_balance_residual": enthalpy_residual * (1000 / BTU_PER_LB_TO_J_PER_KG if is_ip else 1),
@@ -836,8 +913,11 @@ def simulate_process(request: ProcessRequest | dict) -> dict:
                 if t > previous["dry_bulb"] + 1e-8:
                     raise InputError("A cooling coil cannot increase dry-bulb temperature.", ("target_dry_bulb",))
                 t = min(t, previous["dry_bulb"])
-                w = psy.GetHumRatioFromRelHum(t, step.relative_humidity / 100, pressure)
-                if w > previous["humidity_ratio"] + 1e-9:
+                try:
+                    w = _humidity_ratio_from_rh(t, step.relative_humidity, pressure)
+                except ValueError as error:
+                    raise InputError(str(error), ("relative_humidity",)) from error
+                if w > previous["humidity_ratio"] + min(1e-9, previous["humidity_ratio"] * 1e-6):
                     raise InputError("A cooling coil cannot add moisture. Choose an outlet humidity ratio no greater than the inlet.", ("target_dry_bulb",), ("relative_humidity",))
                 w = min(w, previous["humidity_ratio"])
             elif step.kind == "evaporative":
@@ -856,7 +936,9 @@ def simulate_process(request: ProcessRequest | dict) -> dict:
             else:
                 t = previous["dry_bulb"]
                 w = previous["humidity_ratio"] + step.delta_humidity_ratio
-            states.append(_from_tw(t, w, pressure, label))
+            # A bypass preserves the measured wet-bulb phase. The forward
+            # balance in _precise_wet_bulb discards it when conditions change.
+            states.append(_from_tw(t, w, pressure, label, wet_bulb=previous["wet_bulb"]))
             state_mass_flows.append(state_mass_flows[-1])
         except InputError as error:
             raise error.prefixed("steps", index) from error
@@ -907,7 +989,9 @@ def mix_air(request: MixingRequest | dict) -> dict:
     h = (fraction * a["enthalpy"] + (1 - fraction) * b["enthalpy"]) * 1000
     t = psy.GetTDryBulbFromEnthalpyAndHumRatio(h, w)
     try:
-        mixed = _from_tw(t, w, pressure, "Mixed air")
+        bypass = a if fraction == 1 else b if fraction == 0 else None
+        mixed = _from_tw(t, w, pressure, "Mixed air", wet_bulb=bypass["wet_bulb"] if bypass else None)
+        _check_stream_balance(mixed["enthalpy"] - h / 1000, mixed["humidity_ratio"] - w)
     except ValueError as error:
         raise InputError(str(error), ("fraction_a",), ("stream_a",), ("stream_b",)) from error
     result = _result(request, [a, b, mixed], pressure, kind="mixing")

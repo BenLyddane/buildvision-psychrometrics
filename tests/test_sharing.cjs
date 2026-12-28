@@ -69,6 +69,16 @@ test('all process presets retain their recipe, chart settings, and selected stat
   }
 });
 
+test('shared recipes and drafts must match the workspace unit system', () => {
+  for (const key of ['activeRecipe', 'processDraft']) {
+    const saved = process();
+    const recipe = {units:'IP',initial:{dry_bulb:75,relative_humidity:50},steps:[{kind:'sensible',target_dry_bulb:78}]};
+    saved[key] = key === 'processDraft' ? recipe : {endpoint:'/api/simulate', inputs:recipe};
+    assert.throws(() => codec.decode(rawToken(frame(saved))), /invalid/);
+    assert.throws(() => codec.encode(frame(saved)), /invalid/);
+  }
+});
+
 test('twelve-state custom processes and eleven-step drafts retain every state and step', () => {
   const value=process('custom',12);
   value.activeRecipe={endpoint:'/api/simulate',inputs:{units:'SI',initial:{dry_bulb:35,relative_humidity:50},steps:Array.from({length:11},(_,index)=>({...step(['wheel','cooling_coil','sensible','evaporative','humidification'][index%5]),label:`Process ${index+1}`}))}};
@@ -131,6 +141,8 @@ test('malformed, unsupported, oversized, and unsafe links are rejected', () => {
   for(const mutate of [
     data=>data.workspace.states[0].property=data.workspace.states[0].firstProperty,
     data=>data.workspace.states[0].firstValue='Infinity',
+    data=>data.workspace.states[0].firstValue='0x20',
+    data=>data.workspace.extras.airflow.value='1e-999',
     data=>data.workspace.states.push(plain(data.workspace.states[0])),
     data=>data.workspace.chartOptions.layers.push('javascript:alert(1)'),
     data=>data.workspace.selectedIndex=99,
@@ -152,7 +164,7 @@ function lifecycle(href) {
   const context={URL,TextEncoder,TextDecoder,Uint8Array,btoa,atob,location,
     CustomEvent:class{constructor(type,options){this.type=type;this.detail=options?.detail;}},
     document:{getElementById:()=>({hidden:true}),addEventListener:(name,callback)=>handlers.set(name,callback),dispatchEvent:event=>{events.push(event.type);handlers.get(event.type)?.(event);}},
-    window:{addEventListener:(name,callback)=>windowHandlers.set(name,callback),PsychroEducation:{ready},PsychroCalculators:{open:async(...args)=>opened.push(plain(args))}},
+    window:{PsychroInputUnits:inputUnits,addEventListener:(name,callback)=>windowHandlers.set(name,callback),PsychroEducation:{ready},PsychroCalculators:{open:async(...args)=>opened.push(plain(args))}},
     requestId:0,calculate:()=>events.push('default-calculation'),
   };
   context.appAPI={getActiveTab:()=> 'point',getSnapshot:()=>snapshot(),notify:message=>notices.push(message),applySnapshot(value,options){

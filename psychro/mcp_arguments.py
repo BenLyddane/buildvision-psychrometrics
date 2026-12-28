@@ -1,9 +1,8 @@
 """Adapt unambiguous MCP argument layouts before FastMCP drops extra keys."""
 
-import json
-
 from psychro.engine import CalculationRequest, MixingRequest, ProcessRequest, StateInput
 from psychro.equation_calculators import EquationCalculationRequest, EquationInputConversionRequest
+from psychro.json_inputs import DuplicateField, decimal_measurement, load_inputs
 
 REQUEST_MODELS = {
     "calculate_process": CalculationRequest,
@@ -34,7 +33,9 @@ def _object(value, field):
     # Preserve FastMCP's support for clients that JSON-encode a nested object.
     if isinstance(value, str):
         try:
-            value = json.loads(value)
+            value = load_inputs(value)
+        except DuplicateField as exc:
+            raise ArgumentError("duplicate_field", field, str(exc)) from None
         except (ValueError, RecursionError):
             pass
     if not isinstance(value, dict):
@@ -87,6 +88,11 @@ def calculation_arguments(name, arguments):
         for field in ("pressure", "elevation"):
             if isinstance(args.get(field), bool):
                 raise ArgumentError("number_required", field, f"Provide {field} as a number.")
+            if isinstance(args.get(field), str):
+                try:
+                    args[field] = decimal_measurement(args[field])
+                except ValueError:
+                    raise ArgumentError("number_required", field, f"Provide {field} as a finite decimal number.") from None
         if args.keys() - STATE_OPTIONS:
             raise ArgumentError("unknown_field", "state", "Put exactly two air properties in state. "
                                 "Use units, pressure or elevation, include_image and chart_options alongside state.")

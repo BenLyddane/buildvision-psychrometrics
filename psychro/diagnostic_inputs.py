@@ -1,11 +1,10 @@
 """Select reproducible MCP inputs without recording free text or client metadata."""
 
-import json
 import math
-import re
 
 from psychro.engine import STATE_PROPERTIES
 from psychro.equation_calculators import CALCULATORS
+from psychro.json_inputs import decimal_measurement, load_inputs
 from psychro.methodology import DEFINITIONS, EQUATIONS
 from psychro.presets import PRESETS
 
@@ -23,7 +22,6 @@ def _catalog_fields():
 # The shape itself bounds traversal depth. A tuple caps a list and specifies
 # the shape of each item. A set permits only exact public enum values.
 _STRICT_NUMBER = object()
-_DECIMAL = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
 _SYSTEM = {"SI", "IP"}
 _STATE = dict.fromkeys((*STATE_PROPERTIES, "rh", "db", "wb", "dewpoint"), float)
 _STATE["temperature"] = _STRICT_NUMBER
@@ -118,7 +116,7 @@ def _select(value, shape):
                 if len(item) > 65536:
                     continue
                 try:
-                    item = json.loads(item)
+                    item = load_inputs(item)
                 except (ValueError, RecursionError):
                     continue
             result = _select(item, child)
@@ -135,8 +133,11 @@ def _select(value, shape):
     if shape is float or shape is _STRICT_NUMBER:
         # State and process models coerce decimal strings. Keep only their
         # numeric value, never the supplied text or strings from strict fields.
-        if shape is float and type(value) is str and len(value) <= 32 and _DECIMAL.fullmatch(value.strip()):
-            value = float(value.strip())
+        if shape is float and type(value) is str and len(value) <= 32:
+            try:
+                value = decimal_measurement(value)
+            except ValueError:
+                return _OMIT
         if type(value) is int and value.bit_length() <= 64:
             return value
         if type(value) is float and math.isfinite(value):

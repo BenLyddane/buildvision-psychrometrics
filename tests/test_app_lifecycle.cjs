@@ -178,6 +178,44 @@ test('unfinished numeric edits remain restorable as blank inputs', () => {
   assert.equal(h.context.unit, 'SI');
 });
 
+test('a stored recipe or draft cannot be reinterpreted under different workspace units', () => {
+  for (const key of ['activeRecipe', 'processDraft']) {
+    const h = lifecycle(), saved = snapshot();
+    saved.mode = 'process';
+    const recipe = {units: 'IP', initial: {dry_bulb: 75, relative_humidity: 50}, steps: [{kind: 'sensible', target_dry_bulb: 78}]};
+    saved[key] = key === 'processDraft' ? recipe : {endpoint: '/api/simulate', inputs: recipe};
+    assert.throws(() => h.context.applySnapshot(saved), /mismatched units/);
+    assert.equal(h.context.unit, 'IP');
+    assert.equal(h.context.requestId, 0);
+    assert.deepEqual(h.checkpoints, []);
+  }
+});
+
+test('property switches use a fresh calculation and never substitute sample data or zero during edits', () => {
+  for (const fresh of [false, true]) {
+    const {context, $} = lifecycle();
+    context.appMode = 'process';
+    context.activeRecipe = {endpoint: '/api/simulate', inputs: {}};
+    context.lastResult.units = {system: 'IP'};
+    context.lastResult.states = [{dew_point: 52.721}];
+    context.temperatureProperties = ['dry_bulb', 'wet_bulb', 'dew_point'];
+    context.markStale = () => context.invalidateResults();
+    context.document.querySelector = () => ({focus() {}});
+    let change;
+    $('#state-inputs').addEventListener = (name, listener) => { if (name === 'change') change = listener; };
+    vm.runInContext(section('  function convertProperty(', '  function notify('), context);
+    vm.runInContext(section('  function previousProperty(', '  async function request('), context);
+    vm.runInContext(section("  $('#state-inputs').addEventListener('change'", "  $('#state-inputs').addEventListener('click'"), context);
+    if (!fresh) context.invalidateResults();
+    change({target: {dataset: {state: '0', field: 'property'}, value: 'dew_point'}});
+    assert.equal(context.states[0].value, fresh ? 52.721 : '');
+    assert.equal(context.activeRecipe.inputs.initial.dew_point, fresh ? 52.721 : '');
+    context.states[0].value = '0';
+    context.editedState(0);
+    assert.equal(context.activeRecipe.inputs.initial.dew_point, 0);
+  }
+});
+
 test('switching workspaces retains unfinished process edits across a unit change', () => {
   const h = lifecycle(), restores = [];
   const draft = {units: 'IP', initial: {dry_bulb: 75, relative_humidity: 50}, steps: [{kind: 'sensible', target_dry_bulb: ''}]};
@@ -191,7 +229,7 @@ test('switching workspaces retains unfinished process edits across a unit change
   h.context.temperatureProperties = ['dry_bulb', 'wet_bulb', 'dew_point'];
   h.context.syncPresetTabs = () => {};
   h.context.activeRecipe = {endpoint: '/api/simulate', inputs: {...plain(draft), steps: [{kind: 'sensible', target_dry_bulb: 90}]}};
-  vm.runInContext(section('  function convertProperty(', '  const defaultProperty'), h.context);
+  vm.runInContext(section('  function convertProperty(', '  function notify('), h.context);
   vm.runInContext(section('  function convertSnapshot(', '  function switchTab('), h.context);
   h.context.switchMode('point');
   h.context.unit = 'SI';
