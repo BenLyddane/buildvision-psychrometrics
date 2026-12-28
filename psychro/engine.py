@@ -9,7 +9,7 @@ import math
 from typing import Literal
 
 import psychrolib as psy
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from psychro.input_errors import InputError
 
@@ -37,6 +37,13 @@ CFM_PER_M3_S = 2118.880003289315
 
 class InputModel(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    @field_validator("*", mode="before")
+    @classmethod
+    def reject_boolean_measurements(cls, value, info):
+        if isinstance(value, bool) and cls.model_fields[info.field_name].annotation in (float, float | None):
+            raise ValueError("Provide a numeric measurement, not a boolean.")
+        return value
 
 
 class StateInput(InputModel):

@@ -6,13 +6,14 @@ from traceback import walk_tb
 
 from pydantic import ValidationError
 
-from psychro.diagnostic_inputs import safe_arguments
+from psychro.diagnostic_inputs import EQUATION_FIELDS, safe_arguments
 from psychro.engine import CalculationRequest, MixingRequest, ProcessRequest, ProcessStep, StateInput
 from psychro.input_errors import InputError
 from psychro.mcp_arguments import ArgumentError, STATE_ALIASES
 
 
 FIELDS = {"request", "state", "include_image", "inputs", "input_units", "output_units",
+          "diagram_units", "target_units", "wheel_points", "supply", *EQUATION_FIELDS,
           "calculator_id", "solve_for", "scale", "format", "mode", "visual", "include_file",
           "query", "limit", "name", "location_id", "layers", "show_logo", *STATE_ALIASES}
 for model in (StateInput, ProcessStep, CalculationRequest, ProcessRequest, MixingRequest):
@@ -66,12 +67,18 @@ def failure_details(error, *, known, output_error=False):
         issues = []
         for item in error.errors(include_input=False, include_url=False)[:6]:
             code = item["type"]
-            cause = item.get("ctx", {}).get("error")
+            context = item.get("ctx", {})
+            cause = context.get("error")
             if code == "value_error":
                 code = _rule(cause, code)
             paths = cause.paths if isinstance(cause, InputError) else [[]]
             for path in paths:
-                issues.append({"code": code, "path": _path([*item["loc"], *path])})
+                issue = {"code": code, "path": _path([*item["loc"], *path])}
+                # Arguments are bounded to schema limits. Retain the actual
+                # array size to explain an otherwise unreproducible rejection.
+                if code == "too_long" and isinstance(context.get("actual_length"), int):
+                    issue["actual_length"] = context["actual_length"]
+                issues.append(issue)
         return "invalid_arguments", issues[:6]
     if isinstance(error, InputError):
         issue = {"code": _rule(error, "physical_input"), **_source(error)}

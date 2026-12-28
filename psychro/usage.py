@@ -185,22 +185,31 @@ class UsageFastMCP(FastMCP):
         @wraps(handler)
         async def observed(request):
             # The SDK calls its tools/list handler with None to fill its cache.
-            if request is None or not usage_enabled():
+            if request is None:
                 return await handler(request)
-            started = time.monotonic()
-            instant = datetime.now(timezone.utc)
             tool = None
             known_tool = True
+            rejected = None
             if method == "tools/call":
                 name = request.params.name
                 known_tool = self._tool_manager.get_tool(name) is not None
                 tool = name if known_tool else "unknown"
+                if not known_tool:
+                    # The SDK logs the supplied tool name verbatim on a cache
+                    # miss. Reject it here even when telemetry is disabled.
+                    rejected = types.ServerResult(types.CallToolResult(isError=True, content=[
+                        types.TextContent(type="text", text="Unknown tool. Use tools/list to see available names.")
+                    ]))
+            if not usage_enabled():
+                return rejected if rejected is not None else await handler(request)
+            started = time.monotonic()
+            instant = datetime.now(timezone.utc)
             outcome, error_kind = "success", None
             failure = _CallFailure()
             token = _failure.set(failure)
             completed = False
             try:
-                result = await handler(request)
+                result = rejected if rejected is not None else await handler(request)
                 completed = True
                 if isinstance(result.root, types.CallToolResult) and result.root.isError:
                     outcome, error_kind = "error", "tool_error" if known_tool else "unknown_tool"

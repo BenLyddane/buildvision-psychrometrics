@@ -10,6 +10,8 @@ from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
+from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
+from starlette.routing import Route
 
 from psychro.charts import render_svg
 from psychro.climate import database_info, get_location, search_locations
@@ -35,6 +37,28 @@ ROOT = Path(__file__).resolve().parent
 logger = logging.getLogger("buildvision.psychrometrics")
 
 
+def new_mcp_manager():
+    # The SDK permits one run() per manager. Keep the registered tools across
+    # restarts but never reuse a task group from another ASGI lifespan.
+    return StreamableHTTPSessionManager(
+        app=mcp._mcp_server, stateless=mcp.settings.stateless_http,
+        json_response=mcp.settings.json_response, security_settings=mcp.settings.transport_security,
+        max_request_body_size=mcp.settings.max_request_body_size,
+    )
+
+
+class MCPTransport:
+    async def __call__(self, scope, receive, send):
+        manager = scope.get("state", {}).get("psychro_mcp")
+        if manager is not None:
+            return await manager.handle_request(scope, receive, send)
+        # Some serverless adapters don't propagate lifespan state. A stateless
+        # request can own its own task group without leaking it to the next call.
+        manager = new_mcp_manager()
+        async with manager.run():
+            await manager.handle_request(scope, receive, send)
+
+
 @contextlib.asynccontextmanager
 async def lifespan(app):
     app.state.usage_store = None
@@ -47,8 +71,9 @@ async def lifespan(app):
         except Exception:
             logger.warning("Usage storage initialization unavailable; calculations remain available.")
     try:
-        async with mcp.session_manager.run():
-            yield
+        manager = new_mcp_manager()
+        async with manager.run():
+            yield {"psychro_mcp": manager}
     finally:
         configure_recorder(None)
         if app.state.usage_store is not None:
@@ -259,6 +284,9 @@ def llms():
     return FileResponse(ROOT / "public" / "llms.txt", media_type="text/plain")
 
 
+app.router.routes.append(Route(mcp.settings.streamable_http_path, endpoint=MCPTransport()))
+
+
 @app.get("/{asset:path}", include_in_schema=False)
 def static_asset(asset: str):
     # Vercel serves public files from its CDN. This bounded fallback supports local development.
@@ -266,12 +294,4 @@ def static_asset(asset: str):
     if (ROOT / "public").resolve() not in path.parents or not path.is_file():
         raise HTTPException(404, "Not found")
     return FileResponse(path)
-
-
-# Install the SDK's ASGI routes before the static fallback. The host lifespan
-# runs its session manager; the outer middleware supplies CORS and body limits.
-static_route = app.router.routes.pop()
-mcp_app = mcp.streamable_http_app()
-app.router.routes.extend(mcp_app.routes)
-app.router.routes.append(static_route)
 

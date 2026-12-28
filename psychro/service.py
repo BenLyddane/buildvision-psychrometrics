@@ -125,7 +125,8 @@ def png_geometry(svg: str, scale: int = 1) -> tuple[float, int, int]:
     if not all(math.isfinite(value) and value > 0 for value in (width, height)):
         raise ValueError("SVG dimensions must be finite and positive.")
     zoom = min(scale, math.sqrt(24_000_000 / (width * height)))
-    return zoom, max(1, math.ceil(width * zoom)), max(1, math.ceil(height * zoom))
+    # resvg rounds each scaled dimension to the nearest pixel, with ties up.
+    return zoom, max(1, math.floor(width * zoom + 0.5)), max(1, math.floor(height * zoom + 0.5))
 
 
 def render_png(svg: str, scale: int = 1) -> bytes:

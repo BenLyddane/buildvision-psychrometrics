@@ -32,7 +32,11 @@ Use these examples as the `arguments` object for `tools/call`. For `calculate_st
 | `calculate_process` | `{"request":{"units":"SI","states":[{"dry_bulb":25,"relative_humidity":50},{"dry_bulb":30,"relative_humidity":40}]}}` |
 | `simulate_process` | `{"request":{"units":"SI","initial":{"dry_bulb":25,"relative_humidity":50},"steps":[{"kind":"sensible","target_dry_bulb":30}]},"include_image":false}` |
 
-The server also accepts unwrapped calculation fields. Supply each field once. Invalid or physically impossible requests return an MCP tool error even when HTTP succeeds. For failed MCP calls, the service may retain numeric inputs and calculation options for troubleshooting. See the [privacy notice](https://buildvisionpsychrometrics.com/privacy) and [operator guide](docs/mcp-usage-reporting.md).
+The server also accepts unwrapped calculation, equation and export fields. Supply each field once and use numeric values for measurements. Put `input_units`, `output_units` or `target_units` in the equation request as supported by that tool. For `export_calculation`, use the calculation's returned `inputs` as `request` to reproduce its units and conditions.
+
+For a cooling design state from `get_location_conditions`, use `dry_bulb_c` and `wet_bulb_c` with the station's `elevation_m` in SI. If you supply station pressure instead of elevation, divide `pressure_pa` by 1,000 for kPa or 6,894.757293168 for psi. Heating design temperatures require a second air property.
+
+Invalid or physically impossible requests return an MCP tool error even when HTTP succeeds. For failed MCP calls, the service may retain numeric inputs and calculation options for troubleshooting. See the [privacy notice](https://buildvisionpsychrometrics.com/privacy) and [operator guide](docs/mcp-usage-reporting.md).
 
 ### Available tools
 

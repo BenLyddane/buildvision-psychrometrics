@@ -42,9 +42,12 @@ Use SI (C, kPa, meters, kg dry air/s) or IP (F, psi, feet, lb dry air/min). Rela
 humidity ratio is kg/kg or lb/lb, not g/kg or grains/lb. Provide exactly two independent properties: dry_bulb, wet_bulb, dew_point, relative_humidity, humidity_ratio, enthalpy, specific_volume, or density. Dew point and humidity ratio cannot be paired. Ambiguous or impossible pairs are rejected.
 Pressure is absolute and defaults to 101.325 kPa (14.696 psi); provide pressure OR elevation when known.
 Heat loads require dry-air mass flow, not volumetric flow. IP enthalpy preserves the SI zero reference.
-Search the location database for design conditions before guessing weather. These are historical design data,
-not live weather; preserve source and vintage. Location conditions and preset descriptions identify their units;
-convert location values before using them in an IP request. Heating records have no coincident humidity; ask for it.
+Use search_locations and pass the station id to get_location_conditions as location_id.
+These are historical design conditions. Preserve the source and vintage and never present them as live weather.
+For SI cooling calculations use dry_bulb_c as dry_bulb, wet_bulb_c as wet_bulb and elevation_m as elevation.
+For IP convert temperatures to Fahrenheit and elevation to feet. Heating records require a separate moisture input.
+If supplying pressure instead of elevation, divide pressure_pa or design_pressure_pa by 1000 for SI (kPa)
+or by 6894.757293168 for IP (psi). Never pass pascals directly to state, process or mixing tools.
 Use calculate_state for a single point or calculate_process for a list of explicitly specified states.
 For calculate_state pass state and units alongside each other. For calculate_process, simulate_process and mix_air,
 put all calculation fields, including units, inside request. Pass include_image at the top level in either case.
@@ -57,7 +60,7 @@ Total effectiveness uses minimum dry-air mass flow and inlet enthalpy difference
 effectiveness equals total effectiveness to estimate both outlet states; it is not independent latent performance.
 Use mix_air for two streams with a dry-air mass fraction. Inspect returned assumptions and units.
 Use list_presets then get_preset for explicit example inputs in either unit system. Replace examples with project inputs.
-Use explain_parameter for chart reading help and get_equations for the equations, conventions and sources.
+Use explain_parameter for chart reading help. Filter get_equations by equation_id or query to keep responses small.
 Use calculate_equation for the executable calculators listed by get_equations. Supply exactly the documented input
 keys. Each field lists its native unit and allowed units. Optional input_units maps field keys to supplied units;
 omitted units use that field's native unit. Mixed units within one request are supported. Temperature differences
@@ -75,7 +78,8 @@ Use export_calculation for SVG, high-resolution PNG (scale=3), PDF reports, Powe
 Set visual='process' with SVG or PNG to export equipment diagrams. PDF and PPTX always include them when applicable.
 Use export_equation for SVG or PNG diagrams from a process equation calculator.
 Exports use the same validated inputs and chart options as calculations, with the BV logo shown by default.
-Export links are returned by default; request include_file=true only when the actual file content is needed.
+For export_calculation use the returned inputs as request. Links are returned by default. Set include_file=true
+only for the actual file content. export_equation always returns the diagram itself.
 Chart and export URLs are reproducible, self-contained public links. Inputs are encoded in links; no saved user accounts.
 Failed calls may log numeric calculation inputs and options for debugging. Avoid sensitive inputs. See https://buildvisionpsychrometrics.com/privacy
 Never invent calculation results. All tools are public, read-only and need no authentication."""
@@ -153,16 +157,21 @@ def mixing_tool(request: MixingRequest, ctx: Context, include_image: bool = True
 
 
 @mcp.tool(name="search_locations", annotations=READ_ONLY)
-def locations_tool(query: str = "", limit: int = 20) -> dict[str, Any]:
-    """Find design-weather stations by city, country, region or station name. Includes historical dataset provenance; not a weather forecast."""
-    if len(query) > 120 or not 1 <= limit <= 100:
-        raise ValueError("Query must be at most 120 characters; limit must be 1-100.")
+def locations_tool(query: Annotated[str, Field(max_length=120)] = "",
+                   limit: Annotated[int, Field(ge=1, le=100, strict=True)] = 20) -> dict[str, Any]:
+    """Find historical design stations by city, country code, region or station name. Pass the returned id as location_id to get_location_conditions. These data are not forecasts."""
     return {"locations": find_locations(query, limit), "database": database_info()}
 
 
 @mcp.tool(name="get_location_conditions", annotations=READ_ONLY)
 def location_tool(location_id: str) -> dict[str, Any]:
-    """Get a station's design dry bulbs, coincident cooling wet bulbs, elevation and source. Heating dry bulbs have no observed coincident moisture property."""
+    """Get historical design conditions for a station id from search_locations.
+
+    For SI cooling calculations set state.dry_bulb from dry_bulb_c, state.wet_bulb from wet_bulb_c and
+    elevation from elevation_m. Heating conditions require another moisture input. For IP convert to °F and ft.
+    If using pressure instead of elevation, convert the station or design pressure from Pa to kPa (SI)
+    or psi (IP) before calling a state, process or mixing tool.
+    """
     location = get_location(location_id)
     if location is None:
         raise ValueError("Unknown location_id. Use search_locations first.")

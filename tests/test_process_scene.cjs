@@ -5,7 +5,7 @@ const vm = require('node:vm');
 const {pathToFileURL} = require('node:url');
 const THREEPromise = import(pathToFileURL(require.resolve('../public/vendor/three/three.module.min.js')).href);
 const source = fs.readFileSync(require.resolve('../public/process-scene.js'),'utf8')
-  .replace(/^import .*;\n/gm,'').replace('export function mountProcessScene','function mountProcessScene');
+  .replace(/^import .*;\r?\n/gm,'').replace('export function mountProcessScene','function mountProcessScene');
 
 // Exercise real Three.js geometry and the production controller without WebGL.
 // Only the renderer, DOM, observer and frame-scheduling boundaries are mocked.

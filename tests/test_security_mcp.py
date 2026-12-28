@@ -5,28 +5,34 @@ import json
 
 import pytest
 from fastapi.testclient import TestClient
-from mcp.server.fastmcp import FastMCP
-from starlette.middleware.cors import CORSMiddleware
 from starlette.requests import Request
 from starlette.responses import Response
 
 from app import app
-from psychro.mcp_server import mcp, state_tool
 from psychro.security import JSONShapeGuard, MCPTransportGuard
 
 
 @pytest.fixture(scope="module")
 def guarded_client():
-    # Each SDK session manager can only run once. Use the service's real tool
-    # and transport settings in a fresh instance, leaving the application's
-    # singleton available for the separate full API integration suite.
-    server = FastMCP("BuildVision Psychrometrics", json_response=True, stateless_http=True,
-                     transport_security=mcp.settings.transport_security)
-    server.add_tool(state_tool, name="calculate_state")
-    transport = CORSMiddleware(server.streamable_http_app(), allow_origins=["*"],
-                               allow_methods=["POST", "OPTIONS"], allow_headers=["*"])
-    with TestClient(MCPTransportGuard(JSONShapeGuard(transport))) as client:
+    with TestClient(app) as client:
         yield client
+
+
+def test_stateless_mcp_survives_worker_restarts_and_missing_lifespan():
+    def calculate(client):
+        response = client.post("/mcp", json={
+            "jsonrpc": "2.0", "id": 42, "method": "tools/call",
+            "params": {"name": "calculate_state", "arguments": {
+                "dry_bulb": 25, "relative_humidity": 50, "include_image": False}},
+        })
+        assert response.status_code == 200
+        assert response.json()["result"]["structuredContent"]["states"][0]["dry_bulb"] == 25
+
+    calculate(TestClient(app))
+    for _ in range(2):
+        with TestClient(app) as client:
+            calculate(client)
+    calculate(TestClient(app))
 
 
 @pytest.mark.parametrize("path", ["/mcp", "/mcp/"])

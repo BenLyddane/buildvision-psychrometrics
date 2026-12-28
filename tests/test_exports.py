@@ -7,7 +7,7 @@ from pypdf import PdfReader
 import pytest
 
 from psychro.engine import CalculationRequest, ProcessRequest, MixingRequest
-from psychro.service import execute
+from psychro.service import execute, png_geometry, render_png
 from psychro.exports import render_report, render_slides
 
 
@@ -18,6 +18,17 @@ def process():
         steps=[{'kind':'cooling_coil','target_dry_bulb':13,'relative_humidity':95,'label':'Coil leaving'},
                {'kind':'sensible','target_dry_bulb':22,'label':'Supply air'}],
         dry_air_mass_flow=1.2, title='Cooling and reheat'))
+
+
+def test_capped_process_png_dimensions_match_the_rendered_header():
+    result = execute('process', ProcessRequest(
+        initial={'dry_bulb': 18, 'relative_humidity': 50},
+        steps=[{'kind': 'sensible', 'target_dry_bulb': t} for t in (20, 21, 22, 23)]))
+    svg = result['process_diagram_svg']
+    zoom, width, height = png_geometry(svg, 3)
+    assert zoom < 3
+    with Image.open(BytesIO(render_png(svg, 3))) as png:
+        assert png.size == (width, height)
 
 
 def test_pdf_has_branding_properties_loads_and_traceable_basis(process):

@@ -143,6 +143,51 @@ def test_mcp_ambiguous_or_invalid_arguments_remain_errors(client, name, args):
     assert response.json()["result"]["isError"] is True
 
 
+def test_mcp_equations_and_exports_preserve_outer_unit_options(client):
+    def result(tool, **arguments):
+        response = rpc(client, "tools/call", {"name": tool, "arguments": arguments}).json()["result"]
+        assert not response["isError"], response["content"][0]["text"][:300]
+        return response["structuredContent"]
+
+    source = {"calculator_id": "hvac-sensible-cfm", "inputs": {"cfm": 1000, "delta_temperature": 10}}
+    units = {"delta_temperature": "°C"}
+    equation = result("calculate_equation", request=source, input_units=units, output_units={"heat_btuh": "kW"})
+    assert equation["normalized_inputs"]["delta_temperature"] == 18
+    assert equation["results"][0]["unit"] == "kW"
+    converted = result("convert_equation_inputs", **source, input_units=units, target_units={"delta_temperature": "°F"})
+    assert converted["inputs"]["delta_temperature"] == 18
+    assert result("get_preset", id="cooling") == result("get_preset", name="cooling")
+    states = [{"dry_bulb": 75, "relative_humidity": 50}]
+    metadata = result("export_calculation", mode="states", request={"states": states}, units="IP", format="json")
+    original = result("calculate_process", request={"states": states, "units": "IP"}, include_image=False)
+    assert metadata["units"] == "IP"
+    assert metadata["calculation_id"] == original["calculation_id"]
+    assert client.get(metadata["url"]).json()["inputs"] == original["inputs"]
+
+
+@pytest.mark.parametrize("tool,args", [
+    ("calculate_state", {"dry_bulb": True, "rh": 50}),
+    ("calculate_state", {"state": STATE, "elevation": True}),
+    ("simulate_process", {"initial": STATE, "steps": [{"kind": "sensible", "target_dry_bulb": True}]}),
+    ("mix_air", {"stream_a": STATE, "stream_b": STATE, "fraction_a": False}),
+    ("calculate_equation", {"request": {"calculator_id": "hvac-sensible-cfm",
+                                        "inputs": {"cfm": 1000, "delta_temperature": 20}},
+                            "units": "SI"}),
+    ("export_calculation", {"mode": "states", "request": {"states": [STATE], "units": "SI"}, "units": "IP"}),
+    ("get_preset", {"name": "cooling", "id": "heating"}),
+])
+def test_mcp_rejects_boolean_measurements_and_conflicting_units(client, tool, args):
+    response = rpc(client, "tools/call", {"name": tool, "arguments": args})
+    assert response.json()["result"]["isError"]
+
+
+def test_rest_rejects_boolean_measurements_without_changing_chart_flags(client):
+    assert client.post("/api/calculate", json={"states": [{**STATE, "dry_bulb": True}]}).status_code == 422
+    assert client.post("/api/calculate", json={"states": [STATE], "dry_air_mass_flow": True}).status_code == 422
+    response = client.post("/api/calculate", json={"states": [STATE], "chart_options": {"show_logo": False}})
+    assert response.json()["chart_options"]["show_logo"] is False
+
+
 def test_real_official_mcp_client_roundtrip(client):
     async def roundtrip():
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app)) as http_client:

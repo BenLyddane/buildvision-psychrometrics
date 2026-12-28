@@ -14,7 +14,7 @@ from mcp.types import CallToolResult, TextContent
 from starlette.requests import Request
 
 from psychro import usage
-from psychro.mcp_server import state_tool, process_tool, simulate_tool
+from psychro.mcp_server import equation_calculation_tool, state_tool, process_tool, simulate_tool
 
 
 class MemoryRecorder:
@@ -65,6 +65,7 @@ def client(recorder):
     server.add_tool(state_tool, name="calculate_state")
     server.add_tool(process_tool, name="calculate_process")
     server.add_tool(simulate_tool, name="simulate_process")
+    server.add_tool(equation_calculation_tool, name="calculate_equation")
 
     with TestClient(server.streamable_http_app(), headers={
         "Accept": "application/json, text/event-stream", "User-Agent": "Codex/1.0 private-client-detail",
@@ -118,6 +119,16 @@ def test_logical_validation_execution_and_unknown_errors_count_as_failures(clien
     assert "private" not in json.dumps(asdict(event))
 
 
+@pytest.mark.parametrize("enabled", ["true", "false"])
+def test_unregistered_tool_name_never_enters_sdk_or_application_logs(client, recorder, caplog, monkeypatch, enabled):
+    monkeypatch.setenv("USAGE_ENABLED", enabled)
+    with caplog.at_level(logging.INFO):
+        result = call(client, "private-client-supplied-name", {"secret": "value"}).json()["result"]
+    assert result["isError"] and "tools/list" in result["content"][0]["text"]
+    assert "private-client-supplied-name" not in caplog.text
+    assert len(recorder.events) == int(enabled == "true")
+
+
 def test_failed_call_logs_numeric_reproduction_without_labels_or_exception_text(client, recorder, caplog):
     args = {"state": {"label": "private label", "relative_humidity": 105, "dry_bulb": 76,
                       "private field": "private value"}, "units": "IP"}
@@ -147,6 +158,17 @@ def test_rejected_physics_distinct_from_validation_and_success(client, recorder,
     call(client, "calculate_state", args, {"x-psychro-internal-usage": "test-internal-token-never-in-events"})
     assert recorder.events[-1].internal and recorder.events[-1].diagnostic is None
     assert "mcp_tool_failure" not in caplog.text
+
+
+def test_reproducible_issues_retain_public_field_names_and_original_array_lengths(client, recorder):
+    call(client, "calculate_equation", {"calculator_id": "hvac-sensible-cfm",
+                                       "inputs": {"cfm": "private", "private": "other"}})
+    issues = recorder.events[-1].diagnostic["issues"]
+    assert [item["path"] for item in issues] == [["request", "inputs", "cfm"], ["request", "inputs", "?"]]
+    call(client, "calculate_process", {"states": [{"dry_bulb": 22, "relative_humidity": 40}] * 13})
+    recorded = recorder.events[-1].diagnostic
+    assert recorded["issues"] == [{"code": "too_long", "path": ["request", "states"], "actual_length": 13}]
+    assert len(recorded["arguments"]["states"]) == 12
 
 
 def test_diagnostic_failure_preserves_original_response_and_count(client, recorder, monkeypatch, caplog):
