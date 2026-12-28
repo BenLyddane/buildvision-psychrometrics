@@ -1,4 +1,4 @@
-"""Weekly aggregate reports. No endpoint returns individual usage events."""
+"""Weekly aggregate reports and a separate private view of failed tool calls."""
 from __future__ import annotations
 
 import hmac
@@ -11,8 +11,9 @@ from typing import Callable
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
 
-from .usage_store import (LATENCY_BOUNDS_MS, REPORT_ZONE, RETENTION_DAYS, UpstashUsageRecorder,
-                          UsageSnapshot, UsageStoreUnavailable, parse_timestamp, utc_iso)
+from .usage_store import (FAILURE_RETENTION_DAYS, FAILURES_PER_DAY, LATENCY_BOUNDS_MS, REPORT_ZONE,
+                          RETENTION_DAYS, UpstashUsageRecorder, UsageSnapshot, UsageStoreUnavailable,
+                          parse_timestamp, utc_iso)
 
 
 def reporting_week(now: datetime | None = None, *, current_week: bool = False) -> tuple[date, date]:
@@ -146,6 +147,30 @@ def create_usage_report_router(store: UpstashUsageRecorder | None | Callable[[],
 
     def storage():
         return store() if callable(store) else store
+
+    @router.get("/api/internal/mcp-usage-report/failures", include_in_schema=False)
+    async def failure_diagnostics(request: Request):
+        authenticate(request)
+        today = datetime.now(REPORT_ZONE).date()
+        raw_day = request.query_params.get("date", today.isoformat())
+        try:
+            day = date.fromisoformat(raw_day)
+            if day.isoformat() != raw_day or not 0 <= (today - day).days < FAILURE_RETENTION_DAYS:
+                raise ValueError
+        except ValueError:
+            raise HTTPException(status_code=422, headers=headers,
+                                detail=f"Choose YYYY-MM-DD within the last {FAILURE_RETENTION_DAYS} New York calendar days.") from None
+        active = storage()
+        try:
+            if active is None:
+                raise UsageStoreUnavailable
+            records = await active.failures(day)
+        except UsageStoreUnavailable:
+            return JSONResponse({"status": "unavailable", "message": "Failure diagnostics are unavailable."},
+                                status_code=503, headers=headers)
+        return JSONResponse({"status": "ok", "date": day.isoformat(), "timezone": str(REPORT_ZONE),
+                             "retention_days": FAILURE_RETENTION_DAYS, "limit": FAILURES_PER_DAY,
+                             "failures": records}, headers=headers)
 
     @router.get("/api/internal/mcp-usage-report", include_in_schema=False)
     async def usage_report(request: Request):

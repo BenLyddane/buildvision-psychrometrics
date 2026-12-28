@@ -30,7 +30,17 @@ The recorder uses one cancellable HTTP request with a 600 ms client timeout. The
 
 Tool-call totals, success/error outcomes, failure categories, tool ranking, client families, latency, and anonymous source estimates refer only to `tools/call`. Instrumented discovery methods are counted separately. `instrumented_mcp_requests` is the sum of those instrumented methods; it does not include initialization or all HTTP traffic.
 
-The recorder receives a bounded `UsageEvent` from the MCP handler. It stores daily aggregate counters and a daily set of random event IDs for deduplication. It does not store tool arguments, outputs, full request/response bodies, raw IP addresses, user-agent strings, or individual event records.
+The recorder receives a bounded `UsageEvent` from the MCP handler. It stores daily aggregate counters and a daily set of random event IDs for deduplication. Successful calls and discovery requests have no argument log. Weekly emails include aggregate failure categories, with no individual arguments or results.
+
+## Debug a failed tool call
+
+Search the project's Vercel runtime logs for `mcp_tool_failure`. Each warning includes the registered tool, random event ID, reason, bounded issues and selected calculation arguments. Use the deployment on the log entry when matching a source file and line. HTTP 200 can carry an MCP `isError` result. GET and HEAD return 405 deliberately because the service does not open standalone streams.
+
+The production recorder also keeps the last 100 failed tool calls per New York calendar day for 14 calendar days, including today. To read one day with the existing report credential, run `python scripts/mcp_usage_report.py --failures YYYY-MM-DD`. The underlying Bearer-protected route is `GET /api/internal/mcp-usage-report/failures?date=YYYY-MM-DD`. Omitting the date on the API selects today. The route is excluded from OpenAPI and returns private, non-cacheable responses. An unavailable archive returns 503. Older failures cannot be reconstructed from historical counters.
+
+Use `arguments` as the starting point for a local reproduction. The allowlist retains numeric air properties and process settings, known options and units, booleans and nulls. It omits titles, labels, unrecognized keys, free text, search strings, client headers, raw exception messages and tool output. A question mark in an issue path represents an unrecognized key. Records exceeding the size budget are marked `truncated` and omit arguments. Redacted or shortened inputs may need to be completed locally. Never replay customer data against production for debugging.
+
+The categories distinguish invalid arguments, rejected physical calculations, unknown tools, output validation, internal failures and unclassified tool errors. Every failure still counts. Internal smoke checks are excluded. The archive is separate from Vercel's runtime logs, which follow hosting retention settings. Both paths require production usage reporting to be enabled. If Redis is unavailable, the application still attempts to emit the Vercel warning.
 
 An anonymous source hash is based on the trusted Vercel address and a coarse client family. Its HMAC key rotates each Monday in New York. Daily HyperLogLogs estimate distinct sources; a week's estimate is the union of its seven daily HLLs, never the sum of daily estimates. These are anonymous source estimates, not people, accounts, or authenticated users. Calls without a source hash remain in the call totals and are identified by `unattributed_tool_calls`.
 
@@ -46,7 +56,7 @@ The design uses the documented [Upstash REST JSON command interface](https://ups
 
 ## Private report API
 
-The report route requires the report Bearer secret, returns `Cache-Control: no-store, private`, varies on Authorization, and is omitted from OpenAPI. Authentication happens before input parsing. Missing route configuration returns 404; invalid authentication returns 401. No route exposes raw event IDs or source hashes.
+The report routes require the report Bearer secret, return `Cache-Control: no-store, private`, vary on Authorization, and are omitted from OpenAPI. Authentication happens before input parsing. Missing route configuration returns 404 and invalid authentication returns 401. Only failure diagnostics expose their random event IDs. No route exposes source hashes.
 
 - `GET /api/internal/mcp-usage-report` returns the last completed week and the previous week.
 - `GET /api/internal/mcp-usage-report?week_start=YYYY-MM-DD` selects a completed Monday-starting week. Both that week and its comparison must fit retention.

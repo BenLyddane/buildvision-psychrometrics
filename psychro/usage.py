@@ -1,4 +1,4 @@
-"""Minimal production usage events, without calculation content or raw identity.
+"""Production usage counters and redacted diagnostics for failed MCP tools.
 
 MCP tool events describe completed protocol calls, including logical errors.
 Discovery events are separate and SDK-internal tool-cache reads are excluded.
@@ -11,13 +11,16 @@ from __future__ import annotations
 import hashlib
 import hmac
 import ipaddress
+import json
 import logging
 import os
 import re
 import time
+from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from functools import wraps
+from traceback import walk_tb
 from typing import Protocol
 from uuid import uuid4
 from zoneinfo import ZoneInfo
@@ -25,6 +28,11 @@ from zoneinfo import ZoneInfo
 import anyio
 from mcp import types
 from mcp.server.fastmcp import FastMCP
+from mcp.server.fastmcp.exceptions import ToolError
+from pydantic import ValidationError
+
+from psychro.mcp_arguments import ArgumentError, calculation_arguments
+from psychro.mcp_failures import diagnostic, failure_details
 
 logger = logging.getLogger("buildvision.psychrometrics.usage")
 REPORT_TIMEZONE = ZoneInfo("America/New_York")
@@ -45,6 +53,18 @@ class UsageEvent:
     source_hash: str | None
     source_week: str
     internal: bool = False
+    diagnostic: dict | None = None
+
+
+@dataclass
+class _CallFailure:
+    error: Exception | None = None
+    output_error: bool = False
+
+
+# The low-level SDK converts ToolError into isError before the usage handler
+# sees the result. Keep the typed cause local to this single async dispatch.
+_failure: ContextVar[_CallFailure | None] = ContextVar("mcp_failure", default=None)
 
 
 class UsageRecorder(Protocol):
@@ -131,6 +151,21 @@ async def record_usage(event: UsageEvent) -> None:
 class UsageFastMCP(FastMCP):
     """Observe the final SDK result, including validation and isError failures."""
 
+    async def call_tool(self, name, arguments):
+        try:
+            return await super().call_tool(name, calculation_arguments(name, arguments))
+        except (ToolError, ArgumentError) as exc:
+            failure = _failure.get()
+            if failure is not None:
+                failure.error = exc if isinstance(exc, ArgumentError) else exc.__cause__
+                if isinstance(failure.error, ValidationError):
+                    # SDK result conversion happens after the argument model.
+                    failure.output_error = any(frame.f_code.co_name == "convert_result"
+                                               for frame, _ in walk_tb(failure.error.__traceback__))
+            if isinstance(exc, ArgumentError):
+                raise ToolError(str(exc)) from exc
+            raise
+
     def _setup_handlers(self) -> None:
         super()._setup_handlers()
         # SDK 1.30 registers these protocol handlers before the HTTP app starts.
@@ -150,7 +185,7 @@ class UsageFastMCP(FastMCP):
         @wraps(handler)
         async def observed(request):
             # The SDK calls its tools/list handler with None to fill its cache.
-            if request is None or not usage_enabled() or _recorder is None:
+            if request is None or not usage_enabled():
                 return await handler(request)
             started = time.monotonic()
             instant = datetime.now(timezone.utc)
@@ -161,18 +196,24 @@ class UsageFastMCP(FastMCP):
                 known_tool = self._tool_manager.get_tool(name) is not None
                 tool = name if known_tool else "unknown"
             outcome, error_kind = "success", None
+            failure = _CallFailure()
+            token = _failure.set(failure)
             completed = False
             try:
                 result = await handler(request)
                 completed = True
                 if isinstance(result.root, types.CallToolResult) and result.root.isError:
                     outcome, error_kind = "error", "tool_error" if known_tool else "unknown_tool"
+                    if result.root.content and isinstance(result.root.content[0], types.TextContent):
+                        failure.output_error |= result.root.content[0].text.startswith("Output validation error:")
                 return result
-            except Exception:
+            except Exception as exc:
                 completed = True
                 outcome, error_kind = "error", "internal_error"
+                failure.error = exc
                 raise
             finally:
+                _failure.reset(token)
                 # Preserve client cancellation. An unfinished call is not a success.
                 if completed:
                     duration_ms = max(0, (time.monotonic() - started) * 1000)
@@ -184,10 +225,21 @@ class UsageFastMCP(FastMCP):
                         params = context.session.client_params if context is not None else None
                         identity = request_identity(context.request if context is not None else None, instant,
                                                     params.clientInfo.name if params is not None else None)
+                        event_id = uuid4().hex
+                        details = None
+                        if tool and outcome == "error" and not identity["internal"]:
+                            try:
+                                error_kind, issues = failure_details(failure.error, known=known_tool,
+                                                                     output_error=failure.output_error)
+                                details = diagnostic(tool, error_kind, issues, request.params.arguments or {})
+                                logger.warning("mcp_tool_failure %s", json.dumps(
+                                    {"event_id": event_id, **details}, allow_nan=False, separators=(",", ":")))
+                            except Exception:
+                                logger.warning("mcp_diagnostic_failed")
                         await record_usage(UsageEvent(
-                            event_id=uuid4().hex, timestamp=instant.isoformat().replace("+00:00", "Z"),
+                            event_id=event_id, timestamp=instant.isoformat().replace("+00:00", "Z"),
                             channel="mcp", method=method, tool=tool, outcome=outcome, error_kind=error_kind,
-                            duration_ms=round(duration_ms, 3), **identity,
+                            duration_ms=round(duration_ms, 3), diagnostic=details, **identity,
                         ))
                     except Exception:
                         logger.warning("usage_metadata_failed")

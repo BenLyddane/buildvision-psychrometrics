@@ -93,6 +93,56 @@ def test_mcp_initialize_list_and_stateless_tool_result(client):
     assert [item["type"] for item in no_image.json()["result"]["content"]] == ["text"]
 
 
+@pytest.mark.parametrize("name,fields", [
+    ("calculate_state", {"state": {"dry_bulb": 75, "relative_humidity": 50}}),
+    ("calculate_process", {"states": [{"dry_bulb": 75, "relative_humidity": 50},
+                                      {"dry_bulb": 80, "relative_humidity": 40}]}),
+    ("simulate_process", {"initial": {"dry_bulb": 75, "relative_humidity": 50},
+                          "steps": [{"kind": "sensible", "target_dry_bulb": 80}]}),
+    ("mix_air", {"stream_a": {"dry_bulb": 75, "relative_humidity": 50},
+                 "stream_b": {"dry_bulb": 80, "relative_humidity": 40}, "fraction_a": .5}),
+])
+def test_calculation_layouts_preserve_units_pressure_and_image_choice(client, name, fields):
+    def calculate(args):
+        result = rpc(client, "tools/call", {"name": name, "arguments": args}).json()["result"]
+        assert not result["isError"], result["content"][0]["text"][:400]
+        assert [item["type"] for item in result["content"]] == ["text"]
+        return result["structuredContent"]
+
+    options = {"units": "IP", "pressure": 14.7}
+    if name == "calculate_state":
+        state = fields["state"]
+        expected = calculate({**fields, **options, "include_image": False})
+        variants = [{**state, **options}, {"state": {**state, **options}},
+                    {"request": {**fields, **options}}, {"state": json.dumps(state), **options},
+                    {"db": 75, "rh": 50, **options}]
+    else:
+        expected = calculate({"request": {**fields, **options}, "include_image": False})
+        variants = [{**fields, **options}, {"request": fields, **options},
+                    {"request": json.dumps(fields), **options}]
+        assert calculate({"request": {**fields, **options, "include_image": False}}) == expected
+    assert expected["inputs"]["units"] == "IP"
+    for args in variants:
+        assert calculate({**args, "include_image": False}) == expected
+
+
+@pytest.mark.parametrize("name,args", [
+    ("calculate_state", {"state": {**STATE, "units": "IP"}, "units": "SI"}),
+    ("calculate_state", {"state": STATE, "dry_bulb": 30}),
+    ("calculate_state", {"state": STATE, "rh": 52}),
+    ("calculate_state", {**STATE, "units": "IP", "unrecognized": 99}),
+    ("calculate_state", {"state": STATE, "pressure": 100, "elevation": 200}),
+    ("calculate_process", {"request": {"states": [STATE], "units": "IP"}, "units": "SI"}),
+    ("calculate_process", {"request": {"states": [STATE]}, "dry_air_flow": 10}),
+    ("simulate_process", {"initial": STATE, "steps": [{"kind": "sensible"}]}),
+    ("simulate_process", {"request": "not a JSON object"}),
+])
+def test_mcp_ambiguous_or_invalid_arguments_remain_errors(client, name, args):
+    response = rpc(client, "tools/call", {"name": name, "arguments": args})
+    assert response.status_code == 200
+    assert response.json()["result"]["isError"] is True
+
+
 def test_real_official_mcp_client_roundtrip(client):
     async def roundtrip():
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app)) as http_client:

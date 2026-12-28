@@ -46,6 +46,8 @@ Search the location database for design conditions before guessing weather. Thes
 not live weather; preserve source and vintage. Location conditions and preset descriptions identify their units;
 convert location values before using them in an IP request. Heating records have no coincident humidity; ask for it.
 Use calculate_state for a single point or calculate_process for a list of explicitly specified states.
+For calculate_state pass state and units alongside each other. For calculate_process, simulate_process and mix_air,
+put all calculation fields, including units, inside request. Pass include_image at the top level in either case.
 Use simulate_process for sensible, cooling-coil, evaporative, isothermal humidification or recovery-wheel sequences.
 Wheel steps accept wheel_type='dry' or 'enthalpy', exhaust with two independent properties, sensible_effectiveness,
 and exhaust_flow_ratio on a dry-air mass basis (default 1). Enthalpy wheels accept either separate
@@ -75,6 +77,7 @@ Use export_equation for SVG or PNG diagrams from a process equation calculator.
 Exports use the same validated inputs and chart options as calculations, with the BV logo shown by default.
 Export links are returned by default; request include_file=true only when the actual file content is needed.
 Chart and export URLs are reproducible, self-contained public links. Inputs are encoded in links; no saved user accounts.
+Failed calls may log numeric calculation inputs and options for debugging. Avoid sensitive inputs. See https://buildvisionpsychrometrics.com/privacy
 Never invent calculation results. All tools are public, read-only and need no authentication."""
 
 mcp = UsageFastMCP(
@@ -127,19 +130,19 @@ def _compact_visuals(result):
 
 @mcp.tool(name="calculate_state", annotations=READ_ONLY)
 def state_tool(state: StateInput, ctx: Context, units: Literal["SI", "IP"] = "SI", pressure: float | None = None, elevation: float | None = None, include_image: bool = True, chart_options: ChartOptions | None = None) -> CallToolResult:
-    """Solve a moist-air state from any two independent air properties. Returns all properties, explicit units and a chart."""
+    """Solve one point. Pass exactly two independent properties in state, e.g. {"state":{"dry_bulb":75,"relative_humidity":50},"units":"IP"}. RH is percent. SI uses °C and kPa, IP uses °F and psi. Supply pressure or elevation, never both."""
     return tool_result("states", CalculationRequest(states=[state], units=units, pressure=pressure, elevation=elevation, title=state.label, chart_options=chart_options), ctx, include_image)
 
 
 @mcp.tool(name="calculate_process", annotations=READ_ONLY)
 def process_tool(request: CalculationRequest, ctx: Context, include_image: bool = True) -> CallToolResult:
-    """Calculate 1-12 specified states and energy/moisture differences. With dry_air_mass_flow, return signed heat loads and condensate rates. State connections are schematic."""
+    """Calculate 1-12 specified states and energy/moisture differences. Pass {"request":{"units":"SI","states":[{"dry_bulb":25,"relative_humidity":50},{"dry_bulb":30,"relative_humidity":40}]}}. Give two properties per state. Include dry_air_mass_flow in request for loads. For modeled steps use simulate_process."""
     return tool_result("states", request, ctx, include_image)
 
 
 @mcp.tool(name="simulate_process", annotations=READ_ONLY)
 def simulate_tool(request: ProcessRequest, ctx: Context, include_image: bool = True) -> CallToolResult:
-    """Build a process from an initial state and steps: sensible (target_dry_bulb), cooling_coil (target_dry_bulb + relative_humidity), evaporative (efficiency 0-1), humidification (isothermal delta_humidity_ratio), wheel (wheel_type dry/enthalpy, exhaust air state, exhaust_flow_ratio; dry uses sensible_effectiveness, enthalpy uses separate sensible_effectiveness + latent_effectiveness or total_effectiveness alone). Total mode assumes moisture effectiveness equals total effectiveness to estimate both outlet states. Wheel effectiveness is 0-1, ratio uses dry-air mass, and both exhaust states and conserved transfers are returned in segments[].wheel."""
+    """Model steps. Example {"request":{"units":"SI","initial":{"dry_bulb":25,"relative_humidity":50},"steps":[{"kind":"sensible","target_dry_bulb":30}]}}. Other kinds are cooling_coil (target_dry_bulb + relative_humidity), evaporative (efficiency 0-1), humidification (isothermal delta_humidity_ratio), wheel (wheel_type dry/enthalpy, exhaust air state, exhaust_flow_ratio, dry uses sensible_effectiveness, enthalpy uses separate sensible_effectiveness + latent_effectiveness or total_effectiveness alone). Total mode assumes moisture effectiveness equals total effectiveness to estimate both outlet states. Wheel effectiveness is 0-1, ratio uses dry-air mass, and both exhaust states and conserved transfers are returned in segments[].wheel."""
     return tool_result("process", request, ctx, include_image)
 
 
@@ -179,7 +182,7 @@ def preset_tool(name: Literal["cooling", "heating", "dehumidification", "evapora
 
 @mcp.tool(name="list_presets", annotations=READ_ONLY)
 def presets_tool() -> dict[str, Any]:
-    """List available scenario IDs and process modes. Use get_preset(id, units='IP' or 'SI') for editable inputs, then calculate them. Descriptions use SI; example inputs are not project design criteria."""
+    """List available scenario IDs and process modes. Pass the ID as name, e.g. get_preset(name='cooling', units='IP'). Descriptions use SI and example inputs are illustrative."""
     return {"presets": available_presets(), "units": ["SI", "IP"], "default_units": "SI"}
 
 

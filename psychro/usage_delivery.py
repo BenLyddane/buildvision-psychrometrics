@@ -12,6 +12,7 @@ import html
 import logging
 import os
 import re
+from collections import Counter
 from datetime import date, datetime, timezone
 from typing import Callable
 from uuid import uuid4
@@ -28,6 +29,14 @@ RECIPIENT = "ben@buildvision.io"
 DEFAULT_FROM = "BuildVision Psychrometrics <reports@benlyddane.com>"
 SEND_URL = "https://api.resend.com/emails"
 SEND_TIMEOUT_SECONDS = 12
+FAILURE_LABELS = {
+    "invalid_arguments": "Invalid tool arguments",
+    "calculation_rejected": "Rejected calculations",
+    "unknown_tool": "Unknown tools",
+    "output_error": "Invalid tool output",
+    "internal_error": "Internal errors",
+    "tool_error": "Unclassified tool errors",
+}
 logger = logging.getLogger("buildvision.psychrometrics.usage_delivery")
 
 
@@ -68,6 +77,12 @@ def render_report_email(report: dict, sender: str = DEFAULT_FROM) -> dict:
     ]
     if uncovered:
         metrics = [(name, "Unavailable") for name, _ in metrics]
+    # Never include raw category names in email, even for new or legacy counters.
+    failure_counts = Counter()
+    if not uncovered:
+        for category, count in current["failure_categories"].items():
+            failure_counts[FAILURE_LABELS.get(category, "Other")] += count
+    failure_rows = [(label, f"{count:,}") for label, count in failure_counts.most_common() if count]
     tools = [(row["tool"], str(row["calls"]), str(row["failures"])) for row in current["tools"]]
     clients = sorted(current["clients"].items(), key=lambda item: (-item[1], item[0]))
     days = [(row["date"], str(row["tool_calls"]), str(row["failures"])) for row in current["days"]]
@@ -87,6 +102,9 @@ def render_report_email(report: dict, sender: str = DEFAULT_FROM) -> dict:
              "Internal checks are excluded. Tool arguments, results and raw IP addresses are not stored in usage reports. Collection failures can leave gaps."]
     text = ["BuildVision Psychrometrics", f"Weekly MCP usage: {period}", "America/New_York calendar week", ""]
     text.extend(f"{name}: {value}" for name, value in metrics)
+    if failure_rows:
+        text.extend(["", "Failed calls by reason"])
+        text.extend(f"{label}: {count}" for label, count in failure_rows)
     text.extend(["", *notes, "", "Tools (calls, failures)"])
     text.extend(f"{name}: {calls}, {failures}" for name, calls, failures in tools)
     empty_tools = "Historical usage is unavailable for this week." if uncovered else "No tool calls were recorded."
@@ -107,6 +125,8 @@ def render_report_email(report: dict, sender: str = DEFAULT_FROM) -> dict:
 
     body = [f'<h1 style="margin:0 0 6px;font-size:25px">Weekly MCP usage</h1><p style="margin:0 0 22px;color:#607087">{html.escape(period)} · America/New_York</p>',
             table(("Metric", "Total"), metrics),
+            ('<h2 style="font-size:18px;margin-top:24px">Failed calls by reason</h2>' +
+             table(("Reason", "Calls"), failure_rows)) if failure_rows else "",
             '<div style="margin:20px 0;padding:14px 16px;background:#f5f6fc;border-radius:8px">' +
             "".join(f'<p style="margin:5px 0">{html.escape(note)}</p>' for note in notes[:3]) + "</div>",
             '<h2 style="font-size:18px;margin-top:24px">Tools</h2>',

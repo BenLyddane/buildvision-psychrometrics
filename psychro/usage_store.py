@@ -1,4 +1,4 @@
-"""Atomic, privacy-limited MCP usage aggregates in Upstash Redis."""
+"""Atomic MCP usage aggregates and short-lived failure diagnostics in Upstash Redis."""
 from __future__ import annotations
 
 import json
@@ -18,13 +18,16 @@ if TYPE_CHECKING:
 
 REPORT_ZONE = ZoneInfo("America/New_York")
 RETENTION_DAYS = 90
+FAILURE_RETENTION_DAYS = 14
+FAILURES_PER_DAY = 100
+FAILURE_MAX_BYTES = 8192
 LATENCY_BOUNDS_MS = (10, 25, 50, 100, 250, 500, 1000, 2500, 5000, 10000, 30000, 60000)
 
 # All keys are declared for Upstash routing. Preflight types and the HLL before
 # writes, so an incompatible key cannot leave a partially applied event.
 RECORD_SCRIPT = """
 local expected = {'hash', 'string', 'set', 'string', 'string'}
-for i = 1, #KEYS do
+for i = 1, #expected do
   local kind = redis.call('TYPE', KEYS[i]).ok
   if kind ~= 'none' and kind ~= expected[i] then return redis.error_reply('Invalid usage key type') end
 end
@@ -42,6 +45,13 @@ for i = 1, 3 do redis.call('EXPIREAT', KEYS[i], ARGV[2]) end
 redis.call('SET', KEYS[4], ARGV[3], 'NX')
 local latest = redis.call('GET', KEYS[5])
 if not latest or latest < ARGV[3] then redis.call('SET', KEYS[5], ARGV[3]) end
+-- An optional diagnostic shares the aggregate's dedupe check. Keep storage
+-- errors local to this list and undo the insert if its bounds cannot be set.
+if KEYS[6] and type(redis.pcall('LPUSH', KEYS[6], ARGV[6])) == 'number' then
+  if redis.pcall('EXPIREAT', KEYS[6], ARGV[7]) ~= 1 or redis.pcall('LTRIM', KEYS[6], 0, ARGV[8]).err then
+    redis.pcall('LPOP', KEYS[6])
+  end
+end
 return 1
 """
 
@@ -127,6 +137,27 @@ def parse_timestamp(value: str) -> datetime:
 
 def counter_key(kind: str, *parts: str) -> str:
     return json.dumps([kind, *parts], separators=(",", ":"), ensure_ascii=True)
+
+
+def _failure_record(event: UsageEvent, stamp: datetime) -> str | None:
+    """Bound the handler's sanitized fields separately from the aggregate write."""
+    diagnostic = event.diagnostic
+    if not isinstance(diagnostic, dict) or not diagnostic:
+        return None
+    record = {"timestamp": utc_iso(stamp), "event_id": event.event_id,
+              "tool": event.tool or "unknown", "reason": event.error_kind or "unspecified",
+              "arguments": diagnostic.get("arguments", {}), "issues": diagnostic.get("issues", [])}
+    if diagnostic.get("truncated") is True:
+        record["truncated"] = True
+    try:
+        if isinstance(record["arguments"], dict) and isinstance(record["issues"], list):
+            encoded = json.dumps(record, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+            if len(encoded.encode("utf-8")) <= FAILURE_MAX_BYTES:
+                return encoded
+    except (TypeError, ValueError, RecursionError, OverflowError):
+        pass
+    # Never return partial JSON or block the aggregate on a malformed diagnostic.
+    return json.dumps({**record, "arguments": {}, "issues": [], "truncated": True}, separators=(",", ":"))
 
 
 @dataclass(frozen=True)
@@ -229,8 +260,38 @@ class UpstashUsageRecorder:
         expiry = int(datetime.combine(day + timedelta(days=RETENTION_DAYS), time.min, REPORT_ZONE).timestamp())
         day_key = f"{self.prefix}:day:{day.isoformat()}"
         keys = [day_key, day_key + ":sources", day_key + ":seen", f"{self.prefix}:coverage", f"{self.prefix}:latest"]
-        await self.execute(["EVAL", RECORD_SCRIPT, len(keys), *keys, event.event_id, expiry,
-                            utc_iso(stamp), source, json.dumps(fields, separators=(",", ":"))])
+        args = [event.event_id, expiry, utc_iso(stamp), source, json.dumps(fields, separators=(",", ":"))]
+        if (event.method == "tools/call" and event.outcome == "error"
+                and 0 <= (today - day).days < FAILURE_RETENTION_DAYS):
+            diagnostic = _failure_record(event, stamp)
+            if diagnostic is not None:
+                expires = datetime.combine(day + timedelta(days=FAILURE_RETENTION_DAYS), time.min, REPORT_ZONE)
+                keys.append(day_key + ":failures")
+                args.extend([diagnostic, int(expires.timestamp()), FAILURES_PER_DAY - 1])
+        await self.execute(["EVAL", RECORD_SCRIPT, len(keys), *keys, *args])
+
+    async def failures(self, day: date) -> list[dict]:
+        """Read one bounded local day, newest writes first."""
+        key = f"{self.prefix}:day:{day.isoformat()}:failures"
+        raw = await self.execute(["LRANGE", key, 0, FAILURES_PER_DAY - 1])
+        try:
+            if not isinstance(raw, list) or len(raw) > FAILURES_PER_DAY:
+                raise ValueError
+            records = []
+            for row in raw:
+                if not isinstance(row, str) or len(row.encode("utf-8")) > FAILURE_MAX_BYTES:
+                    raise ValueError
+                record = json.loads(row)
+                if (not isinstance(record, dict)
+                        or record.keys() - {"truncated"} != {"timestamp", "event_id", "tool", "reason", "arguments", "issues"}
+                        or not isinstance(record["arguments"], dict) or not isinstance(record["issues"], list)):
+                    raise ValueError
+                records.append(record)
+            # Reject malformed stored numbers or Unicode before the HTTP response.
+            json.dumps(records, ensure_ascii=False, allow_nan=False).encode("utf-8")
+            return records
+        except (ValueError, TypeError, RecursionError):
+            raise UsageStoreUnavailable("Failure diagnostics are unavailable.") from None
 
     async def snapshot(self, start: date, end: date, *, distinct_ranges: list[tuple[date, date]] | None = None) -> UsageSnapshot:
         if not 0 <= (end - start).days <= 30:

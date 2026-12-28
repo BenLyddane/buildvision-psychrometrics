@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read private MCP usage aggregates. Scheduled email delivery runs on Vercel."""
+"""Read private MCP usage aggregates or one day of sanitized failed tool calls."""
 
 import argparse
 import json
@@ -18,19 +18,26 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--week-start", help="Monday date in America/New_York")
     parser.add_argument("--current-week", action="store_true")
+    parser.add_argument("--failures", metavar="YYYY-MM-DD", help="View failed tool calls for one New York calendar day")
     args = parser.parse_args()
+    if args.failures is not None and (args.week_start is not None or args.current_week):
+        parser.error("--failures cannot be combined with weekly report options.")
     local = dotenv_values(ROOT / ".env.usage-report.local")
     secret = os.getenv("USAGE_REPORT_SECRET") or local.get("USAGE_REPORT_SECRET")
     if not secret:
         parser.exit(2, "Private usage report credential is not configured.\n")
     params = {}
+    url = REPORT_URL
+    if args.failures is not None:
+        url += "/failures"
+        params["date"] = args.failures
     if args.week_start:
         params["week_start"] = args.week_start
     if args.current_week:
         params["current_week"] = "true"
     try:
         with httpx.Client(timeout=20, follow_redirects=False) as client:
-            response = client.get(REPORT_URL, params=params,
+            response = client.get(url, params=params,
                                   headers={"Authorization": f"Bearer {secret}", "Accept": "application/json"})
         if response.status_code != 200:
             print(json.dumps({"status": "unavailable", "http_status": response.status_code,

@@ -4,13 +4,34 @@ import json
 
 import anyio
 from mcp.server.transport_security import RequestBodyLimitMiddleware
-from starlette.datastructures import Headers
+from starlette.datastructures import Headers, MutableHeaders
 from starlette.responses import JSONResponse, Response
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 
+def _accepts_json(values: list[str]) -> bool:
+    """Match JSON against Accept, giving specific ranges precedence over wildcards."""
+    ranges = ("application/json", "application/*", "*/*")
+    preferences = {}
+    for item in ",".join(values or ["*/*"]).lower().split(","):
+        media_type, *params = (part.strip() for part in item.split(";"))
+        if media_type not in ranges:
+            continue
+        quality = 1.0
+        for param in params:
+            name, _, value = param.partition("=")
+            if name.strip() == "q":
+                try:
+                    quality = float(value)
+                except ValueError:
+                    quality = 0.0
+                break
+        preferences[media_type] = preferences.get(media_type, False) or 0 < quality <= 1
+    return next((preferences[key] for key in ranges if key in preferences), False)
+
+
 class MCPTransportGuard:
-    """Disable unused standalone SSE streams before starting an MCP session.
+    """Normalize JSON POST requests and disable unused standalone SSE streams.
 
     The MCP SDK permits GET streams even with stateless JSON responses. This
     service only returns replies to POST requests and never pushes server
@@ -22,12 +43,19 @@ class MCPTransportGuard:
         self.app = app
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if (scope["type"] == "http"
-                and scope["path"].rstrip("/") == "/mcp"
-                and scope["method"] in {"GET", "HEAD"}):
+        if scope["type"] != "http" or scope["path"].rstrip("/") != "/mcp":
+            return await self.app(scope, receive, send)
+        if scope["method"] in {"GET", "HEAD"}:
             response = Response(status_code=405, headers={"Allow": "POST, OPTIONS"})
             await response(scope, receive, send)
             return
+        if scope["method"] == "POST" and scope["path"] in {"/mcp", "/mcp/"}:
+            # The static GET fallback otherwise intercepts /mcp/ before a redirect.
+            scope = dict(scope, path="/mcp", raw_path=b"/mcp")
+            headers = MutableHeaders(scope=scope)
+            # The JSON-only SDK checks for a literal prefix. Let it emit its own
+            # JSON-RPC 406 when the caller excludes JSON.
+            headers["accept"] = "application/json" if _accepts_json(headers.getlist("accept")) else ""
         await self.app(scope, receive, send)
 
 

@@ -1,4 +1,4 @@
-"""Usage events follow actual MCP replies without retaining calculation content."""
+"""Usage counters and failure-only, redacted MCP diagnostics."""
 
 import asyncio
 from dataclasses import asdict
@@ -14,6 +14,7 @@ from mcp.types import CallToolResult, TextContent
 from starlette.requests import Request
 
 from psychro import usage
+from psychro.mcp_server import state_tool, process_tool, simulate_tool
 
 
 class MemoryRecorder:
@@ -57,6 +58,14 @@ def client(recorder):
     def invalid_output() -> dict[str, str]:
         return "private invalid output"
 
+    @server.tool()
+    def broken() -> dict:
+        raise RuntimeError("private exception")
+
+    server.add_tool(state_tool, name="calculate_state")
+    server.add_tool(process_tool, name="calculate_process")
+    server.add_tool(simulate_tool, name="simulate_process")
+
     with TestClient(server.streamable_http_app(), headers={
         "Accept": "application/json, text/event-stream", "User-Agent": "Codex/1.0 private-client-detail",
         "x-vercel-forwarded-for": "203.0.113.47", "Authorization": "Bearer private-authorization",
@@ -91,9 +100,10 @@ def test_actual_tool_call_counts_once_without_internal_discovery(client, recorde
 
 @pytest.mark.parametrize("name,args,kind", [
     ("logical_failure", {}, "tool_error"),
-    ("raises_error", {"value": 1}, "tool_error"),
-    ("raises_error", {"value": "invalid private value"}, "tool_error"),
-    ("invalid_output", {}, "tool_error"),
+    ("raises_error", {"value": 1}, "invalid_arguments"),
+    ("raises_error", {"value": "invalid private value"}, "invalid_arguments"),
+    ("invalid_output", {}, "output_error"),
+    ("broken", {}, "internal_error"),
     ("private-unknown-name", {}, "unknown_tool"),
 ])
 def test_logical_validation_execution_and_unknown_errors_count_as_failures(client, recorder, name, args, kind):
@@ -106,6 +116,49 @@ def test_logical_validation_execution_and_unknown_errors_count_as_failures(clien
     assert event.error_kind == kind
     assert event.tool == ("unknown" if kind == "unknown_tool" else name)
     assert "private" not in json.dumps(asdict(event))
+
+
+def test_failed_call_logs_numeric_reproduction_without_labels_or_exception_text(client, recorder, caplog):
+    args = {"state": {"label": "private label", "relative_humidity": 105, "dry_bulb": 76,
+                      "private field": "private value"}, "units": "IP"}
+    assert call(client, "calculate_state", args).json()["result"]["isError"]
+    event, = recorder.events
+    assert event.error_kind == "invalid_arguments"
+    assert event.diagnostic["arguments"] == {"state": {"relative_humidity": 105, "dry_bulb": 76}, "units": "IP"}
+    assert {"path": ["state", "relative_humidity"], "code": "less_than_equal"} in event.diagnostic["issues"]
+    log, = [r.getMessage() for r in caplog.records if r.name == usage.logger.name]
+    assert json.loads(log.removeprefix("mcp_tool_failure ")) == {"event_id": event.event_id, **event.diagnostic}
+    for secret in ("private", "203.0.113.47", "Bearer", "input_value", event.source_hash):
+        assert secret not in log
+
+
+def test_rejected_physics_distinct_from_validation_and_success(client, recorder, caplog):
+    args = {"state": {"dry_bulb": 25, "dew_point": 30}, "include_image": False}
+    assert call(client, "calculate_state", args).json()["result"]["isError"]
+    rejected, = recorder.events
+    assert rejected.error_kind == "calculation_rejected"
+    assert rejected.diagnostic["arguments"] == args
+    assert rejected.diagnostic["issues"][0]["code"] == "dew_point_above_dry_bulb"
+    assert rejected.diagnostic["issues"][0]["source"].startswith("engine.py:")
+    caplog.clear()
+    corrected = {"dry_bulb": 25, "dew_point": 20, "include_image": False}
+    assert not call(client, "calculate_state", corrected).json()["result"]["isError"]
+    assert recorder.events[-1].diagnostic is None
+    call(client, "calculate_state", args, {"x-psychro-internal-usage": "test-internal-token-never-in-events"})
+    assert recorder.events[-1].internal and recorder.events[-1].diagnostic is None
+    assert "mcp_tool_failure" not in caplog.text
+
+
+def test_diagnostic_failure_preserves_original_response_and_count(client, recorder, monkeypatch, caplog):
+    def failed(*args):
+        raise RuntimeError("private")
+
+    monkeypatch.setattr(usage, "diagnostic", failed)
+    result = call(client, "calculate_state", {"state": {"dry_bulb": 25}}).json()["result"]
+    assert result["isError"] and "exactly two" in result["content"][0]["text"]
+    event, = recorder.events
+    assert event.outcome == "error" and event.diagnostic is None
+    assert "mcp_diagnostic_failed" in caplog.text and "private" not in caplog.text
 
 
 def test_discovery_is_separate_and_initialize_is_not_a_tool_call(client, recorder):

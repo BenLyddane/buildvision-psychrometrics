@@ -1,13 +1,18 @@
 """Weekly calendar, report denominators, and authenticated summary routes."""
 import asyncio
+import json
+import sys
 from datetime import date, datetime, timezone
 
+import httpx
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from psychro import usage_report
 from psychro.usage_report import build_weekly_report, create_usage_report_router, reporting_week
 from psychro.usage_store import UsageSnapshot, UsageStoreUnavailable, counter_key
+from scripts import mcp_usage_report
 
 
 NOW = datetime(2026, 12, 7, 15, tzinfo=timezone.utc)
@@ -18,6 +23,13 @@ class StubStore:
         self.days = days or {}
         self.coverage = coverage
         self.unavailable = unavailable
+        self.failure_reads = []
+
+    async def failures(self, day):
+        self.failure_reads.append(day)
+        if self.unavailable:
+            raise UsageStoreUnavailable("private storage exception")
+        return self.days.get(day.isoformat(), [])
 
     async def snapshot(self, start, end, distinct_ranges):
         if self.unavailable:
@@ -136,3 +148,72 @@ def test_manual_ledger_routes_cannot_bypass_cloud_delivery_outbox():
     for suffix in ("/claim", "/sent"):
         assert client.post(base + suffix, json={}, headers=headers).status_code == 404
     client.close()
+
+
+FAILURE_ROUTE = "/api/internal/mcp-usage-report/failures"
+AUTH = {"Authorization": "Bearer test-secret"}
+
+
+def test_failure_authentication_precedes_input_parsing_and_protects_all_responses():
+    store = StubStore()
+    with client_for(store) as client:
+        for headers in ({}, {"Authorization": "Bearer wrong"}):
+            response = client.get(FAILURE_ROUTE + "?date=invalid", headers=headers)
+            assert response.status_code == 401
+            assert "no-store" in response.headers["cache-control"] and response.headers["vary"] == "Authorization"
+        assert FAILURE_ROUTE not in client.get("/openapi.json").json()["paths"]
+    with client_for(store, secret=None) as client:
+        assert client.get(FAILURE_ROUTE, headers=AUTH).status_code == 404
+    assert store.failure_reads == []
+
+
+def test_failure_route_enforces_fourteen_new_york_days_and_defaults_to_today(monkeypatch):
+    class FrozenTime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2026, 12, 8, 3, tzinfo=timezone.utc).astimezone(tz)
+
+    monkeypatch.setattr(usage_report, "datetime", FrozenTime)
+    record = {"event_id": "sample", "timestamp": "2026-12-08T01:00:00Z", "tool": "calculate_state",
+              "reason": "invalid_arguments", "arguments": {"state": {"dry_bulb": 75}}, "issues": []}
+    store = StubStore({"2026-12-07": [record]})
+    with client_for(store) as client:
+        response = client.get(FAILURE_ROUTE, headers=AUTH)
+        assert response.status_code == 200
+        assert response.headers["cache-control"] == "no-store, private" and response.headers["vary"] == "Authorization"
+        assert response.json() == {"status": "ok", "date": "2026-12-07", "timezone": "America/New_York",
+                                   "retention_days": 14, "limit": 100, "failures": [record]}
+        oldest = client.get(FAILURE_ROUTE + "?date=2026-11-24", headers=AUTH)
+        assert oldest.status_code == 200 and oldest.json()["failures"] == []
+        for day in ("2026-11-23", "2026-12-08", "2026-12-00", "20261207", "", "invalid"):
+            error = client.get(FAILURE_ROUTE, params={"date": day}, headers=AUTH)
+            assert error.status_code == 422 and "no-store" in error.headers["cache-control"]
+    assert store.failure_reads == [date(2026, 12, 7), date(2026, 11, 24)]
+
+
+def test_failure_route_distinguishes_unavailable_storage_from_an_empty_archive():
+    for store in (None, StubStore(unavailable=True)):
+        with client_for(store) as client:
+            response = client.get(FAILURE_ROUTE, headers=AUTH)
+            assert response.status_code == 503 and response.json()["status"] == "unavailable"
+            assert "no-store" in response.headers["cache-control"]
+            assert "private storage exception" not in response.text and "failures" not in response.json()
+
+
+def test_private_report_cli_selects_failure_route_without_leaking_credentials(monkeypatch, capsys):
+    monkeypatch.setattr(mcp_usage_report, "dotenv_values", lambda path: {})
+    monkeypatch.setenv("USAGE_REPORT_SECRET", "test-secret")
+    monkeypatch.setattr(sys, "argv", ["mcp_usage_report.py", "--failures", "2026-12-07"])
+
+    def get(client, url, *, params, headers):
+        assert url == mcp_usage_report.REPORT_URL + "/failures"
+        assert params == {"date": "2026-12-07"} and headers["Authorization"] == AUTH["Authorization"]
+        return httpx.Response(200, json={"failures": []})
+
+    monkeypatch.setattr(httpx.Client, "get", get)
+    assert mcp_usage_report.main() == 0
+    assert json.loads(capsys.readouterr().out) == {"failures": []}
+    monkeypatch.setattr(sys, "argv", [*sys.argv, "--current-week"])
+    with pytest.raises(SystemExit) as error:
+        mcp_usage_report.main()
+    assert error.value.code == 2

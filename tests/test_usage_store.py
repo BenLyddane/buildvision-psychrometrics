@@ -83,6 +83,99 @@ def test_failures_unattributed_sources_and_overflow_latency_are_explicit():
     assert counts["unattributed_tool_calls"] == 1
 
 
+def test_failure_record_uses_one_deduplicated_write_and_a_separate_local_expiry_across_dst():
+    commands = []
+
+    async def execute(command):
+        commands.append(command)
+        return 1
+
+    # Oct 28 in New York. The clock falls back before the November expiration.
+    instant = datetime(2026, 10, 29, 3, 30, tzinfo=timezone.utc)
+    store = UpstashUsageRecorder("https://example.upstash.io", "secret-token", execute=execute, now=lambda: instant)
+    failed = event(timestamp=instant.isoformat(), source_week="2026-10-26", outcome="error",
+                   error_kind="invalid_arguments", diagnostic={
+                       "arguments": {"state": {"dry_bulb": 75}}, "issues": ["missing_property"],
+                       "truncated": True, "tool": "untrusted", "reason": "untrusted", "raw": "private",
+                   })
+    asyncio.run(store.record(failed))
+    command, = commands
+    assert command[:3] == ["EVAL", RECORD_SCRIPT, 6]
+    assert command[8] == "psychro:usage:v1:{mcp-usage}:day:2026-10-28:failures"
+    assert command[9] == failed.event_id
+    assert json.loads(command[13])[counter_key("error", "invalid_arguments")] == 1
+    assert json.loads(command[14]) == {
+        "timestamp": "2026-10-29T03:30:00.000000Z", "event_id": failed.event_id, "tool": failed.tool,
+        "reason": "invalid_arguments", "arguments": {"state": {"dry_bulb": 75}},
+        "issues": ["missing_property"], "truncated": True,
+    }
+    assert datetime.fromtimestamp(command[15], timezone.utc) == datetime(2026, 11, 11, 5, tzinfo=timezone.utc)
+    assert command[16] == 99  # Inclusive list index.
+
+
+def test_diagnostics_never_archive_internal_successful_discovery_or_expired_calls():
+    commands = []
+
+    async def execute(command):
+        commands.append(command)
+        return 1
+
+    async def run():
+        store = recorder(execute)
+        failed = event(outcome="error", error_kind="invalid_arguments", source_hash=None,
+                       diagnostic={"arguments": {"dry_bulb": 75}})
+        await store.record(replace(failed, internal=True))
+        await store.record(replace(failed, outcome="success", error_kind=None))
+        await store.record(replace(failed, method="tools/list", tool=None))
+        await store.record(replace(failed, diagnostic=None))
+        await store.record(replace(failed, timestamp="2026-11-24T04:59:59Z"))
+        await store.record(replace(failed, timestamp="2026-11-24T05:00:00Z"))
+
+    asyncio.run(run())
+    assert [cmd[2] for cmd in commands] == [5, 5, 5, 5, 6]
+    assert "dry_bulb" not in json.dumps(commands[:-1])
+    assert "dry_bulb" in commands[-1][14]
+
+
+@pytest.mark.parametrize("bad_value", ["é" * 5000, float("nan"), object()])
+def test_oversized_or_invalid_diagnostics_keep_the_aggregate_and_only_bounded_metadata(bad_value):
+    commands = []
+
+    async def execute(command):
+        commands.append(command)
+        return 1
+
+    asyncio.run(recorder(execute).record(event(outcome="error", error_kind="calculation_rejected",
+                                              diagnostic={"arguments": {"value": bad_value}})))
+    command, = commands
+    assert json.loads(command[13])[counter_key("error", "calculation_rejected")] == 1
+    assert len(command[14].encode()) <= 8192
+    row = json.loads(command[14])
+    assert row["truncated"] is True and not row["arguments"] and not row["issues"]
+
+
+def test_diagnostics_read_returns_only_one_bounded_day_in_redis_order():
+    rows = [{"timestamp": "2026-12-07T14:00:00.000000Z", "event_id": event_id, "tool": "calculate_state",
+             "reason": "invalid_arguments", "arguments": {}, "issues": []} for event_id in ("second", "first")]
+
+    async def execute(command):
+        assert command == ["LRANGE", "psychro:usage:v1:{mcp-usage}:day:2026-12-07:failures", 0, 99]
+        return [json.dumps(row) for row in rows]
+
+    assert asyncio.run(recorder(execute).failures(NOW.date())) == rows
+
+
+@pytest.mark.parametrize("raw", [None, ["private data"], ["{}"], ["x" * 8193], ["{}"] * 101,
+                                 [json.dumps({"timestamp": "now", "event_id": "a", "tool": "unknown",
+                                              "reason": "unknown_tool", "arguments": {}, "issues": [], "raw": "private"})]])
+def test_malformed_diagnostics_never_return_private_backend_details(raw):
+    async def execute(command):
+        return raw
+
+    with pytest.raises(UsageStoreUnavailable, match="Failure diagnostics are unavailable"):
+        asyncio.run(recorder(execute).failures(NOW.date()))
+
+
 @pytest.mark.parametrize("changes", [
     {"source_hash": "203.0.113.7"}, {"source_week": "2026-11-30"},
     {"event_id": "request body or raw identifier"}, {"tool": "user supplied argument"},

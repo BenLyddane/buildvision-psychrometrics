@@ -42,9 +42,10 @@ def test_unused_mcp_streams_rejected_before_transport_dispatch(path, method):
     assert response.content == b""
 
 
-def test_mcp_json_initialization_and_tool_call_still_work(guarded_client):
+@pytest.mark.parametrize("path", ["/mcp", "/mcp/"])
+def test_mcp_json_initialization_and_tool_call_still_work(guarded_client, path):
     headers = {"Accept": "application/json, text/event-stream"}
-    initialized = guarded_client.post("/mcp", headers=headers, json={
+    initialized = guarded_client.post(path, headers=headers, follow_redirects=False, json={
         "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
             "protocolVersion": "2025-03-26", "capabilities": {},
             "clientInfo": {"name": "security-test", "version": "1.0"},
@@ -54,7 +55,7 @@ def test_mcp_json_initialization_and_tool_call_still_work(guarded_client):
     assert initialized.headers["content-type"].startswith("application/json")
     assert initialized.json()["result"]["serverInfo"]["name"] == "BuildVision Psychrometrics"
 
-    calculated = guarded_client.post("/mcp", headers=headers, json={
+    calculated = guarded_client.post(path, headers=headers, follow_redirects=False, json={
         "jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {
             "name": "calculate_state", "arguments": {
                 "state": {"dry_bulb": 25, "relative_humidity": 50},
@@ -66,6 +67,34 @@ def test_mcp_json_initialization_and_tool_call_still_work(guarded_client):
     result = calculated.json()["result"]
     assert result.get("isError") is not True
     assert result["structuredContent"]["states"][0]["dry_bulb"] == 25
+
+
+@pytest.mark.parametrize("accept, expected", [
+    (None, 200),
+    ("*/*", 200),
+    ("application/*", 200),
+    ("Application/JSON", 200),
+    ("application/json;q=0.5, */*;q=0", 200),
+    ("text/event-stream", 406),
+    ("*/*;q=0", 406),
+    ("application/*;q=0, */*", 406),
+    ("*/*, application/json;q=0", 406),
+    ("application/json;q=0.0, text/event-stream", 406),
+])
+def test_mcp_discovery_respects_json_accept_preferences(guarded_client, accept, expected):
+    request = guarded_client.build_request("POST", "/mcp/", json={
+        "jsonrpc": "2.0", "id": 1, "method": "tools/list",
+    })
+    if accept is None:
+        request.headers.pop("accept", None)
+    else:
+        request.headers["accept"] = accept
+    response = guarded_client.send(request, follow_redirects=False)
+    assert response.status_code == expected
+    if expected == 200:
+        assert response.json()["result"]["tools"][0]["name"] == "calculate_state"
+    else:
+        assert "error" in response.json()
 
 
 def test_mcp_browser_preflight_still_works(guarded_client):

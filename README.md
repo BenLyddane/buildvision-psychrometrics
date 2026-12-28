@@ -22,6 +22,20 @@ Add the MCP URL as a remote Streamable HTTP server with no authentication.
 
 Client configuration formats vary. The server implements the official MCP SDK's stateless Streamable HTTP transport. It supports initialization, tool discovery and calls, resources, prompts, JSON responses, structured results, and PNG image content.
 
+### Calculation arguments
+
+Use these examples as the `arguments` object for `tools/call`. For `calculate_state`, pass units alongside `state`. For process and mixing tools, put units in `request`. The top-level `include_image` flag works with both layouts.
+
+| Tool | Example arguments |
+| --- | --- |
+| `calculate_state` | `{"state":{"dry_bulb":75,"relative_humidity":50},"units":"IP"}` |
+| `calculate_process` | `{"request":{"units":"SI","states":[{"dry_bulb":25,"relative_humidity":50},{"dry_bulb":30,"relative_humidity":40}]}}` |
+| `simulate_process` | `{"request":{"units":"SI","initial":{"dry_bulb":25,"relative_humidity":50},"steps":[{"kind":"sensible","target_dry_bulb":30}]},"include_image":false}` |
+
+The server also accepts unwrapped calculation fields. Supply each field once. Invalid or physically impossible requests return an MCP tool error even when HTTP succeeds. For failed MCP calls, the service may retain numeric inputs and calculation options for troubleshooting. See the [privacy notice](https://buildvisionpsychrometrics.com/privacy) and [operator guide](docs/mcp-usage-reporting.md).
+
+### Available tools
+
 | Tool | Purpose |
 | --- | --- |
 | `calculate_state` | Any two independent air properties to all moist-air properties |

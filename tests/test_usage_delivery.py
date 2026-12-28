@@ -1,6 +1,7 @@
 """Cloud schedule, private delivery, and safe replay across provider failures."""
 import asyncio
 import json
+import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -21,6 +22,7 @@ class OutboxStore:
     """Small persistent fake; real Lua outbox transitions have separate tests."""
     def __init__(self):
         self.calls = 4
+        self.failure_counts = {}
         self.coverage = "2026-11-01T00:00:00Z"
         self.pending = None
         self.receipt = None
@@ -31,14 +33,18 @@ class OutboxStore:
     async def snapshot(self, start, end, distinct_ranges):
         if self.fail_snapshot:
             raise UsageStoreUnavailable("private backend details")
+        failures = sum(self.failure_counts.values())
         counts = {"tool_calls": self.calls, "requests": self.calls + 2,
                   counter_key("tool", "calculate_state"): self.calls,
-                  counter_key("outcome", "success"): self.calls,
+                  counter_key("outcome", "success"): self.calls - failures,
+                  counter_key("outcome", "error"): failures,
+                  counter_key("tool_outcome", "calculate_state", "error"): failures,
                   counter_key("method", "tools/call"): self.calls,
                   counter_key("method", "tools/list"): 2,
                   counter_key("client", "claude"): self.calls,
                   counter_key("latency", "100"): self.calls,
                   "duration_us_sum": self.calls * 50000}
+        counts.update({counter_key("error", category): count for category, count in self.failure_counts.items()})
         return UsageSnapshot({"2026-12-01": counts} if self.calls else {}, {},
                              {(a.isoformat(), b.isoformat()): 2 for a, b in distinct_ranges},
                              self.coverage, "2026-12-01T18:00:00Z")
@@ -196,6 +202,7 @@ def test_no_historical_coverage_shows_unavailable_instead_of_zero_calls():
     assert "2026-11-30: Unavailable, Unavailable" in payload["text"]
     assert "Collection started Dec 7, 2026" in payload["text"]
     assert "not people or authenticated users" in payload["text"]
+    assert "Failed calls by reason" not in payload["text"] + payload["html"]
 
 
 @pytest.mark.parametrize("coverage,status,reason", [
@@ -225,6 +232,28 @@ def test_zero_activity_weeks_with_full_or_partial_coverage_still_send(coverage):
     assert len(submitted) == 1
     assert "Recorded tool calls: 0" in submitted[0]["text"]
     assert "Recorded tool calls: Unavailable" not in submitted[0]["text"]
+    assert "Failed calls by reason" not in submitted[0]["text"] + submitted[0]["html"]
+
+
+def test_failure_breakdown_counts_legacy_and_unknown_categories_without_exposing_raw_labels():
+    store = OutboxStore()
+    store.calls = 40
+    store.failure_counts = {
+        "invalid_arguments": 1, "calculation_rejected": 2, "output_error": 3,
+        "unknown_tool": 4, "internal_error": 5, "tool_error": 6,
+        "private-detail": 7, "<private-data>": 8,
+    }
+    payload = render_report_email(asyncio.run(build_weekly_report(store, now=NOW)))
+    for body in (payload["text"], payload["html"]):
+        assert "Failed calls by reason" in body
+        assert "private" not in body
+    for label, count in (
+        ("Failed calls", 36), ("Successful calls", 4), ("Invalid tool arguments", 1),
+        ("Rejected calculations", 2), ("Invalid tool output", 3), ("Unknown tools", 4),
+        ("Internal errors", 5), ("Unclassified tool errors", 6), ("Other", 15),
+    ):
+        assert f"{label}: {count}" in payload["text"].splitlines()
+        assert re.search(rf">{label}</td><td[^>]*>{count}</td>", payload["html"])
 
 
 def test_email_html_escapes_category_labels_and_uses_plain_text_equivalent():
